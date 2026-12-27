@@ -146,7 +146,10 @@ class Monitor:
             # Only between two files of one continuous recording: a still scan has 30 s in one file.
             between = now - self._last_file_at if self._last_file_at is not None else 0
             if s.state == "recording" and self._file_in_recording and between > 2:
-                if s.last_file_mb and s.last_file_mb > 0:
+                points, usual = s.last_file_points, self._usual_points
+                # A file written while the lidar was silent says nothing about how fast the disk fills.
+                normal = points is None or (points > 0 and points >= 0.9 * (usual or 0))
+                if normal and s.last_file_mb and s.last_file_mb > 0:
                     self._mb_per_s = 1.25 * s.last_file_mb / between  # motion data and status files add about a quarter
                 self._usual_points = s.last_file_points or self._usual_points
             self._file_in_recording = s.state == "recording" and self._last_file_at is not None

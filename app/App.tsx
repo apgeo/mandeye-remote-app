@@ -10,7 +10,8 @@ import { LiveScreen } from './src/screens/LiveScreen.tsx';
 import { MainScreen } from './src/screens/MainScreen.tsx';
 import { type Mode, SettingsScreen } from './src/screens/SettingsScreen.tsx';
 import { SurveysScreen } from './src/screens/SurveysScreen.tsx';
-import { color } from './src/ui.tsx';
+import { color, TONE } from './src/ui.tsx';
+import { criticalLine } from './src/view.ts';
 
 const TABS = ['Scanner', 'View', 'Surveys', 'Settings'] as const;
 const NOTHING: Snapshot = { link: 'off', status: null };
@@ -79,11 +80,19 @@ export default function App() {
     change(next);
   };
 
+  const critical = tab === 'Scanner' ? null : criticalLine(now.link, now.status);
   return (
     <SafeAreaProvider>
       <SafeAreaView style={a.screen}>
         <StatusBar style="light" />
         <KeyboardAvoidingView style={a.screen} behavior="padding">
+          {critical && (
+            <Pressable testID="critical" accessibilityRole="button" accessibilityLiveRegion="assertive" accessibilityLabel={`${critical}. Show details`}
+              style={a.critical} onPress={() => setTab('Scanner')}>
+              <Text style={a.criticalText}>{critical}</Text>
+              <Text style={a.criticalMore}>Tap for details</Text>
+            </Pressable>
+          )}
           {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
             {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} />}
@@ -110,6 +119,9 @@ const a = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.back },
   body: { padding: 16, gap: 14, ...Platform.select({ web: { width: '100%', maxWidth: 640, alignSelf: 'center' } }) },
   demo: { color: '#ffd180', textAlign: 'center', fontWeight: '700', letterSpacing: 2 },
+  critical: { backgroundColor: TONE.bad.back, padding: 12, alignItems: 'center', gap: 2 },
+  criticalText: { color: TONE.bad.text, fontSize: 20, fontWeight: '700', textAlign: 'center' },
+  criticalMore: { color: TONE.bad.text, fontSize: 15 },
   tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: color.line },
   tab: { flex: 1, minHeight: 58, alignItems: 'center', justifyContent: 'center' },
   tabText: { color: color.dim, fontSize: 16 },

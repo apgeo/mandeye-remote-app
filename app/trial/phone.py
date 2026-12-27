@@ -201,6 +201,38 @@ def alerts(s):
     return str(times)
 
 
+def other_tabs(s):
+    """A critical alert shows on every tab, leads to the details, and does not spoil the time left."""
+    tap("Start")
+    wait("Recording", 10)
+    time.sleep(12)  # two files, so the rate is measured
+    before = s.status()["storage"]["minutes_left"]
+    tap("View")
+    wait("Tap for details", 2, gone=True)
+    s.fault("silent")
+    both = "No motion data · Lidar silent", "Lidar silent · No motion data"
+    start = time.time()
+    while not any(b in texts() for b in both):
+        assert time.time() - start < 20, texts()
+    t = round(time.time() - start, 1)
+    shot("critical-view")
+    for tab in ("Surveys", "Settings"):
+        tap(tab)
+        wait("Tap for details", 5)
+    shot("critical-settings")
+    time.sleep(12)  # empty files
+    after = s.status()["storage"]["minutes_left"]
+    assert 0.7 * before < after < 1.3 * before, (before, after)
+    tap("critical")
+    wait("Check the lidar cable.", 5)
+    wait("Tap for details", 2, gone=True)
+    s.fault("silent", "off")
+    wait("Lidar silent", 20, gone=True)
+    tap("View")
+    wait("Tap for details", 2, gone=True)
+    return f"shown after {t} s; minutes left {before} -> {after} while silent"
+
+
 def refused(s):
     adb("shell", "pm", "clear", APP)
     adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
@@ -209,7 +241,7 @@ def refused(s):
     wait("Access refused", 30)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, link_loss, locked, alerts, refused)}
+TRIALS = {f.__name__: f for f in (main_functions, link_loss, locked, alerts, other_tabs, refused)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)

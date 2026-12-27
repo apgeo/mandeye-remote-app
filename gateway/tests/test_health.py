@@ -91,6 +91,16 @@ class Health(unittest.TestCase):
         self.expect(Run().step(5, "idle", writable=False, free_bytes=None), "storage_missing")
         self.expect(Run().step(5, "storage_error"), "storage_missing")
 
+    def test_minutes_left_ignores_files_of_a_silent_lidar(self):
+        r = Run().step(100)
+        before = r.m.minutes_left(r.last)
+        r.step(5, last_file_points=370000, last_file_mb=1.3).step(60, last_file_points=0, last_file_mb=0.0002)
+        self.assertEqual(r.m.minutes_left(r.last), before)
+        r.step(60)
+        self.assertEqual(r.m.minutes_left(r.last), before)
+        r.step(60, last_file_points=200000, last_file_mb=0.72)  # really fewer points: the time left grows
+        self.assertAlmostEqual(r.m.minutes_left(r.last), before * 2.5, delta=1)
+
     def test_minutes_left_uses_the_measured_rate(self):
         r = Run().step(30)
         self.assertAlmostEqual(r.m.minutes_left(r.last), 50 * GB / 1048576 / (1.25 * 1.8 / 5) / 60, delta=1)

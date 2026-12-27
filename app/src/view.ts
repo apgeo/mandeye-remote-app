@@ -71,6 +71,13 @@ export function mainView(link: LinkState, status: Status | null, browser = false
   return { ...l, hint, can: none, stale: false };
 }
 
+/** For the tabs that do not list the alerts: the critical ones in one line. */
+export function criticalLine(link: LinkState, status: Status | null): string | null {
+  if (link !== 'online' || !status) return null;
+  const texts = status.alerts.filter((a) => a.severity === 'critical').map((a) => ALERT_TEXT[a.code]?.text ?? a.message);
+  return texts.length ? [...new Set(texts)].join(' · ') : null;
+}
+
 export function duration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return '–';
   const s = Math.max(0, Math.floor(seconds));
