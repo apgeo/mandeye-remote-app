@@ -22,6 +22,6 @@ if [ -n "$REPLAY" ]; then set -- "$@" -v "$(realpath "$REPLAY"):/replay:ro" -e R
 if [ -n "$LIVE_PORT" ]; then set -- "$@" -p "127.0.0.1:$LIVE_PORT:8081"; fi
 docker "$@" "${IMAGE:-mandeye-scanner:bookworm}" >/dev/null
 if [ -n "$LIVE_PORT" ]; then  # as root, because it needs the right CAP_NET_RAW
-  sleep 1; docker exec -d -u 0 -w /tmp -e PYTHONPATH=/gateway -e PYTHONDONTWRITEBYTECODE=1 "$name" python3 -m mandeye_gateway.live --config gateway.toml
+  sleep 1; docker exec -d -u 0 -w /tmp -e PYTHONPATH=/gateway:/gateway/lib/cp311-x86_64 -e PYTHONDONTWRITEBYTECODE=1 "$name" python3 -m mandeye_gateway.live --config gateway.toml
 fi
 echo "controller http://127.0.0.1:$port${GATEWAY_PORT:+   gateway http://127.0.0.1:$GATEWAY_PORT}   recordings: $data   stop: docker rm -f $name"

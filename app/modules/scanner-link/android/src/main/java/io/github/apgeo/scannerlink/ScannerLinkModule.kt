@@ -36,6 +36,8 @@ class ScannerLinkModule : Module() {
       Events("onInfo")
       Prop("pointsPerSecond") { view: LiveView, value: Int -> view.pointsPerSecond = value }
       Prop("seconds") { view: LiveView, value: Float -> view.setSeconds(value) }
+      Prop("source") { view: LiveView, value: String -> view.setSource(value) }
+      Prop("mapNumber") { view: LiveView, value: Int -> view.setMapNumber(value) }
       Prop("from") { view: LiveView, value: String -> view.setFrom(value) }
     }
 

@@ -89,6 +89,8 @@ mkdir -p "$state/original" /opt/mandeye-gateway
 chmod 700 "$state"
 # --- gateway ----------------------------------------------------------------------------------------------------------
 cp -r "$here/gateway/." /opt/mandeye-gateway/
+python=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
+if [ -d "$here/track/$python" ]; then rm -rf /opt/mandeye-gateway/track-lib; cp -r "$here/track/$python" /opt/mandeye-gateway/track-lib; fi
 [ -f "$state/token" ] || (umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$state/token")
 [ -f "$state/password" ] || (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-16 > "$state/password")
 address=10.55.0.1

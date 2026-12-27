@@ -39,6 +39,7 @@ install)
   setpriv --reuid pi --regid pi --clear-groups --inh-caps +net_raw --ambient-caps +net_raw --bounding-set -all,+net_raw --no-new-privs \
     env PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway.live > /tmp/live.log 2>&1 &
   sleep 3; [ ! -s /tmp/live.log ] || { cat /tmp/live.log; fail "live view does not run"; }
+  (cd /tmp; PYTHONPATH=/opt/mandeye-gateway:/opt/mandeye-gateway/track-lib timeout 3 python3 -m mandeye_gateway.track 2>/tmp/track.log | head -c 4 | grep -q MPX1) || { cat /tmp/track.log; fail "trajectory does not run"; }
   grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
   echo "  installed twice without internet, settings valid, gateway runs";;
 uninstall)

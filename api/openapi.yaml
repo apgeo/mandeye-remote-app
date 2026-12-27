@@ -8,6 +8,8 @@ info:
 
     - The recording runs in `mandeye_controller` and never depends on this service or on the phone.
     - Unknown fields must be ignored, and a missing or null value means "not known", never "fine".
+    - The live view is served by a separate process on the next port, in a binary format: see
+      `gateway/mandeye_gateway/live.py` (`/v1/live`, `/v1/map`). The token is the same.
     - Times ending in `_at` come from the scanner's clock, which may be wrong. Use the durations and ages for display.
 servers:
   - url: http://10.55.0.1:8080

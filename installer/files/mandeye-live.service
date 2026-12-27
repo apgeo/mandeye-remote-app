@@ -4,7 +4,7 @@ After=network.target mandeye-ap-net.service
 
 [Service]
 User=@USER@
-Environment=PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPATH=/opt/mandeye-gateway:/opt/mandeye-gateway/track-lib OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m mandeye_gateway.live
 Restart=always
 RestartSec=10
@@ -15,7 +15,7 @@ CapabilityBoundingSet=CAP_NET_RAW
 Nice=15
 CPUWeight=10
 CPUQuota=60%
-MemoryMax=150M
+MemoryMax=400M
 NoNewPrivileges=yes
 ProtectSystem=full
 PrivateTmp=yes

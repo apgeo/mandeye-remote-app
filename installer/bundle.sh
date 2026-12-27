@@ -9,6 +9,11 @@ mkdir -p "$out/packages" "$out/controller" "$out/gateway"; out=$(cd "$out" && pw
 cp -r "$here/setup.sh" "$here/README.md" "$here/files" "$out/"
 cp "$here/../gateway/config.toml" "$out/gateway.toml"
 mkdir -p "$out/gateway/mandeye_gateway"; cp "$here"/../gateway/mandeye_gateway/*.py "$out/gateway/mandeye_gateway/"
+machine=aarch64; [ "$arch" = arm64 ] || machine=x86_64
+for python in 311 313; do  # for the trajectory; setup.sh installs the one that fits
+  "$here/../gateway/fetch-lib.sh" $python $machine
+  mkdir -p "$out/track"; rm -rf "$out/track/cp$python"; cp -r "$here/../gateway/lib/cp$python-$machine" "$out/track/cp$python"
+done
 for suite in bookworm trixie; do
   mkdir -p "$out/packages/$suite-$arch"
   docker run --rm -v "$out/packages/$suite-$arch:/out" -v "$here/fetch-packages.sh:/fetch.sh:ro" -e "ARCH=$arch" -e "OWNER=$(id -u):$(id -g)" "debian:$suite-slim" sh /fetch.sh &

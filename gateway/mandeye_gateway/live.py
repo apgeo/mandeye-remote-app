@@ -9,12 +9,16 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
   B   lidar 0, 1  B  0    H  lidar packets missed since the last message
   3h  gravity direction in the lidar's frame, in 1/1000 g; zero if unknown     H  0
   then per point  3h  x, y, z in cm, lidar frame     B  reflectivity     B  0
+
+GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
+calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
 """
 import argparse
 import asyncio
 import logging
 import socket
 import struct
+import sys
 import time
 
 from aiohttp import web
@@ -30,6 +34,7 @@ MILLIMETRES, CENTIMETRES = 1, 2
 FORMATS = {MILLIMETRES: ("iiiBB", 14), CENTIMETRES: ("hhhBB", 8)}
 FRAME_S = 0.05
 RATES = (1_000, 200_000)
+KEEP_S = 1200
 
 
 def _filter():
@@ -49,6 +54,12 @@ def capture():
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
     s.setblocking(False)
     return s
+
+
+def split(data):
+    """UDP port, sender and content of an IPv4 packet"""
+    start = (data[0] & 15) * 4
+    return data[start + 2] << 8 | data[start + 3], data[12:16], data[start + 8:]
 
 
 class Lidar:
@@ -93,9 +104,7 @@ class Live:
                 self.packet(data)
 
     def packet(self, data):
-        start = (data[0] & 15) * 4
-        port = data[start + 2] << 8 | data[start + 3]
-        source, data = data[12:16], data[start + 8:]
+        port, source, data = split(data)
         if len(data) < PACKET.size:
             return
         _, length, _, count, number, _, kind, _, _, when = PACKET.unpack_from(data)
@@ -160,10 +169,70 @@ class Live:
         return MESSAGE.pack(b"MPC1", len(out), lidar.time, lidar.index, 0, min(lidar.missed, 65535), *gravity, 0) + b"".join(out)
 
 
+class Map:
+    """Runs track.py while it is wanted, and remembers what it said for phones that come later or come back."""
+
+    command = (sys.executable, "-m", "mandeye_gateway.track")
+
+    def __init__(self):
+        self.watchers = set()
+        self.child = self.task = self.ending = None
+        self.points, self.path, self.pose = [], [], b""
+
+    async def add(self, queue, new):
+        if self.ending:
+            self.ending.cancel()
+            self.ending = None
+        if new:
+            await self.end()
+        if self.task is None or self.task.done():
+            self.points, self.path, self.pose = [], [], b""
+            self.child = await asyncio.create_subprocess_exec(*self.command, stdout=asyncio.subprocess.PIPE, limit=1 << 20)
+            self.task = asyncio.create_task(self.read(self.child))
+        for message in (b"MPX1" + bytes(4), *self.path, *self.points, self.pose):
+            queue.put_nowait(message)
+        self.watchers.add(queue)
+
+    def remove(self, queue):
+        self.watchers.discard(queue)
+        if not self.watchers and self.task:
+            self.ending = asyncio.get_running_loop().call_later(KEEP_S, lambda: asyncio.ensure_future(self.end()))
+
+    async def read(self, child):
+        try:
+            while True:
+                head = await child.stdout.readexactly(8)
+                message = head + await child.stdout.readexactly(struct.unpack("<4sI", head)[1])
+                if head[:4] == b"MPM1":
+                    self.points.append(message)
+                    if len(self.points) >= 600:  # many small pieces cost more than one large one
+                        body = b"".join(m[8:] for m in self.points)
+                        self.points = [b"MPM1" + struct.pack("<I", len(part)) + part for i in range(0, len(body), 400_000) if (part := body[i:i + 400_000])]
+                elif head[:4] == b"MPP1":
+                    if not self.path or abs(struct.unpack_from("<Q", message, 8)[0] - struct.unpack_from("<Q", self.path[-1], 8)[0]) >= 1_000_000_000:
+                        self.path.append(message)
+                    self.pose = message
+                for queue in list(self.watchers):
+                    queue.put_nowait(message)
+        except asyncio.IncompleteReadError:
+            logging.warning("the trajectory calculation has ended")
+            for queue in list(self.watchers):
+                queue.put_nowait(None)
+
+    async def end(self):
+        if self.task:
+            self.task.cancel()
+            if self.child.returncode is None:
+                self.child.kill()
+            await self.child.wait()
+        self.task = None
+
+
 def build(live, token):
     app = web.Application(middlewares=[check_token])
     app[TOKEN] = token
     streams = set()
+    tracked = Map()
 
     async def stream(request):
         try:
@@ -186,16 +255,34 @@ def build(live, token):
             streams.discard(asyncio.current_task())
         return response
 
+    async def follow(request):
+        response = web.StreamResponse(headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
+        await response.prepare(request)
+        queue = asyncio.Queue()  # nothing may be left out here; a phone that is too slow is cut off and starts again
+        streams.add(asyncio.current_task())
+        try:
+            await tracked.add(queue, request.query.get("new") == "1")
+            while (message := await queue.get()) is not None and queue.qsize() < 5000:
+                await asyncio.wait_for(response.write(message), 10)
+        except (ConnectionError, asyncio.TimeoutError):
+            pass
+        finally:
+            tracked.remove(queue)
+            streams.discard(asyncio.current_task())
+        return response
+
     async def begin(_):
         app["mandeye_frames"] = asyncio.create_task(live.frames())
 
     async def end(_):
         for task in [*streams, app["mandeye_frames"]]:
             task.cancel()
+        await tracked.end()
 
     app.on_startup.append(begin)
     app.on_shutdown.append(end)
     app.router.add_get("/v1/live", stream)
+    app.router.add_get("/v1/map", follow)
     return app
 
 

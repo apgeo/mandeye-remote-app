@@ -4,3 +4,4 @@ __pycache__/
 .tests-*.log
 /dist/
 app/modules/*/android/build/
+/gateway/lib/

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseCode } from './connect.ts';
 import { DemoScanner } from './demo.ts';
-import { ALERT_TEXT, type Alert, duration, type LinkState, mainView, minutes, size, type State, type Status } from './view.ts';
+import { ALERT_TEXT, type Alert, duration, liveHint, type LiveInfo, type LinkState, mainView, mapHint, minutes, size, type State, type Status } from './view.ts';
 
 const states: State[] = ['starting', 'idle', 'recording', 'saving', 'still_countdown', 'still_recording', 'lidar_error', 'storage_error', 'offline'];
 const base = new DemoScanner().status();
@@ -98,4 +98,16 @@ test('demo scanner records, stops and names', async (t) => {
   assert.deepEqual(surveys.map((s) => [s.kind, s.name, s.active, s.files]), [['still', null, false, 1], ['continuous', 'Cave', false, 3]]);
   assert.equal((await scanner.rename(surveys[0].id, ' x ')).name, 'x');
   end();
+});
+
+test('the map says clearly when it cannot be trusted', () => {
+  const info = (more: Partial<LiveInfo>): LiveInfo => ({ state: 'live', pictures: 0, points: 0, missed: 0, tracking: 1, breaks: 0, walked: 12.4, ...more });
+  assert.deepEqual(mapHint(info({}), true), { text: 'Following, 12 m walked.', tone: 'good' });
+  assert.equal(mapHint(info({ tracking: 3, breaks: 1 }), true).tone, 'bad');
+  assert.match(mapHint(info({ tracking: 3, breaks: 1 }), true).text, /recording is not affected/);
+  assert.match(mapHint(info({ breaks: 2 }), true).text, /2 times/); // stays visible after tracking is back
+  assert.equal(mapHint(info({ breaks: 2 }), true).tone, 'warning');
+  assert.equal(mapHint(info({ state: 'unavailable' }), false).text, 'Connecting');
+  assert.match(liveHint(info({ state: 'unavailable' }), true), /does not offer/);
+  assert.match(liveHint(info({ missed: 3, pictures: 19 }), true), /19 .* gaps/);
 });

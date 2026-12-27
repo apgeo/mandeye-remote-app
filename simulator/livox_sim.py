@@ -184,6 +184,7 @@ def simulate(points_per_second, device_type, replay_file=None):
                 mode = serve_command(control, mode)
                 if mode == NORMAL and previous != NORMAL:
                     next_point = next_imu = origin = time.monotonic() + 0.05
+                    started = time.time_ns() + 50_000_000
                     print(f"{SERIAL.decode()} streaming at {points_per_second} points/s", flush=True)
 
             now = time.monotonic()

@@ -98,7 +98,7 @@ def notice(text, limit, gone=False):
 
 
 def awake():
-    adb("shell", "svc power stayon true; settings put system screen_off_timeout 1800000; input keyevent 224; wm dismiss-keyguard")
+    adb("shell", "locksettings set-disabled true; svc power stayon true; settings put system screen_off_timeout 1800000; input keyevent 224; wm dismiss-keyguard")
 
 
 def connect(s, expected="Ready"):

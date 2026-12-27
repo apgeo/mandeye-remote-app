@@ -22,16 +22,21 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * What the lidar sees now: the points of the last moments, around the scanner. No trajectory. Points go from the network
- * straight to the graphics chip, not through JavaScript. Streams only while visible.
+ * What the lidar sees now, or the map that grows while walking. Points go from the network straight to the graphics
+ * chip, not through JavaScript. Streams only while visible; the scanner goes on with the map meanwhile.
  */
 @SuppressLint("ViewConstructor")
 class LiveView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-  /** state: connecting | live | silent | unavailable; pictures: per second; missed: lidar packets in the last second */
+  /**
+   * state: connecting | live | silent | unavailable; pictures: per second; missed: lidar packets in the last second;
+   * for the map also tracking: 0 waiting, 1 following, 2 poor view, 3 lost; breaks; walked: metres
+   */
   val onInfo by EventDispatcher()
   override val shouldUseAndroidLayout = true
 
   var pointsPerSecond = 40_000
+  private var map = false
+  private var begin = false
   private val renderer = PointRenderer()
   private val surface = GLSurfaceView(context).apply {
     setEGLContextClientVersion(2)
@@ -67,6 +72,27 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
 
   fun setSeconds(value: Float) {
     renderer.keepMs = (value * 1000).toLong()
+  }
+
+  /** now | map */
+  fun setSource(value: String) {
+    if (map == (value == "map")) return
+    map = value == "map"
+    renderer.map = map
+    again()
+  }
+
+  /** Every new value begins a new map. */
+  fun setMapNumber(value: Int) {
+    if (value == 0) return
+    begin = true
+    again()
+  }
+
+  private fun again() {
+    if (stream == null) return
+    stream?.end()
+    stream = Stream().also { it.start() }
   }
 
   fun setFrom(value: String) {
@@ -108,8 +134,9 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
       connection?.let { c -> Thread { c.disconnect() }.start() } // not on the main thread
     }
 
-    private fun tell(state: String, pictures: Int = 0, points: Int = 0, missed: Int = 0) = post {
-      if (running) onInfo(mapOf("state" to state, "pictures" to pictures, "points" to points, "missed" to missed))
+    private fun tell(state: String, pictures: Int = 0, points: Int = 0, missed: Int = 0, pose: MapMessage.Pose? = null) = post {
+      if (running) onInfo(mapOf("state" to state, "pictures" to pictures, "points" to points, "missed" to missed,
+        "tracking" to (pose?.status ?: 0), "breaks" to (pose?.breaks ?: 0), "walked" to (pose?.walked ?: 0f)))
     }
 
     override fun run() {
@@ -117,10 +144,13 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
         tell("connecting")
         val state = try {
           val target = Link.target ?: throw IOException("Not connected")
-          val c = Link.open(target.copy(url = LiveMessage.address(target.url)), "GET", "/v1/live?points_per_second=$pointsPerSecond", 3000)
+          val new = begin.also { begin = false }
+          val path = if (map) "/v1/map" + (if (new) "?new=1" else "") else "/v1/live?points_per_second=$pointsPerSecond"
+          val c = Link.open(target.copy(url = LiveMessage.address(target.url)), "GET", path, if (map) 6000 else 3000)
           connection = c
           if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
-          show(DataInputStream(BufferedInputStream(c.inputStream, 1 shl 16)))
+          val input = DataInputStream(BufferedInputStream(c.inputStream, 1 shl 16))
+          if (map) follow(input) else show(input)
           "connecting"
         } catch (_: java.net.SocketTimeoutException) {
           "silent" // connected, but the lidar sends nothing
@@ -134,6 +164,23 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
           sleep(1500)
         } catch (_: InterruptedException) {
           return
+        }
+      }
+    }
+
+    private fun follow(input: DataInputStream) {
+      var told = 0L
+      var status = -1
+      while (running) {
+        val message = MapMessage.read(input)
+        renderer.add(message)
+        if (message !is MapMessage.Pose) continue
+        surface.requestRender()
+        val now = SystemClock.elapsedRealtime()
+        if (message.status != status || now - told >= 500) {
+          tell("live", pose = message)
+          told = now
+          status = message.status
         }
       }
     }
@@ -174,7 +221,17 @@ private class PointRenderer : GLSurfaceView.Renderer {
     private set
   @Volatile private var level = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
 
+  @Volatile var map = false
   private val waiting = ConcurrentLinkedQueue<LiveMessage>()
+  private val waitingMap = ConcurrentLinkedQueue<MapMessage>()
+  private val mapParts = mutableListOf<ByteBuffer>() // kept, because Android may discard the graphics memory
+  private var mapPoints = 0
+  private var mapDrawn = 0
+  private var mapBuffer = 0
+  private var pose = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
+  private val still = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
+  private val way = ByteBuffer.allocateDirect(WAY * LiveMessage.POINT_BYTES).order(ByteOrder.nativeOrder())
+  private var steps = 0
   private val parts = ArrayDeque<Part>()
   private var next = 0
   private var program = 0
@@ -198,6 +255,64 @@ private class PointRenderer : GLSurfaceView.Renderer {
     while (waiting.size > 40) waiting.poll() // nothing is being drawn
   }
 
+  fun add(message: MapMessage) {
+    waitingMap += message
+  }
+
+  private fun take(m: MapMessage) {
+    when (m) {
+      is MapMessage.New -> {
+        mapParts.clear()
+        mapPoints = 0
+        mapDrawn = 0
+        steps = 0
+      }
+      is MapMessage.Points -> if (mapPoints + m.count <= MAP_CAPACITY) {
+        mapParts += m.points
+        mapPoints += m.count
+      }
+      is MapMessage.Pose -> {
+        pose = m.pose
+        val at = List(3) { (pose[12 + it] * 100).toInt().coerceIn(-32000, 32000) }
+        val far = steps == 0 || (0..2).sumOf { k -> (at[k] - way.getShort((steps - 1) * LiveMessage.POINT_BYTES + 2 * k)).let { it * it } } > 100
+        if (far && steps < WAY) { // every 10 cm
+          at.forEachIndexed { k, v -> way.putShort(steps * LiveMessage.POINT_BYTES + 2 * k, v.toShort()) }
+          way.putShort(steps * LiveMessage.POINT_BYTES + 6, 255)
+          steps++
+        }
+      }
+    }
+  }
+
+  /** Copies what is new into the graphics memory. */
+  private fun upload() {
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mapBuffer)
+    var at = 0
+    for (part in mapParts) {
+      val count = part.capacity() / LiveMessage.POINT_BYTES
+      if (at >= mapDrawn) {
+        part.position(0)
+        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, at * LiveMessage.POINT_BYTES, part.capacity(), part)
+      }
+      at += count
+    }
+    mapDrawn = mapPoints
+  }
+
+  private fun pointers(from: ByteBuffer?) {
+    if (from == null) {
+      GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, 0)
+      GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, 6)
+    } else {
+      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+      from.position(0)
+      GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, from.slice().order(ByteOrder.nativeOrder()))
+      from.position(6)
+      GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, from.slice().order(ByteOrder.nativeOrder()))
+      from.position(0)
+    }
+  }
+
   override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
     program = GLES20.glCreateProgram()
     for ((type, source) in listOf(GLES20.GL_VERTEX_SHADER to VERTEX, GLES20.GL_FRAGMENT_SHADER to FRAGMENT)) {
@@ -209,9 +324,13 @@ private class PointRenderer : GLSurfaceView.Renderer {
     GLES20.glBindAttribLocation(program, 0, "place")
     GLES20.glBindAttribLocation(program, 1, "bright")
     GLES20.glLinkProgram(program)
-    val id = IntArray(1)
-    GLES20.glGenBuffers(1, id, 0)
+    val id = IntArray(2)
+    GLES20.glGenBuffers(2, id, 0)
     buffer = id[0]
+    mapBuffer = id[1]
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mapBuffer)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, MAP_CAPACITY * LiveMessage.POINT_BYTES, null, GLES20.GL_DYNAMIC_DRAW)
+    mapDrawn = 0
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
     GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, CAPACITY * LiveMessage.POINT_BYTES, null, GLES20.GL_DYNAMIC_DRAW)
     parts.clear()
@@ -227,6 +346,8 @@ private class PointRenderer : GLSurfaceView.Renderer {
 
   override fun onDrawFrame(gl: GL10?) {
     val now = SystemClock.elapsedRealtime()
+    while (true) take(waitingMap.poll() ?: break)
+    if (mapDrawn < mapPoints) upload()
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
     while (true) {
       val m = waiting.poll() ?: break
@@ -247,39 +368,53 @@ private class PointRenderer : GLSurfaceView.Renderer {
     val (sinA, cosA) = Math.sin(a).toFloat() to Math.cos(a).toFloat()
     val (sinH, cosH) = Math.sin(h).toFloat() to Math.cos(h).toFloat()
     // from behind the scanner, which looks along x
-    Matrix.setLookAtM(camera, 0, -distance * cosH * cosA, -distance * cosH * sinA, distance * sinH, 0f, 0f, 0f, sinH * cosA, sinH * sinA, cosH)
+    val (x, y, z) = if (map) pose.slice(12..14) else listOf(0f, 0f, 0f)
+    Matrix.setLookAtM(camera, 0, x - distance * cosH * cosA, y - distance * cosH * sinA, z + distance * sinH, x, y, z, sinH * cosA, sinH * sinA, cosH)
     Matrix.perspectiveM(projection, 0, if (aspect < 1) 70f else 50f, aspect, 0.1f, 400f)
     Matrix.multiplyMM(both, 0, projection, 0, camera, 0)
 
     GLES20.glUseProgram(program)
     GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, both, 0)
     val level = GLES20.glGetUniformLocation(program, "level")
-    GLES20.glUniformMatrix4fv(level, 1, false, this.level, 0)
+    GLES20.glUniformMatrix4fv(level, 1, false, if (map) still else this.level, 0)
+    GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "middle"), z)
     GLES20.glEnableVertexAttribArray(0)
     GLES20.glEnableVertexAttribArray(1)
-    GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, 0)
-    GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, 6)
     val fade = GLES20.glGetUniformLocation(program, "fade")
-    for (p in parts) {
+    if (map) {
+      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mapBuffer)
+      pointers(null)
+      GLES20.glUniform1f(fade, 0.8f)
+      GLES20.glDrawArrays(GLES20.GL_POINTS, 0, mapDrawn)
+      GLES20.glDisable(GLES20.GL_DEPTH_TEST) // way and scanner are always seen
+      GLES20.glUniform1f(fade, -1f)
+      GLES20.glLineWidth(5f)
+      pointers(way)
+      GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, steps)
+      GLES20.glUniformMatrix4fv(level, 1, false, pose, 0)
+    } else {
+      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
+      pointers(null)
+    }
+    if (!map) for (p in parts) {
       GLES20.glUniform1f(fade, 1f - 0.7f * (now - p.time) / keepMs)
       GLES20.glDrawArrays(GLES20.GL_POINTS, p.first, p.count)
     }
-    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     GLES20.glUniform1f(fade, -1f) // white
-    marker.position(0)
-    GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, marker)
-    marker.position(6)
-    GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, marker)
+    pointers(marker)
     GLES20.glLineWidth(6f)
     GLES20.glDrawArrays(GLES20.GL_LINES, 0, 4)
+    GLES20.glEnable(GLES20.GL_DEPTH_TEST)
     pictures++
   }
 
   private companion object {
     const val CAPACITY = 300_000
+    const val MAP_CAPACITY = 1_600_000
+    const val WAY = 30_000
     const val VERTEX = """
       uniform mat4 camera, level;
-      uniform float fade;
+      uniform float fade, middle;
       attribute vec3 place;
       attribute float bright;
       varying vec3 color;
@@ -287,7 +422,7 @@ private class PointRenderer : GLSurfaceView.Renderer {
         vec4 p = level * vec4(place * 0.01, 1.0);
         gl_Position = camera * p;
         gl_PointSize = clamp(22.0 / gl_Position.w, 2.0, 9.0);
-        float h = clamp((p.z + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
+        float h = clamp((p.z - middle + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
         vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
         color = fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
       }"""

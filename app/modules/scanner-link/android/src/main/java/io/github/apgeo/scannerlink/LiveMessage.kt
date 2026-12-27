@@ -6,6 +6,46 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** What the scanner sends about its way and map; `mandeye_gateway/track.py` describes the format. */
+sealed class MapMessage {
+  /** Everything so far is void. */
+  object New : MapMessage()
+
+  /** @param pose column by column, 4x4  @param status 0 waiting, 1 following, 2 poor view, 3 lost */
+  class Pose(val status: Int, val breaks: Int, val pose: FloatArray, val walked: Float) : MapMessage()
+
+  class Points(val count: Int, val points: ByteBuffer) : MapMessage()
+
+  companion object {
+    fun read(input: DataInputStream): MapMessage {
+      val head = ByteArray(8)
+      input.readFully(head)
+      val size = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
+      if (size !in 0..4_000_000) throw IOException("Wrong size: $size")
+      val body = ByteArray(size)
+      input.readFully(body)
+      val b = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN)
+      return when (val kind = String(head, 0, 4, Charsets.US_ASCII)) {
+        "MPX1" -> New
+        "MPM1" -> Points(size / LiveMessage.POINT_BYTES,
+          ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()).put(body).apply { flip() })
+        "MPP1" -> {
+          if (size != 48) throw IOException("Wrong size: $size")
+          val v = FloatArray(8) { b.getFloat(16 + 4 * it) }
+          val (x, y, z) = v.slice(3..5)
+          val w = v[6]
+          Pose(b.getInt(8), b.getInt(12), floatArrayOf(
+            1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0f,
+            2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0f,
+            2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0f,
+            v[0], v[1], v[2], 1f), v[7])
+        }
+        else -> throw IOException("Unknown message $kind")
+      }
+    }
+  }
+}
+
 /** One picture of the live view as sent by `mandeye_gateway/live.py`, which describes the format. */
 class LiveMessage(val count: Int, val lidar: Int, val missed: Int, val gravity: FloatArray, val points: ByteBuffer) {
   companion object {

@@ -92,11 +92,27 @@ export function rejection(result: CommandResult): string | null {
   return result.result === 'accepted' ? null : result.message ?? 'The scanner refused the command.';
 }
 
-export type LiveInfo = { state: 'connecting' | 'live' | 'silent' | 'unavailable'; pictures: number; points: number; missed: number };
+export type LiveInfo = {
+  state: 'connecting' | 'live' | 'silent' | 'unavailable'; pictures: number; points: number; missed: number;
+  tracking: 0 | 1 | 2 | 3; breaks: number; walked: number;
+};
 
 export function liveHint(info: LiveInfo, online: boolean): string {
   if (info.state === 'live') return `Live, ${info.pictures} pictures per second${info.missed ? ', with gaps' : ''}`;
   if (info.state === 'silent') return 'The lidar sends no points.';
   if (info.state === 'unavailable' && online) return 'This scanner does not offer the live view.';
   return 'Connecting';
+}
+
+/** The map is only a preview, so the text must not promise more. */
+export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: Tone } {
+  if (info.state !== 'live') {
+    const text = info.state === 'silent' ? 'No data from the scanner.' : info.state === 'unavailable' && online ? 'This scanner does not offer the map.' : 'Connecting';
+    return { text, tone: 'quiet' };
+  }
+  const broken = info.breaks ? ` Broken ${info.breaks === 1 ? 'once' : `${info.breaks} times`}: the parts may not fit together.` : '';
+  if (info.tracking === 3) return { text: `Tracking lost. The recording is not affected.${broken}`, tone: 'bad' };
+  if (info.tracking === 2) return { text: 'Poor view. Walk slowly, keep walls in sight.', tone: 'warning' };
+  if (info.tracking === 0) return { text: 'Waiting for the lidar. Hold the scanner still for a moment.', tone: 'quiet' };
+  return { text: `Following, ${Math.round(info.walked)} m walked.${broken}`, tone: broken ? 'warning' : 'good' };
 }

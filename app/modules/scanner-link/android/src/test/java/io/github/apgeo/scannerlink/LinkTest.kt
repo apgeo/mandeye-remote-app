@@ -100,4 +100,21 @@ class LinkTest {
     }
     assertEquals(1f, LiveMessage.level(floatArrayOf(0f, 0f, 0f))[0], 0f)
   }
+
+  @Test fun `way and map are read`() {
+    val b = java.nio.ByteBuffer.allocate(8 + 56 + 8 + 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    b.put("MPX1".toByteArray()).putInt(0).put("MPP1".toByteArray()).putInt(48).putLong(5).putInt(3).putInt(2)
+    val half = Math.sqrt(0.5).toFloat() // a quarter turn to the left
+    for (v in listOf(1f, 2f, 3f, 0f, 0f, half, half, 9.5f)) b.putFloat(v)
+    b.put("MPM1".toByteArray()).putInt(8).putShort(-100).putShort(7).putShort(8).putShort(255)
+    val input = java.io.DataInputStream(b.array().inputStream())
+    assertEquals(MapMessage.New, MapMessage.read(input))
+    val pose = MapMessage.read(input) as MapMessage.Pose
+    assertEquals(listOf(3, 2), listOf(pose.status, pose.breaks))
+    assertEquals(9.5f, pose.walked, 0f)
+    org.junit.Assert.assertArrayEquals(floatArrayOf(0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 2f, 3f, 1f), pose.pose, 1e-6f)
+    val points = MapMessage.read(input) as MapMessage.Points
+    assertEquals(1, points.count)
+    assertEquals((-100).toShort(), points.points.getShort(0))
+  }
 }
