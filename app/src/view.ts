@@ -53,7 +53,7 @@ export type View = { title: string; tone: Tone; hint: string | null; can: Record
 
 const BUSY: State[] = ['recording', 'saving', 'still_countdown', 'still_recording'];
 
-export function mainView(link: LinkState, status: Status | null): View {
+export function mainView(link: LinkState, status: Status | null, browser = false): View {
   const none = { start: false, stop: false, still: false };
   if (link === 'online' && status) {
     const s = STATE[status.state] ?? { title: status.state, tone: 'quiet' as Tone };
@@ -67,7 +67,8 @@ export function mainView(link: LinkState, status: Status | null): View {
       hint: busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.' };
   }
   const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
-  return { ...l, can: none, stale: false };
+  const hint = browser && link === 'unauthorized' ? 'The access code is wrong or has changed. Open the link of the scanner again, or enter the code in Settings.' : l.hint;
+  return { ...l, hint, can: none, stale: false };
 }
 
 export function duration(seconds: number | null | undefined): string {

@@ -5,3 +5,4 @@ __pycache__/
 /dist/
 app/modules/*/android/build/
 /gateway/lib/
+/gateway/web/

@@ -10,6 +10,8 @@ info:
     - Unknown fields must be ignored, and a missing or null value means "not known", never "fine".
     - The live view is served by a separate process on the next port, in a binary format: see
       `gateway/mandeye_gateway/live.py` (`/v1/live`, `/v1/map`). The token is the same.
+    - The gateway also serves the web version of the app at `/`, without a token. Its link is `http://ADDRESS/#token=...`;
+      the token is in the part that a browser does not send. Everything under `/v1/` needs the header.
     - Times ending in `_at` come from the scanner's clock, which may be wrong. Use the durations and ages for display.
 servers:
   - url: http://10.55.0.1:8080

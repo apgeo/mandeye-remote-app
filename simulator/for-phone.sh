@@ -13,6 +13,7 @@ case ${1:-} in
     mkdir -p "$here/data"
     uvx -q segno --scale 10 --output "$here/data/phone.png" "mandeye://connect?url=http://$host:$port&token=$token&name=Simulator"
     echo "The simulated scanner runs. QR code: $here/data/phone.png"
+    echo "In a browser instead of the app: http://$host:$port/#token=$token"
     echo "To let the phone in:  sudo tailscale serve --bg --tcp=$port tcp://127.0.0.1:$port && sudo tailscale serve --bg --tcp=$((port + 1)) tcp://127.0.0.1:$((port + 1))"
     echo "Afterwards:           sudo tailscale serve --tcp=$port off; sudo tailscale serve --tcp=$((port + 1)) off; $0 stop"
     echo "Faults for the trial: NAME=$name $here/fault.sh full_disk | silent | no_imu | slow_disk | crash | hang | under_voltage | hot  [off]";;

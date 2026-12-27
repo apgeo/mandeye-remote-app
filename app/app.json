@@ -40,8 +40,13 @@
       ]
     ],
     "platforms": [
-      "android"
+      "android",
+      "web"
     ],
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
     "scheme": "mandeye"
   }
 }

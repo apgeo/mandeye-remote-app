@@ -6,7 +6,8 @@ make a copy of the SD card first.
 1. On a PC: `installer/bundle.sh CONTROLLER_BUILD_DIR` writes `dist/mandeye-remote-<version>/`. Copy that folder to a USB stick.
 2. On the scanner, with the stick plugged in: `sudo sh /media/usb/mandeye-remote-<version>/setup.sh --country XX`
    (two letters of the country you are in; radio rules depend on it).
-3. Scan the QR code it prints with the app. `sudo mandeye-remote qr` prints it again.
+3. Scan the QR code it prints with the app, or open the link it prints in a browser that is joined to the scanner's WiFi.
+   `sudo mandeye-remote qr` prints both again. The link contains the access code, so treat it like a password.
 
 | Command | Effect |
 |---|---|
