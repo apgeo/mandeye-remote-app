@@ -128,7 +128,7 @@ export class Renderer {
     this.request();
   }
 
-  /** Bytes of the buffers in the graphics memory; the picture itself is not counted. */
+  /** Bytes of the points and the way in the graphics memory. The page keeps the same again; the picture itself is not counted. */
   get graphicsBytes() { return this.ring.length + this.mapData.length + WAY * POINT_BYTES; }
 
   dispose() {

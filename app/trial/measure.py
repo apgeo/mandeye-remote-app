@@ -49,7 +49,7 @@ with sync_playwright() as play:
     browser.close()
 print(f"{results[0]['chip']}, {results[0]['width']} x {results[0]['height']} pixels, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores")
 print(f"Processes before: graphics {before[0]} MB, page {before[1]} MB. Highest while measuring in the last two columns")
-print("| Points | Pictures/s | Slowest 5 % | Work per picture | Point buffers | Page memory | Graphics process | Page process |\n|---|---|---|---|---|---|---|---|")
+print("| Points | Pictures/s | Slowest 5 % | Work per picture | Memory for points | Graphics process | Page process |\n|---|---|---|---|---|---|---|")
 for r, (graphics, own) in zip(results, sizes):
-    print(f"| {r['points'] or 'live view':,} | {r['picturesPerSecond']:.1f} | {r['slowestPerSecond']:.1f} | {r['msPerPicture']:.0f} ms | {r['graphicsMB']:.1f} MB | {r['javascriptMB']:.0f} MB | {graphics} MB | {own} MB |"
-          if r["points"] else f"| live view | {r['picturesPerSecond']:.1f} | {r['slowestPerSecond']:.1f} | {r['msPerPicture']:.0f} ms | {r['graphicsMB']:.1f} MB | {r['javascriptMB']:.0f} MB | {graphics} MB | {own} MB |")
+    name = f"{r['points']:,}" if r["points"] else "live view"
+    print(f"| {name} | {r['picturesPerSecond']:.0f} | {r['slowestPerSecond']:.0f} | {r['msPerPicture']:.0f} ms | twice {r['pointsMB']:.1f} MB | {graphics} MB | {own} MB |")

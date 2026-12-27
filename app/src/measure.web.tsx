@@ -10,7 +10,7 @@ const SECONDS = 8;
 const CASES = [0, 100_000, 500_000, 1_600_000]; // 0: the live view
 
 export type Result = {
-  points: number; picturesPerSecond: number; slowestPerSecond: number; msPerPicture: number; graphicsMB: number; javascriptMB: number | null; width: number; height: number; chip: string;
+  points: number; picturesPerSecond: number; slowestPerSecond: number; msPerPicture: number; pointsMB: number; width: number; height: number; chip: string;
 };
 
 const nextFrame = () => new Promise<number>((done) => requestAnimationFrame(done));
@@ -58,10 +58,9 @@ async function measure(canvas: HTMLCanvasElement, renderer: Renderer, points: nu
     await nextFrame();
   }
   const sorted = (list: number[], part: number) => list.sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * part))];
-  const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory; // Chrome only
   return {
     points, picturesPerSecond: gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0), slowestPerSecond: 1000 / sorted(gaps, 0.95), msPerPicture: sorted(works, 0.5),
-    graphicsMB: renderer.graphicsBytes / 1e6, javascriptMB: heap ? heap.usedJSHeapSize / 1e6 : null,
+    pointsMB: renderer.graphicsBytes / 1e6,
     width: canvas.width, height: canvas.height, chip: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
   };
 }
@@ -94,7 +93,7 @@ function MeasureScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: color.back }}>
-      <View style={{ flex: 1 }}><canvas key={number} ref={canvas} style={FILL} /></View>
+      <View style={{ flex: 1 }}>{running && <canvas key={number} ref={canvas} style={FILL} />}</View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10 }}>
         <Text style={s.text} testID="running">{running ? `Measuring: ${running}. Leave the phone alone.` : 'How fast this device draws invented points. Takes about a minute.'}</Text>
         {!running && <Button testID="measure" tone="active" label="Measure" onPress={() => run(CASES)} />}
@@ -104,8 +103,7 @@ function MeasureScreen() {
             <Text style={s.heading}>{name(r.points)}</Text>
             <Row name="Pictures per second" value={`${r.picturesPerSecond.toFixed(1)} (slowest ${r.slowestPerSecond.toFixed(1)})`} />
             <Row name="Work for one picture" value={`${r.msPerPicture.toFixed(1)} ms`} />
-            <Row name="Graphics memory for points" value={`${r.graphicsMB.toFixed(1)} MB`} />
-            {r.javascriptMB !== null && <Row name="Memory of the page" value={`${r.javascriptMB.toFixed(0)} MB`} />}
+            <Row name="Memory for points" value={`twice ${r.pointsMB.toFixed(1)} MB`} />
           </Card>
         ))}
         {!running && results.length > 0 && <Text testID="results" style={s.dim} selectable>{JSON.stringify(results)}</Text>}
