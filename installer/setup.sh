@@ -46,6 +46,14 @@ say "Controller:  ${installed:-not installed as a package}"
 say "Profile:     ${profile:-unknown}"
 say "Runs as:     $user"
 say "WiFi:        ${iface:-no USB adapter found}"
+if [ -n "$check" ]; then  # what may limit adapter and calculations; nothing is changed
+  power() { vcgencmd "$@" 2>/dev/null || echo unknown; }
+  say "Memory:      $(awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "%.1f GB, %.1f GB free", t/1048576, a/1048576}' /proc/meminfo)"
+  say "Power:       $(power get_throttled) (0x0 is good), $(power get_config usb_max_current_enable) (1: full current for USB)"
+  say "Temperature: $(awk '{printf "%.0f C", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo unknown)"
+  say "USB:         $(cat /sys/bus/usb/devices/*/product 2>/dev/null | grep -vi 'host controller' | sort | paste -sd, - || true)"
+  say "Processes:   $(uptime | sed 's/.*load average/load/'), $(nproc) cores"
+fi
 replace=
 if [ -z "$keep" ]; then
   case $installed in
