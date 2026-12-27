@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseCode } from './connect.ts';
 import { DemoScanner } from './demo.ts';
-import { ALERT_TEXT, type Alert, duration, liveHint, type LiveInfo, type LinkState, mainView, mapHint, minutes, size, type State, type Status } from './view.ts';
+import { ALERT_TEXT, type Alert, criticalLine, duration, liveHint, type LiveInfo, type LinkState, mainView, mapHint, minutes, size, type State, type Status } from './view.ts';
 
 const states: State[] = ['starting', 'idle', 'recording', 'saving', 'still_countdown', 'still_recording', 'lidar_error', 'storage_error', 'offline'];
 const base = new DemoScanner().status();
@@ -23,6 +23,15 @@ test('generated types are up to date', () => {
   const out = join(mkdtempSync(join(tmpdir(), 'types-')), 'api.ts');
   execFileSync('npx', ['-y', 'openapi-typescript@7.13.0', '../api/openapi.yaml', '-o', out], { stdio: 'ignore' });
   assert.equal(readFileSync(out, 'utf8'), readFileSync(new URL('./api.ts', import.meta.url), 'utf8'), 'run: npm run types');
+});
+
+test('critical alerts, and only those, are shown on the other tabs', () => {
+  const alert = (code: Alert['code'], severity: Alert['severity']): Alert => ({ code, severity, message: '', since_s: 1, lidar: null });
+  const alerts = [alert('imu_lost', 'critical'), alert('lidar_lost', 'critical'), alert('hot', 'warning')];
+  assert.equal(criticalLine('online', status('recording', { alerts })), 'No motion data · Lidar silent');
+  assert.equal(criticalLine('online', status('recording', { alerts: alerts.slice(2) })), null);
+  assert.equal(criticalLine('lost', status('recording', { alerts })), null);
+  assert.equal(criticalLine('online', null), null);
 });
 
 test('buttons fit every state', () => {
