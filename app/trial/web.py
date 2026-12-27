@@ -1,10 +1,11 @@
 """The web version in real browsers, against gateway, real controller and simulated lidar.
 
 usage: web.py CTL_DIR [NAME ...]      SHOTS=folder  REPLAY=cave.replay  BROWSER=chromium | webkit | firefox
-Needs playwright and gateway/tests/requirements.txt, and the page built by app/build-web.sh. Trials run side by side.
+Needs playwright, pillow and gateway/tests/requirements.txt, and the page built by app/build-web.sh. Trials run side by side.
 Chromium opens the page under an invented host name, because browsers treat 127.0.0.1 as safer than the scanner's address.
 """
 import concurrent.futures
+import io
 import os
 import pathlib
 import re
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
@@ -43,7 +45,7 @@ class WebScanner(Scanner):
         port = two_ports()
         if replay := os.environ.get("REPLAY"):
             env = {"REPLAY": replay, **env}
-        super().__init__(f"web-{name}", ctl, DISK_MB=900, GATEWAY_PORT=port, LIVE_PORT=port + 1, **env)
+        super().__init__(f"{BROWSER}-{name}", ctl, DISK_MB=900, GATEWAY_PORT=port, LIVE_PORT=port + 1, **env)
         self.url = f"http://127.0.0.1:{port}"
         self.page = f"http://{HOST}:{port}/"
         self.live = port + 1
@@ -61,7 +63,11 @@ class WebScanner(Scanner):
         return len(out.splitlines())
 
     def freeze(self, on=True):
-        subprocess.run(["docker", "exec", self.name, "pkill", "-STOP" if on else "-CONT", "-f", "mandeye_gateway"], check=True)
+        subprocess.run(["docker", "exec", self.name, "pkill", "-STOP" if on else "-CONT", "-f", "mandeye_gateway --config"], check=True)
+
+
+    def freeze_live(self, on=True):
+        subprocess.run(["docker", "exec", "-u", "0", self.name, "pkill", "-STOP" if on else "-CONT", "-f", "mandeye_gateway[.]live"], check=True)
 
 
 class Browser:
@@ -93,6 +99,11 @@ class Browser:
         start = time.time()
         (self.id(name) if name else self.page.locator("body")).filter(has_text=text).first.wait_for(timeout=limit * 1000)
         return round(time.time() - start, 1)
+
+    def root(self):
+        """Process number of this browser"""
+        info = self.browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")["processInfo"]
+        return next(str(p["id"]) for p in info if p["type"] == "browser")
 
     def shot(self, name):
         self.page.screenshot(path=SHOTS / f"web-{name}.png")
@@ -230,7 +241,196 @@ def demo(b, s):
     b.clean()
 
 
-TRIALS = {f.__name__: f for f in (main_functions, link_loss, refused, other_scanner, demo)}
+def picture(b):
+    """Share of the view that is drawn on, and the number of white pixels (way and scanner)"""
+    image = Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB")
+    colors = image.getcolors(1 << 24)
+    drawn = sum(n for n, c in colors if max(abs(a - b) for a, b in zip(c, (16, 20, 24))) > 6)
+    return drawn / (image.width * image.height), sum(n for n, c in colors if min(c) > 250), image.tobytes()
+
+
+def differ(a, b):
+    """Share of the bytes that are clearly different"""
+    return sum(abs(x - y) > 24 for x, y in zip(a[::7], b[::7])) / (len(a) / 7)
+
+
+def at_rest(b):
+    """The picture once nothing changes any more"""
+    time.sleep(0.4)  # the last picture is repeated after a quarter of a second
+    old = picture(b)
+    for _ in range(20):
+        time.sleep(0.4)
+        new = picture(b)
+        if new[2] == old[2]:
+            return new
+        old = new
+    raise AssertionError("the picture never comes to rest")
+
+
+GL = "document.querySelector('canvas').getContext('webgl2')"
+
+
+def fingers(b, start, end):
+    """Two fingers move apart or together"""
+    box, cdp = b.page.locator("canvas").bounding_box(), b.context.new_cdp_session(b.page)
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    points = lambda d: [{"x": x - d, "y": y, "id": 1}, {"x": x + d, "y": y, "id": 2}]  # noqa: E731
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": points(start)})
+    for i in range(1, 9):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": points(start + (end - start) * i / 8)})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+def live_view(b, s):
+    b.open()
+    b.see("Ready", 15, "state")
+    assert s.viewers() == 0
+    b.tap("tab-View")
+    b.see("pictures per second", 10, "live")
+    time.sleep(2)
+    first = picture(b)
+    assert first[0] > 0.05 and first[1] > 50, first[:2]
+    assert s.viewers() == 1, s.viewers()
+    b.shot("live-behind")
+    b.tap("from")
+    time.sleep(1)
+    assert picture(b)[0] > 0.02
+    b.shot("live-above")
+    rate = int(re.search(r"Live, (\d+)", b.id("live").inner_text())[1])
+    assert b.page.evaluate(f"{GL}.getError()") == 0
+    b.tap("tab-Scanner")
+    s.until("view closed", lambda _: s.viewers() == 0, 5)
+    b.tap("tab-View")
+    b.see("pictures per second", 10, "live")
+    s.fault("no_points")
+    silent = b.see("The lidar sends no points", 10, "live")
+    s.fault("no_points", "off")
+    b.see("pictures per second", 15, "live")
+    b.clean()
+    return f"{rate} pictures per second, drawn in software; silence shown after {silent} s"
+
+
+def map_view(b, s):
+    """Map and way, moving the view, a lost graphics memory, a hidden page, a new map."""
+    walked = lambda: int(re.search(r"(\d+) m walked", b.id("live").inner_text())[1])  # noqa: E731
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("tab-View")
+    b.tap("source")
+    b.see("Following", 20, "live")
+    s.until("some way", lambda _: walked() >= 8, 40)
+    b.shot("map-behind")
+    b.tap("from")
+    time.sleep(0.5)
+    b.shot("map-above")
+    b.tap("from")
+    # nothing new for a moment, so that pictures can be compared
+    s.freeze_live()
+    before = at_rest(b)
+    assert before[0] > 0.1 and before[1] > 100, before[:2]
+    box = b.page.locator("canvas").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    moves = {}
+    b.page.mouse.move(x, y)
+    b.page.mouse.down()
+    b.page.mouse.move(x + 60, y, steps=5)
+    b.page.mouse.up()
+    moves["turned"] = differ(before[2], picture(b)[2])
+    b.page.mouse.move(x, y)
+    b.page.mouse.down()
+    b.page.mouse.move(x - 60, y, steps=5)
+    b.page.mouse.up()
+    assert (d := differ(before[2], at_rest(b)[2])) < 0.005, f"turned back, {d:.1%} of the picture is different"
+    b.page.mouse.wheel(0, 500)
+    time.sleep(0.3)
+    moves["wheel"] = differ(before[2], picture(b)[2])
+    b.page.mouse.wheel(0, -500)
+    assert (d := differ(before[2], at_rest(b)[2])) < 0.005, f"zoomed back, {d:.1%} of the picture is different"
+    if BROWSER == "chromium":
+        fingers(b, 40, 120)
+        moves["fingers"] = differ(before[2], picture(b)[2])
+        fingers(b, 120, 40)
+    assert min(moves.values()) > 0.05, moves
+    # the browser takes the graphics memory away and gives it back
+    now = at_rest(b)
+    b.page.evaluate(f"window.taken = {GL}.getExtension('WEBGL_lose_context'); taken.loseContext()")
+    time.sleep(0.5)
+    b.page.evaluate("taken.restoreContext()")
+    time.sleep(0.7)
+    after = at_rest(b)
+    assert differ(now[2], after[2]) < 0.005 and after[0] > 0.1, "the picture is not the same after the loss"
+    assert b.page.evaluate(f"{GL}.getError()") == 0
+    s.freeze_live(False)
+    b.see("Following", 20, "live")
+    # hidden and seen again: the way goes on meanwhile
+    way = walked()
+    hide = "Object.defineProperty(document, 'visibilityState', {value: '%s', configurable: true}); document.dispatchEvent(new Event('visibilitychange'))"
+    b.page.evaluate(hide % "hidden")
+    s.until("no viewer while hidden", lambda _: s.viewers() == 0, 6)
+    time.sleep(4)
+    b.page.evaluate(hide % "visible")
+    b.see("Following", 10, "live")
+    assert walked() >= way + 1, (way, walked())
+    b.tap("new")
+    b.see("Following, 0 m", 20, "live")
+    b.tap("source")
+    b.see("pictures per second", 10, "live")
+    b.clean("WebGL: CONTEXT_LOST")
+    return ", ".join(f"{k} {v:.0%} of the picture" for k, v in moves.items())
+
+
+def leaks(b, s):
+    """Opened and left 40 times: no connection stays, and the memory does not grow."""
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("tab-View")
+    b.tap("source")
+    b.see("Following", 20, "live")
+    time.sleep(8)
+
+    def megabytes():
+        """Memory of the graphics process and of all together"""
+        time.sleep(1)
+        rows = subprocess.run(["ps", "-eo", "pid,ppid,rss,args"], capture_output=True, text=True, check=True).stdout.splitlines()[1:]
+        rows = [r.split(None, 3) for r in rows]
+        rows = {r[0]: r for r in rows}
+
+        def below(pid):
+            return pid in roots or (pid in rows and below(rows[pid][1]))
+
+        roots = {b.root()}
+        rows = [r for r in rows.values() if below(r[0])]
+        graphics = sum(int(r[2]) for r in rows if "gpu-process" in r[3]) / 1024
+        assert graphics > 10, "the graphics process was not found"
+        return graphics, sum(int(r[2]) for r in rows) / 1024
+
+    sizes = []
+    # clicked by the page itself, because playwright holds on to every element that it has waited for
+    click = "async names => { for (const n of names) { document.querySelector(`[data-testid=${n}]`).click(); await new Promise(d => setTimeout(d, 150)); } }"
+    for i in range(40):
+        b.page.evaluate(click, ["tab-Scanner", "tab-View", *(["source"] if i % 2 else [])])
+        time.sleep(0.3)
+        if i in (9, 39):
+            b.tap("tab-Scanner")
+            s.until("no viewer", lambda _: s.viewers() == 0, 6)
+            time.sleep(1)
+            if BROWSER == "chromium":
+                cdp = b.context.new_cdp_session(b.page)
+                cdp.send("HeapProfiler.collectGarbage")
+                heap = {m["name"]: m["value"] for m in cdp.send("Performance.enable") or cdp.send("Performance.getMetrics")["metrics"]}
+                sizes.append((*megabytes(), heap["JSHeapUsedSize"] / 1e6, heap["Nodes"]))
+            b.tap("tab-View")
+    b.see("pictures per second", 10, "live")
+    assert s.viewers() == 1, s.viewers()
+    b.clean()  # also no warning about too many WebGL contexts
+    if not sizes:
+        return "memory not measured in this browser"
+    (graphics, _, heap, nodes), (graphics2, _, heap2, nodes2) = sizes
+    assert graphics2 < graphics * 1.15 + 20 and heap2 < heap * 1.2 + 2 and nodes2 < nodes + 30, sizes  # 30 times more
+    return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
+
+
+TRIALS = {f.__name__: f for f in (main_functions, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):
