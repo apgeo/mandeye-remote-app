@@ -95,7 +95,7 @@ def build(service, token):
         app.router.add_post(f"/v1/recording/{name}", command(name))
     app.router.add_get("/v1/events", events)
     app.router.add_get("/v1/surveys", surveys)
-    app.router.add_patch("/v1/surveys/{id}", rename)
+    app.router.add_put("/v1/surveys/{id}", rename)
 
     async def close_streams(_):
         for task in streams:

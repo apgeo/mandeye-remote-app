@@ -1,24 +1,27 @@
 {
-  "name": "app",
+  "name": "mandeye-remote",
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.5",
     "expo-build-properties": "~58.0.12",
+    "expo-camera": "~58.0.15",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
-    "react-native": "0.88.2"
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
-    "web": "expo start --web"
+    "types": "npx -y openapi-typescript@7.13.0 ../api/openapi.yaml -o src/api.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test src/*.test.ts"
   },
   "private": true
 }

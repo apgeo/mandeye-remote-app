@@ -1,0 +1,80 @@
+package io.github.apgeo.scannerlink
+
+import android.net.Network
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Where the scanner is and how to reach it. */
+data class Target(val url: String, val token: String, val ssid: String?, val password: String?, val linkLostAfterMs: Long) {
+  companion object {
+    fun parse(json: String): Target {
+      val o = JSONObject(json)
+      fun text(name: String) = if (o.isNull(name)) null else o.getString(name).ifEmpty { null }
+      return Target(o.getString("url").trimEnd('/'), o.getString("token"), text("ssid"), text("password"),
+        o.optLong("linkLostAfterS", 60) * 1000)
+    }
+  }
+}
+
+/** What service and screens share. The service writes, the module reads and passes changes to JavaScript. */
+object Link {
+  /** connecting | waiting_wifi | wifi_refused | online | lost | unauthorized | off */
+  @Volatile var state = "off"
+    private set
+
+  @Volatile var status: String? = null
+    private set
+
+  @Volatile var network: Network? = null
+
+  @Volatile var target: Target? = null
+
+  @Volatile var listener: ((event: String, value: String) -> Unit)? = null
+
+  fun setState(value: String) {
+    if (state == value) return
+    state = value
+    listener?.invoke("onLink", value)
+  }
+
+  fun setStatus(value: String?) {
+    status = value
+    if (value != null) listener?.invoke("onStatus", value)
+  }
+
+  fun open(target: Target, method: String, path: String, readTimeoutMs: Int): HttpURLConnection {
+    val url = URL(target.url + path)
+    // Bound to the scanner's WiFi. Otherwise Android would send this over mobile data, as that WiFi has no internet.
+    val network = network
+    if (target.ssid != null && network == null) throw IOException("Not connected to the scanner's WiFi")
+    val c = (if (network != null) network.openConnection(url) else url.openConnection()) as HttpURLConnection
+    c.requestMethod = method
+    c.connectTimeout = 5000
+    c.readTimeout = readTimeoutMs
+    c.useCaches = false
+    c.setRequestProperty("X-Mandeye-Token", target.token)
+    return c
+  }
+
+  /** @return HTTP code and body */
+  fun request(method: String, path: String, body: String?): Pair<Int, String> {
+    val target = target ?: throw IOException("Not connected")
+    val c = open(target, method, path, 20000)
+    try {
+      if (method != "GET") {
+        val bytes = (body ?: "{}").toByteArray()
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(bytes.size) // also keeps Android from repeating a command by itself
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(bytes) }
+      }
+      val code = c.responseCode
+      val stream = if (code < 400) c.inputStream else c.errorStream
+      return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+    } finally {
+      c.disconnect()
+    }
+  }
+}

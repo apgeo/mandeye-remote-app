@@ -1,0 +1,28 @@
+#!/bin/sh
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | uninstall
+set -eu
+state=/var/lib/mandeye-remote
+[ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
+case ${1:-} in
+  qr) exec python3 /opt/mandeye-gateway/qr.py "$state";;
+  status) systemctl --no-pager --lines=5 status mandeye_controller mandeye-gateway mandeye-ap-net mandeye-ap mandeye-ap-dhcp || true;;
+  uninstall)
+    for s in mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do
+      systemctl disable --now $s.service 2>/dev/null || true
+      rm -f "/etc/systemd/system/$s.service"
+    done
+    restart=
+    for f in control_program liblivox2_lib.so; do
+      if [ -f "$state/original/$f" ]; then cp -p "$state/original/$f" "/opt/mandeye/$f.new"; mv "/opt/mandeye/$f.new" "/opt/mandeye/$f"; restart=1; fi
+    done
+    rm -f /etc/NetworkManager/conf.d/mandeye-remote.conf /etc/mandeye-gateway.toml
+    rm -f /etc/mandeye-remote/hostapd.conf /etc/mandeye-remote/dnsmasq.conf /etc/mandeye-remote/nftables.conf /etc/mandeye-remote/network.sh
+    rmdir /etc/mandeye-remote 2>/dev/null || true
+    rm -rf /opt/mandeye-gateway /var/lib/mandeye-remote
+    systemctl daemon-reload
+    systemctl try-reload-or-restart NetworkManager.service 2>/dev/null || true
+    [ -z "$restart" ] || systemctl restart --no-block mandeye_controller.service
+    rm -f /usr/local/sbin/mandeye-remote
+    echo "Removed. The controller is the original again. Debian packages and the list of survey names on the USB stick are kept.";;
+  *) sed -n 2p "$0"; exit 2;;
+esac

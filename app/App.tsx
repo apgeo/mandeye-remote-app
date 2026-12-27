@@ -1,127 +1,119 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Command, readStatus, sendCommand, Status } from './src/scanner';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, KeyboardAvoidingView, Linking, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { parseCode } from './src/connect.ts';
+import { connect, demo, type ScannerLink, type Snapshot } from './src/link.ts';
+import { MainScreen } from './src/screens/MainScreen.tsx';
+import { type Mode, SettingsScreen } from './src/screens/SettingsScreen.tsx';
+import { SurveysScreen } from './src/screens/SurveysScreen.tsx';
+import { color } from './src/ui.tsx';
 
-// 10.0.2.2 is this computer as seen from the Android emulator.
-const DEFAULT_ADDRESS = 'http://10.0.2.2:8003';
+const TABS = ['Scanner', 'Surveys', 'Settings'] as const;
+const NOTHING: Snapshot = { link: 'off', status: null };
+const mayNotify = () => Platform.OS !== 'android' || Platform.Version < 33
+  ? Promise.resolve(true) : PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
 
 export default function App() {
-  const [address, setAddress] = useState(DEFAULT_ADDRESS);
-  const [status, setStatus] = useState<Status | null>(null);
-  const [online, setOnline] = useState(false);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [rate, setRate] = useState<number | null>(null);
-  const previous = useRef<{ at: number; packets: number } | null>(null);
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Scanner');
+  const [mode, setMode] = useState<Mode | null>(null); // null: settings not read yet
+  const [lostAfter, setLostAfter] = useState(60);
+  const [link, setLink] = useState<ScannerLink | null>(null);
+  const [now, setNow] = useState(NOTHING);
+  const [seenAt, setSeenAt] = useState(Date.now());
+  const [notifications, setNotifications] = useState(true);
 
-  useEffect(() => {
-    AsyncStorage.getItem('address').then((saved) => saved && setAddress(saved)).catch(() => {});
+  const askNotifications = useCallback(async () => {
+    if (Platform.OS === 'android' && Platform.Version >= 33) await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    setNotifications(await mayNotify());
   }, []);
 
+  const change = useCallback((next: Mode) => {
+    setMode(next);
+    AsyncStorage.setItem('mode', JSON.stringify(next)).catch(() => {});
+    setTab(next.kind === 'none' ? 'Settings' : 'Scanner');
+    if (next.kind === 'scanner') askNotifications();
+  }, [askNotifications]);
+
   useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    previous.current = null;
-    const poll = async () => {
-      try {
-        const next = await readStatus(address);
-        if (stopped) return;
-        const packets = next.lidar?.counters?.lidar;
-        const now = Date.now();
-        if (packets !== undefined) {
-          const before = previous.current;
-          if (before && packets >= before.packets) setRate(((packets - before.packets) * 1000) / (now - before.at));
-          previous.current = { at: now, packets };
-        } else setRate(null);
-        setStatus(next);
-        setOnline(true);
-      } catch {
-        if (!stopped) setOnline(false);
+    (async () => {
+      const [savedMode, savedWait, url] = await Promise.all([AsyncStorage.getItem('mode'), AsyncStorage.getItem('lostAfter'), Linking.getInitialURL()])
+        .catch(() => [null, null, null]);
+      if (savedWait) setLostAfter(Number(savedWait));
+      const opened = url ? parseCode(url) : null;
+      if (opened) change({ kind: 'scanner', connection: opened });
+      else {
+        const saved: Mode = savedMode ? JSON.parse(savedMode) : { kind: 'none' };
+        setMode(saved);
+        if (saved.kind === 'none') setTab('Settings');
       }
-      if (!stopped) timer = setTimeout(poll, 1000);
-    };
-    poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [address]);
+      setNotifications(await mayNotify());
+    })();
+    const links = Linking.addEventListener('url', ({ url }) => {
+      const connection = parseCode(url);
+      if (connection) change({ kind: 'scanner', connection });
+    });
+    const active = AppState.addEventListener('change', (state) => { if (state === 'active') mayNotify().then(setNotifications); });
+    return () => { links.remove(); active.remove(); };
+  }, [change]);
 
-  const run = useCallback(async (command: Command) => {
-    setBusy(true);
-    setMessage('');
-    try {
-      setStatus(await sendCommand(address, command));
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    if (!mode || mode.kind === 'none') {
+      setLink(null);
+      setNow(NOTHING);
+      return;
     }
-  }, [address]);
+    const next = mode.kind === 'demo' ? demo() : connect(mode.connection, lostAfter);
+    setLink(next);
+    let seen: Snapshot['status'] = null;
+    return next.watch((snapshot) => {
+      if (snapshot.status && JSON.stringify(snapshot.status) !== JSON.stringify(seen)) {
+        seen = snapshot.status;
+        setSeenAt(Date.now());
+      }
+      setNow(snapshot);
+    });
+  }, [mode, lostAfter]);
 
-  const idle = status?.state === 'IDLE' || status?.state === 'STOPPED';
-  const last = status?.lastLazStatus;
+  const onMode = (next: Mode) => {
+    if (next.kind !== 'scanner') link?.stop(); // ends the background service
+    change(next);
+  };
+
   return (
-    <SafeAreaView style={s.screen}>
-      <StatusBar style="auto" />
-      <ScrollView contentContainerStyle={s.body}>
-        <Text style={s.title}>MANDEYE remote</Text>
-        <TextInput
-          testID="address" style={s.input} defaultValue={address} key={address}
-          autoCapitalize="none" autoCorrect={false}
-          onSubmitEditing={(e) => {
-            const value = e.nativeEvent.text.trim().replace(/\/+$/, '');
-            setAddress(value);
-            AsyncStorage.setItem('address', value).catch(() => {});
-          }}
-        />
-        <Text testID="state" style={[s.state, !online && s.bad]}>
-          {online ? status?.state : status ? 'LINK LOST' : 'CONNECTING'}
-        </Text>
-        {!online && status && <Text style={s.bad}>A running recording continues on the scanner.</Text>}
-        <View style={s.row}>
-          <Button label="Start" disabled={!online || busy || !idle} onPress={() => run('start')} />
-          <Button label="Stop" disabled={!online || busy || status?.state !== 'SCANNING'} onPress={() => run('stop')} />
-          <Button label="Still scan" disabled={!online || busy || !idle} onPress={() => run('still')} />
+    <SafeAreaProvider>
+      <SafeAreaView style={a.screen}>
+        <StatusBar style="light" />
+        <KeyboardAvoidingView style={a.screen} behavior="padding">
+          <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
+            {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
+            {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} />}
+            {tab === 'Surveys' && <SurveysScreen link={link} online={now.link === 'online'} />}
+            {tab === 'Settings' && mode && (
+              <SettingsScreen mode={mode} onMode={onMode} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
+                onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+        <View style={a.tabs} accessibilityRole="tablist">
+          {TABS.map((t) => (
+            <Pressable key={t} testID={`tab-${t}`} accessibilityRole="tab" accessibilityLabel={t} accessibilityState={{ selected: tab === t }} style={a.tab} onPress={() => setTab(t)}>
+              <Text style={[a.tabText, tab === t && a.selected]}>{t}</Text>
+            </Pressable>
+          ))}
         </View>
-        {!!message && <Text testID="message" style={s.bad}>{message}</Text>}
-        <Field name="Lidar" value={status?.lidar?.LivoxLidarInfo?.sn ?? status?.lidar_sdk} />
-        <Field name="Lidar packets/s" value={rate === null ? undefined : rate.toFixed(0)} />
-        <Field name="Last file" value={last?.filename ? last.filename.split('/').slice(-2).join('/') : undefined} />
-        <Field name="Points in last file" value={last?.filename ? last.points_count?.toLocaleString() : undefined} />
-        <Field name="CPU temperature" value={(status?.cpu_temp_c ?? -1) > 0 ? `${status!.cpu_temp_c!.toFixed(0)} °C` : undefined} />
-        <Field name="Free memory" value={status?.mem_available_mb ? `${status.mem_available_mb} MB` : undefined} />
-      </ScrollView>
-    </SafeAreaView>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
-function Button(p: { label: string; disabled: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={p.label} disabled={p.disabled} onPress={p.onPress}
-      style={[s.button, p.disabled && s.disabled]}>
-      <Text style={s.buttonText}>{p.label}</Text>
-    </Pressable>
-  );
-}
-
-function Field({ name, value }: { name: string; value?: string }) {
-  return (
-    <View style={s.field}><Text style={s.name}>{name}</Text><Text style={s.value}>{value ?? '—'}</Text></View>
-  );
-}
-
-const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#fff' },
-  body: { padding: 20, paddingTop: 56, gap: 12 },
-  title: { fontSize: 22, fontWeight: '600' },
-  input: { borderWidth: 1, borderColor: '#aaa', borderRadius: 8, padding: 10, color: '#000' },
-  state: { fontSize: 28, fontWeight: '700', color: '#0a6b2d' },
-  bad: { color: '#b3261e' },
-  row: { flexDirection: 'row', gap: 10 },
-  button: { flex: 1, backgroundColor: '#1a56a8', borderRadius: 10, paddingVertical: 18, alignItems: 'center' },
-  disabled: { opacity: 0.35 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  field: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-  name: { color: '#555' },
-  value: { flexShrink: 1, textAlign: 'right' },
+const a = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.back },
+  body: { padding: 16, gap: 14 },
+  demo: { color: '#ffd180', textAlign: 'center', fontWeight: '700', letterSpacing: 2 },
+  tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: color.line },
+  tab: { flex: 1, minHeight: 58, alignItems: 'center', justifyContent: 'center' },
+  tabText: { color: color.dim, fontSize: 16 },
+  selected: { color: color.key, fontWeight: '700' },
 });

@@ -1,0 +1,12 @@
+[Unit]
+Description=MANDEYE access point: address and firewall
+Before=mandeye-ap.service mandeye-ap-dhcp.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/mandeye-remote/network.sh up
+ExecStop=/etc/mandeye-remote/network.sh down
+
+[Install]
+WantedBy=multi-user.target

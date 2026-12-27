@@ -1,0 +1,53 @@
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { Tone } from './view.ts';
+
+// Dark, because the app is used underground; strong contrast for daylight.
+export const color = { back: '#101418', card: '#1c2329', line: '#36414b', text: '#f4f7f9', dim: '#a9b6c0', key: '#4da3ff' };
+export const TONE: Record<Tone, { back: string; text: string }> = {
+  good: { back: '#14532d', text: '#ffffff' },
+  active: { back: '#0b4a8f', text: '#ffffff' },
+  warning: { back: '#ffc53d', text: '#1a1300' },
+  bad: { back: '#c62828', text: '#ffffff' },
+  quiet: { back: '#36414b', text: '#ffffff' },
+};
+
+export function Button(p: { label: string; onPress: () => void; disabled?: boolean; big?: boolean; tone?: Tone; testID?: string }) {
+  const tone = TONE[p.tone ?? 'quiet'];
+  return (
+    <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ disabled: !!p.disabled }}
+      disabled={p.disabled} onPress={p.onPress}
+      style={({ pressed }) => [s.button, p.big && s.big, { backgroundColor: tone.back }, p.disabled && s.disabled, pressed && s.pressed]}>
+      <Text style={[s.buttonText, p.big && s.bigText, { color: tone.text }]}>{p.label}</Text>
+    </Pressable>
+  );
+}
+
+export function Row({ name, value, bad }: { name: string; value: string; bad?: boolean }) {
+  return (
+    <View style={s.row} accessible accessibilityLabel={`${name}: ${value}`}>
+      <Text style={s.name}>{name}</Text>
+      <Text style={[s.value, bad && { color: '#ff8a80' }]}>{value}</Text>
+    </View>
+  );
+}
+
+export const Card = ({ children }: { children: ReactNode }) => <View style={s.card}>{children}</View>;
+
+export const s = StyleSheet.create({
+  button: { flexGrow: 1, minHeight: 52, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  big: { minHeight: 96, borderRadius: 18 },
+  disabled: { opacity: 0.35 },
+  pressed: { opacity: 0.7 },
+  buttonText: { fontSize: 17, fontWeight: '600' },
+  bigText: { fontSize: 28, fontWeight: '700' },
+  card: { backgroundColor: color.card, borderRadius: 14, padding: 16, gap: 10 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  name: { color: color.dim, fontSize: 16 },
+  value: { color: color.text, fontSize: 16, fontWeight: '600', flexShrink: 1, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  text: { color: color.text, fontSize: 16, lineHeight: 22 },
+  dim: { color: color.dim, fontSize: 15, lineHeight: 21 },
+  heading: { color: color.text, fontSize: 20, fontWeight: '700' },
+  input: { borderWidth: 1, borderColor: color.line, borderRadius: 10, paddingHorizontal: 14, minHeight: 50, color: color.text, fontSize: 17 },
+  buttons: { flexDirection: 'row', gap: 12 },
+});

@@ -1,0 +1,4 @@
+# A system as the scanner's: the controller package's own dependencies are there, those of the phone connection are not.
+ARG DEBIAN=bookworm
+FROM debian:${DEBIAN}-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends '^libgpiod[23]$' libserial1 libzmq5 '^libpistache0.*' iproute2 python3-minimal && rm -rf /var/lib/apt/lists/*

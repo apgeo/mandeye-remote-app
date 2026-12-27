@@ -71,11 +71,11 @@ class Server(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("POST", "/v1/recording/stop", "CommandResult"))["result"], "accepted")
         await asyncio.sleep(4)
         survey, = (await self.call("GET", "/v1/surveys", "SurveyList"))["surveys"]
-        renamed = await self.call("PATCH", "/v1/surveys/" + survey["id"], "Survey", json={"name": "Höhle 1"})
+        renamed = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", json={"name": "Höhle 1"})
         self.assertEqual((renamed["name"], renamed["files"]), ("Höhle 1", 1))
-        await self.call("PATCH", "/v1/surveys/none", "Error", 404, json={"name": "x"})
+        await self.call("PUT", "/v1/surveys/none", "Error", 404, json={"name": "x"})
         for bad in ({"json": {}}, {"json": {"name": 5}}, {"json": {"name": "x" * 101}}, {"data": b"{"}):
-            await self.call("PATCH", "/v1/surveys/" + survey["id"], "Error", 400, **bad)
+            await self.call("PUT", "/v1/surveys/" + survey["id"], "Error", 400, **bad)
         task.cancel()
         self.assertTrue((await self.call("GET", "/v1/status", "Status"))["safe_to_power_off"])
         for kind, data in events:

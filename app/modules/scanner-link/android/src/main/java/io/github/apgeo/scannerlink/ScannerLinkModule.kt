@@ -1,0 +1,44 @@
+package io.github.apgeo.scannerlink
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+/** JavaScript side of [LinkService]. */
+class ScannerLinkModule : Module() {
+  private val context: Context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  override fun definition() = ModuleDefinition {
+    Name("ScannerLink")
+    Events("onLink", "onStatus")
+
+    OnCreate { Link.listener = { event, value -> sendEvent(event, mapOf("value" to value)) } }
+    OnDestroy { Link.listener = null }
+
+    /** What is known right now, for a screen that has just opened. */
+    Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status) }
+
+    Function("start") { target: String ->
+      Target.parse(target)
+      ContextCompat.startForegroundService(context, Intent(context, LinkService::class.java).putExtra(LinkService.TARGET, target))
+    }
+
+    Function("stop") {
+      context.getSharedPreferences(LinkService.PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+      context.stopService(Intent(context, LinkService::class.java))
+    }
+
+    AsyncFunction("request") { method: String, path: String, body: String? ->
+      try {
+        val (code, text) = Link.request(method, path, body)
+        mapOf("code" to code, "body" to text)
+      } catch (e: java.io.IOException) {
+        throw CodedException("ERR_LINK", e.message ?: "No connection to the scanner", e)
+      }
+    }
+  }
+}

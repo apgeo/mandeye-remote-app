@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { parseCode } from './connect.ts';
+import { DemoScanner } from './demo.ts';
+import { ALERT_TEXT, type Alert, duration, type LinkState, mainView, minutes, size, type State, type Status } from './view.ts';
+
+const states: State[] = ['starting', 'idle', 'recording', 'saving', 'still_countdown', 'still_recording', 'lidar_error', 'storage_error', 'offline'];
+const base = new DemoScanner().status();
+const status = (state: State, more: Partial<Status> = {}): Status => ({ ...base, state, ...more });
+
+test('lists here and in the interface file are the same', () => {
+  const spec = readFileSync(new URL('../../api/openapi.yaml', import.meta.url), 'utf8');
+  assert.deepEqual(states, /enum: \[(starting.*?)\]/.exec(spec)![1].split(', '));
+  const alerts = /AlertCode:[\s\S]*?enum:\n([\s\S]*?)\n    Alert:/.exec(spec)![1].match(/- (\w+)/g)!.map((a) => a.slice(2));
+  assert.deepEqual(Object.keys(ALERT_TEXT).sort(), alerts.sort());
+});
+
+test('generated types are up to date', () => {
+  const out = join(mkdtempSync(join(tmpdir(), 'types-')), 'api.ts');
+  execFileSync('npx', ['-y', 'openapi-typescript@7.13.0', '../api/openapi.yaml', '-o', out], { stdio: 'ignore' });
+  assert.equal(readFileSync(out, 'utf8'), readFileSync(new URL('./api.ts', import.meta.url), 'utf8'), 'run: npm run types');
+});
+
+test('buttons fit every state', () => {
+  for (const state of states) {
+    const v = mainView('online', status(state));
+    assert.equal(v.can.start, state === 'idle', state);
+    assert.equal(v.can.still, state === 'idle', state);
+    assert.equal(v.can.stop, state === 'recording', state);
+    assert.ok(v.title && !v.stale);
+  }
+});
+
+test('a lost link is never shown as stopped and offers no buttons', () => {
+  for (const state of states) {
+    const v = mainView('lost', status(state));
+    assert.equal(v.title, 'Link lost');
+    assert.ok(v.stale && !v.can.start && !v.can.stop && !v.can.still);
+    assert.doesNotMatch(v.hint!, /stopp|ended/i);
+    assert.equal(/continues/.test(v.hint!), ['recording', 'saving', 'still_countdown', 'still_recording'].includes(state), state);
+  }
+});
+
+test('every link state has a title and a hint', () => {
+  for (const link of ['off', 'connecting', 'waiting_wifi', 'wifi_refused', 'lost', 'unauthorized', 'online'] as LinkState[]) {
+    const v = mainView(link, null);
+    assert.ok(v.title && v.hint && !v.can.start, link);
+  }
+});
+
+test('alerts change the colour', () => {
+  for (const code of Object.keys(ALERT_TEXT) as Alert['code'][]) assert.ok(ALERT_TEXT[code].text && ALERT_TEXT[code].advice);
+  assert.equal(mainView('online', status('recording')).tone, 'active');
+  assert.equal(mainView('online', status('recording', { health: 'warning' })).tone, 'warning');
+  assert.equal(mainView('online', status('idle', { health: 'critical' })).tone, 'bad');
+});
+
+test('QR code', () => {
+  const ok = parseCode('mandeye://connect?url=http://10.55.0.1:8080&token=abc&ssid=mandeye%201&password=p%26w%3D&name=Scanner');
+  assert.deepEqual(ok, { url: 'http://10.55.0.1:8080', token: 'abc', ssid: 'mandeye 1', password: 'p&w=', name: 'Scanner' });
+  assert.equal(parseCode('mandeye://connect?url=http://10.0.2.2:8080/&token=abc')?.ssid, null);
+  for (const bad of ['', 'https://example.org', 'mandeye://connect?url=http://a', 'mandeye://connect?token=x&url=javascript:1',
+    'mandeye://connect?token=x&url=http://a/b', 'mandeye://connect?token=%E0&url=http://a']) assert.equal(parseCode(bad), null, bad);
+});
+
+test('numbers', () => {
+  assert.deepEqual([0, 59.9, 60, 3725, null].map(duration), ['0:00', '0:59', '1:00', '1:02:05', '–']);
+  assert.deepEqual([500, 2.2e6, 4.81e10, null].map(size), ['1 kB', '2 MB', '48.1 GB', '–']);
+  assert.deepEqual([4.9, 119, 1700, null].map(minutes), ['4 min', '119 min', '28 h', '–']);
+});
+
+test('demo scanner records, stops and names', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 1_800_000_000_000 });
+  const scanner = new DemoScanner();
+  let last: Status | null = null;
+  const end = scanner.watch((s) => { last = s.status; });
+  const state = () => last!.state;
+  assert.equal((await scanner.command('stop', null)).result, 'rejected');
+  assert.equal((await scanner.command('start', 'Cave')).result, 'accepted');
+  assert.equal((await scanner.command('still', null)).reason, 'not_idle');
+  t.mock.timers.tick(12_000);
+  assert.deepEqual([state(), last!.recording!.files, last!.recording!.survey_name], ['recording', 2, 'Cave']);
+  await scanner.command('stop', null);
+  assert.equal(state(), 'saving');
+  t.mock.timers.tick(3_000);
+  await scanner.command('still', null);
+  t.mock.timers.tick(6_000);
+  assert.equal(state(), 'still_recording');
+  t.mock.timers.tick(31_000);
+  assert.equal(state(), 'saving');
+  t.mock.timers.tick(3_000);
+  assert.equal(state(), 'idle');
+  const { surveys } = await scanner.surveys();
+  assert.deepEqual(surveys.map((s) => [s.kind, s.name, s.active, s.files]), [['still', null, false, 1], ['continuous', 'Cave', false, 3]]);
+  assert.equal((await scanner.rename(surveys[0].id, ' x ')).name, 'x');
+  end();
+});

@@ -1,0 +1,23 @@
+[Unit]
+Description=MANDEYE phone gateway
+After=network.target mandeye-ap-net.service
+
+[Service]
+User=@USER@
+# for vcgencmd (power supply state)
+SupplementaryGroups=video
+Environment=PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m mandeye_gateway
+Restart=always
+RestartSec=2
+# the recording always comes first
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryMax=200M
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

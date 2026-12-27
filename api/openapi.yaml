@@ -107,7 +107,7 @@ paths:
                 two: { $ref: '#/components/examples/surveys' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /v1/surveys/{id}:
-    patch:
+    put:
       operationId: renameSurvey
       summary: Give a survey a name. The recorded files are never changed
       parameters:

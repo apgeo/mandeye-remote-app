@@ -1,0 +1,93 @@
+// What the main screen says for every link state, scanner state and alert. No React here, so it can be checked directly.
+import type { components } from './api.ts';
+
+export type Schemas = components['schemas'];
+export type Status = Schemas['Status'];
+export type State = Schemas['State'];
+export type Alert = Schemas['Alert'];
+export type Survey = Schemas['Survey'];
+export type CommandResult = Schemas['CommandResult'];
+export type LinkState = 'off' | 'connecting' | 'waiting_wifi' | 'wifi_refused' | 'online' | 'lost' | 'unauthorized';
+export type Command = 'start' | 'stop' | 'still';
+export type Tone = 'good' | 'active' | 'warning' | 'bad' | 'quiet';
+
+const STATE: Record<State, { title: string; tone: Tone; hint?: string }> = {
+  starting: { title: 'Starting', tone: 'quiet', hint: 'The scanner is waiting for the lidar.' },
+  idle: { title: 'Ready', tone: 'good' },
+  recording: { title: 'Recording', tone: 'active' },
+  saving: { title: 'Saving', tone: 'active', hint: 'Do not switch off yet.' },
+  still_countdown: { title: 'Hold still', tone: 'active', hint: 'The still scan is about to begin.' },
+  still_recording: { title: 'Still scan', tone: 'active', hint: 'Do not move the scanner.' },
+  lidar_error: { title: 'Lidar error', tone: 'bad', hint: 'Check the lidar cable, then restart the scanner.' },
+  storage_error: { title: 'Disk error', tone: 'bad', hint: 'Check the USB stick, then restart the scanner.' },
+  offline: { title: 'No recording program', tone: 'bad', hint: 'The scanner is reachable, but its recording program does not answer.' },
+};
+
+const LINK: Record<Exclude<LinkState, 'online' | 'lost'>, { title: string; tone: Tone; hint: string }> = {
+  off: { title: 'Not connected', tone: 'quiet', hint: 'Connect to a scanner in Settings.' },
+  connecting: { title: 'Connecting', tone: 'quiet', hint: 'Looking for the scanner.' },
+  waiting_wifi: { title: 'Joining WiFi', tone: 'quiet', hint: 'Allow the connection when Android asks.' },
+  wifi_refused: { title: 'No scanner WiFi', tone: 'bad', hint: 'The WiFi was not found or not allowed. Go closer to the scanner and connect again.' },
+  unauthorized: { title: 'Access refused', tone: 'bad', hint: 'The access code has changed. Scan the QR code of the scanner again.' },
+};
+
+export const ALERT_TEXT: Record<Alert['code'], { text: string; advice: string }> = {
+  save_failed: { text: 'Saving failed', advice: 'Data is being lost. Stop and check the USB stick.' },
+  no_new_file: { text: 'No new files', advice: 'Nothing is being saved. Stop and check the USB stick.' },
+  lidar_lost: { text: 'Lidar silent', advice: 'Check the lidar cable.' },
+  imu_lost: { text: 'No motion data', advice: 'The recording cannot be used without it. Restart the scanner.' },
+  storage_missing: { text: 'USB stick missing', advice: 'It is missing or cannot be written.' },
+  storage_low: { text: 'Disk almost full', advice: 'Less than 15 minutes left.' },
+  storage_very_low: { text: 'Disk full soon', advice: 'Less than 5 minutes left.' },
+  storage_slow: { text: 'USB stick too slow', advice: 'Points may get lost. Use a faster stick next time.' },
+  under_voltage: { text: 'Low voltage', advice: 'Charge or change the battery.' },
+  throttled: { text: 'Scanner slowed down', advice: 'It is too hot or short of power.' },
+  hot: { text: 'Scanner hot', advice: 'Let it cool down.' },
+  stopped_unexpectedly: { text: 'Recording ended by itself', advice: 'Check the scanner before you go on.' },
+  controller_restarted: { text: 'Scanner restarted itself', advice: 'Check that it is recording.' },
+  controller_offline: { text: 'Recording program silent', advice: 'Look at the scanner. Restart it if this stays.' },
+  limited_status: { text: 'Few checks possible', advice: 'The scanner runs its original software.' },
+};
+
+export type View = { title: string; tone: Tone; hint: string | null; can: Record<Command, boolean>; stale: boolean };
+
+const BUSY: State[] = ['recording', 'saving', 'still_countdown', 'still_recording'];
+
+export function mainView(link: LinkState, status: Status | null): View {
+  const none = { start: false, stop: false, still: false };
+  if (link === 'online' && status) {
+    const s = STATE[status.state] ?? { title: status.state, tone: 'quiet' as Tone };
+    const tone = status.health === 'critical' ? 'bad' : status.health === 'warning' ? 'warning' : s.tone;
+    const idle = status.state === 'idle';
+    return { title: s.title, tone, hint: s.hint ?? null, can: { start: idle, still: idle, stop: status.state === 'recording' }, stale: false };
+  }
+  if (link === 'lost' || (link !== 'off' && status)) {
+    const busy = !!status && BUSY.includes(status.state);
+    return { title: 'Link lost', tone: 'warning', can: none, stale: true,
+      hint: busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.' };
+  }
+  const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
+  return { ...l, can: none, stale: false };
+}
+
+export function duration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return '–';
+  const s = Math.max(0, Math.floor(seconds));
+  const two = (n: number) => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
+export function size(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return '–';
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  return bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.round(bytes / 1e3)} kB`;
+}
+
+export function minutes(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '–';
+  return value >= 120 ? `${Math.floor(value / 60)} h` : `${Math.floor(value)} min`;
+}
+
+export function rejection(result: CommandResult): string | null {
+  return result.result === 'accepted' ? null : result.message ?? 'The scanner refused the command.';
+}

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Runs in the container that plays the scanner, see trial.sh. systemctl is replaced by a recorder.
+set -eu
+fail() { echo "  FAIL: $*"; exit 1; }
+sums() { (cd / && find etc opt usr/local var/lib/mandeye-remote usr/sbin/policy-rc.d -type f 2>/dev/null | grep -vE '^etc/(ld.so.cache|hosts|hostname|resolv.conf|group|passwd|shadow|gshadow|subuid|subgid|mtab|\.pwd.lock)' | sort | xargs sha256sum); }
+. /etc/os-release
+case $1 in
+install)
+  useradd -m pi
+  mkdir -p /pkg/DEBIAN /pkg/opt/mandeye /pkg/usr/lib
+  cp /ctl/control_program /ctl/liblivox2_lib.so /pkg/opt/mandeye/
+  for f in /ctl/*.so*; do case $f in */liblivox2_lib.so) ;; *) cp -a "$f" /pkg/usr/lib/;; esac; done
+  printf 'Package: mandeye-multisensor\nVersion: 0.82-fd29b40-mandeye-direct-cm5.h-aarch64\nArchitecture: amd64\nMaintainer: trial\nDescription: trial\n' > /pkg/DEBIAN/control
+  dpkg-deb -b /pkg /pkg.deb >/dev/null; dpkg -i /pkg.deb >/dev/null; ldconfig
+  printf '#!/bin/sh\necho "$@" >> /systemctl.log\ncase "$*" in *"-p User"*) echo pi;; esac\n' > /usr/local/bin/systemctl; chmod +x /usr/local/bin/systemctl
+  sums > /before
+  ! sh /media/usb/bundle/setup.sh --country RO >/tmp/no 2>&1 || fail "ran without an adapter"
+  ! sh /media/usb/bundle/setup.sh --interface eth0 --country Romania >/tmp/no 2>&1 || fail "accepted a wrong country"
+  sh /media/usb/bundle/setup.sh --check > /tmp/check; sums | cmp - /before || fail "--check changed something"
+  grep -E "Profile|Plan|Libraries" /tmp/check | sed 's/^/  /'
+  ip address add 10.55.0.1/24 dev eth0
+  sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install 2>&1 || { tail -20 /tmp/install; fail install; }
+  grep -q '^mandeye://connect?url=http://10.55.0.1:8080&token=[0-9a-f]\{32\}&ssid=mandeye-....&password=[0-9a-f]\{16\}' /tmp/install || fail "no code printed"
+  grep -q '█' /tmp/install || fail "no QR picture"
+  sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install2 2>&1 || fail "second installation"
+  [ "$(tail -1 /tmp/install)" = "$(tail -1 /tmp/install2)" ] || fail "second installation changed the code"
+  if [ "$VERSION_CODENAME" = bookworm ]; then
+    ! cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller not replaced"
+    ! ldd /opt/mandeye/control_program | grep 'not found' || fail "controller misses libraries"
+  else cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller replaced by one that cannot start"; fi
+  dnsmasq --test --conf-file=/etc/mandeye-remote/dnsmasq.conf 2>&1 | sed 's/^/  dnsmasq: /'
+  (timeout 5 hostapd /etc/mandeye-remote/hostapd.conf || true) > /tmp/hostapd 2>&1
+  ! grep -iE "^Line|errors? found|unknown" /tmp/hostapd || fail "hostapd settings"
+  /etc/mandeye-remote/network.sh up 2>/tmp/net || { cat /tmp/net; fail "network.sh"; }
+  # the gateway from its installed place, and listeners that the phone must not reach
+  mkdir -p /tmp/none
+  (su pi -s /bin/sh -c 'PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway' > /tmp/gateway.log 2>&1 &)
+  for port in 22 8003 5556; do (python3 -m http.server $port >/dev/null 2>&1 &); done
+  sleep 3; grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
+  echo "  installed twice without internet, settings valid, gateway runs";;
+uninstall)
+  mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }
+  sums > /after
+  # Debian's own packages stay, so their settings files may be new. Anything else must be as before.
+  ! diff /before /after | grep '^<' || fail "changed or removed something that was there before"
+  diff /before /after | sed -n 's/^> [0-9a-f]*  //p' | while read -r f; do dpkg -S "/$f" >/dev/null 2>&1 || echo "$f"; done > /tmp/left
+  ! grep -iE 'mandeye|policy-rc|NetworkManager' /tmp/left || fail "left files behind"
+  [ ! -s /tmp/left ] || echo "  written by Debian packages:" $(cat /tmp/left)
+  cmp -s /ctl/control_program /opt/mandeye/control_program || fail "original controller not restored"
+  echo "  removed, the original controller is back";;
+esac

@@ -1,0 +1,12 @@
+[Unit]
+Description=MANDEYE access point
+Requires=mandeye-ap-net.service
+After=mandeye-ap-net.service
+
+[Service]
+ExecStart=/usr/sbin/hostapd /etc/mandeye-remote/hostapd.conf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

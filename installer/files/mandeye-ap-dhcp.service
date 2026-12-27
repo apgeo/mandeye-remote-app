@@ -1,0 +1,12 @@
+[Unit]
+Description=MANDEYE access point: addresses for phones
+Requires=mandeye-ap-net.service
+After=mandeye-ap-net.service mandeye-ap.service
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/mandeye-remote/dnsmasq.conf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
