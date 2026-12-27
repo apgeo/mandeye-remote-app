@@ -110,6 +110,7 @@ class Browser:
 
     def clean(self, *expected):
         """No errors but the expected ones, and nothing asked of anyone else"""
+        expected += (r"WebGL context was lost",)  # Firefox says so when the page gives the memory back
         errors = [e for e in self.errors if not any(re.search(x, e) for x in expected)]
         assert not errors, errors
         own = (self.scanner.page, f"http://{HOST}:{self.scanner.live}/", "data:")
