@@ -28,7 +28,7 @@ class Scanner:
                 s.bind(("127.0.0.1", 0))
                 ports.append(s.getsockname()[1])
         self.controller, self.url = (f"http://127.0.0.1:{p}" for p in ports)
-        self.run("run.sh", CTL=ctl, NAME=self.name, PORT=ports[0], GATEWAY_PORT=ports[1], **{"DISK_MB": 900, **env})
+        self.run("run.sh", CTL=ctl, NAME=self.name, PORT=ports[0], **{"GATEWAY_PORT": ports[1], "DISK_MB": 900, **env})
 
     def run(self, script, *args, **env):
         subprocess.run([HERE / script, *args], check=True, capture_output=True, env={**os.environ, "NAME": self.name, **{k: str(v) for k, v in env.items()}})
