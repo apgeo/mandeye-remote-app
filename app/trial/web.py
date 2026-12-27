@@ -305,7 +305,11 @@ def live_view(b, s):
     b.see("pictures per second", 10, "live")
     s.fault("no_points")
     silent = b.see("The lidar sends no points", 10, "live")
+    b.see("Lidar silent", 10, "critical")  # the alert is also seen here, and leads to the details
+    b.tap("critical")
+    b.see("Check the lidar cable", 5)
     s.fault("no_points", "off")
+    b.tap("tab-View")
     b.see("pictures per second", 15, "live")
     b.clean()
     return f"{rate} pictures per second, drawn in software; silence shown after {silent} s"
