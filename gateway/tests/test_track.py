@@ -2,6 +2,7 @@ import asyncio
 import struct
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -98,12 +99,37 @@ class Trajectory(unittest.TestCase):
                 await asyncio.sleep(0.02)
             m.remove(first)
             await m.add(second, False)
-            got = [second.get_nowait() for _ in range(second.qsize())]
+            self.assertEqual(second.qsize(), 1)
+            data, got = second.get_nowait(), []
+            while data:
+                size = 8 + struct.unpack_from("<I", data, 4)[0]
+                got.append(data[:size])
+                data = data[size:]
             self.assertEqual(got[0][:4], b"MPX1")
             self.assertEqual(sum(g[:4] == b"MPP1" for g in got), 701)
             self.assertEqual(sum(len(g) - 8 for g in got if g[:4] == b"MPM1"), 5600)
             child = m.child
+            await asyncio.gather(*(m.add(asyncio.Queue(), False) for _ in range(3)))
+            self.assertIs(m.child, child)
             await m.end()
             self.assertIsNotNone(child.returncode)
+
+        asyncio.run(asyncio.wait_for(main(), 20))
+
+    def test_phones_that_come_together_share_one_calculation(self):
+        async def main():
+            m, started = live.Map(), []
+            m.command = (sys.executable, "-c", "import time; time.sleep(9)")
+            real = asyncio.create_subprocess_exec
+
+            async def count(*a, **k):
+                started.append(1)
+                await asyncio.sleep(0.05)
+                return await real(*a, **k)
+
+            with mock.patch.object(asyncio, "create_subprocess_exec", count):
+                await asyncio.gather(*(m.add(asyncio.Queue(), False) for _ in range(3)))
+            self.assertEqual(len(started), 1)
+            await m.end()
 
         asyncio.run(asyncio.wait_for(main(), 20))

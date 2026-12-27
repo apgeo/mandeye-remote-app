@@ -34,7 +34,7 @@ MILLIMETRES, CENTIMETRES = 1, 2
 FORMATS = {MILLIMETRES: ("iiiBB", 14), CENTIMETRES: ("hhhBB", 8)}
 FRAME_S = 0.05
 RATES = (1_000, 200_000)
-KEEP_S = 1200
+KEEP_S = 7200  # the phone may be in a pocket for a long time
 
 
 def _filter():
@@ -177,20 +177,21 @@ class Map:
     def __init__(self):
         self.watchers = set()
         self.child = self.task = self.ending = None
+        self.changing = asyncio.Lock()  # two phones, or one that comes back quickly, must not start two
         self.points, self.path, self.pose = [], [], b""
 
     async def add(self, queue, new):
         if self.ending:
             self.ending.cancel()
             self.ending = None
-        if new:
-            await self.end()
-        if self.task is None or self.task.done():
-            self.points, self.path, self.pose = [], [], b""
-            self.child = await asyncio.create_subprocess_exec(*self.command, stdout=asyncio.subprocess.PIPE, limit=1 << 20)
-            self.task = asyncio.create_task(self.read(self.child))
-        for message in (b"MPX1" + bytes(4), *self.path, *self.points, self.pose):
-            queue.put_nowait(message)
+        async with self.changing:
+            if new:
+                await self.end()
+            if self.task is None or self.task.done():
+                self.points, self.path, self.pose = [], [], b""
+                self.child = await asyncio.create_subprocess_exec(*self.command, stdout=asyncio.subprocess.PIPE, limit=1 << 20)
+                self.task = asyncio.create_task(self.read(self.child))
+        queue.put_nowait(b"".join((b"MPX1" + bytes(4), *self.path, *self.points, self.pose)))  # in one piece, however long the way was
         self.watchers.add(queue)
 
     def remove(self, queue):
