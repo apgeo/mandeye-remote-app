@@ -1,0 +1,4 @@
+#!/bin/sh
+# The controller runs a bare "sync" after each file. In a container that flushes every disk of the host,
+# so limit it to the recording folder.
+exec /bin/sync -f /data
