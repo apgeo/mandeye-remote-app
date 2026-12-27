@@ -88,7 +88,7 @@ export default function App() {
         <Field name="Lidar packets/s" value={rate === null ? undefined : rate.toFixed(0)} />
         <Field name="Last file" value={last?.filename ? last.filename.split('/').slice(-2).join('/') : undefined} />
         <Field name="Points in last file" value={last?.filename ? last.points_count?.toLocaleString() : undefined} />
-        <Field name="CPU temperature" value={status?.cpu_temp_c ? `${status.cpu_temp_c.toFixed(0)} °C` : undefined} />
+        <Field name="CPU temperature" value={(status?.cpu_temp_c ?? -1) > 0 ? `${status!.cpu_temp_c!.toFixed(0)} °C` : undefined} />
         <Field name="Free memory" value={status?.mem_available_mb ? `${status.mem_available_mb} MB` : undefined} />
       </ScrollView>
     </SafeAreaView>
