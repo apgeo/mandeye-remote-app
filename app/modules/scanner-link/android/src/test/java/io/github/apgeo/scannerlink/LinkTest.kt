@@ -76,4 +76,28 @@ class LinkTest {
     assertEquals(Target("http://10.0.0.1:8080", "t", null, null, 60_000), t)
     assertEquals("net", Target.parse("""{"url":"u","token":"t","ssid":"net","password":"p","linkLostAfterS":30}""").ssid)
   }
+
+  @Test fun `live picture as sent by the gateway is read`() {
+    // made by gateway/tests: two points, 3 packets missed, gravity (0.1, 0, 0.995)
+    val hex = "4d5043310200000015cd5b070000000000000300" + "64000000e3030000" + "0a00ecff1e002500" + "ff7f0080000001" + "00"
+    val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val m = LiveMessage.read(java.io.DataInputStream(bytes.inputStream()))
+    assertEquals(listOf(2, 0, 3), listOf(m.count, m.lidar, m.missed))
+    assertEquals(0.995f, m.gravity[2], 1e-6f)
+    assertEquals(listOf<Short>(10, -20, 30), List(3) { m.points.getShort(2 * it) })
+    assertEquals(37, m.points.get(6).toInt())
+    assertEquals("http://10.55.0.1:8081", LiveMessage.address("http://10.55.0.1:8080"))
+  }
+
+  @Test fun `levelling turns the measured up to up`() {
+    for (g in listOf(floatArrayOf(0f, 0f, 1f), floatArrayOf(0.5f, -0.3f, 0.8f), floatArrayOf(0f, 0f, -1f), floatArrayOf(1f, 0f, 0f))) {
+      val m = LiveMessage.level(g)
+      val length = Math.sqrt(g.sumOf { (it * it).toDouble() }).toFloat()
+      val out = List(3) { row -> (0..2).sumOf { (m[4 * it + row] * g[it] / length).toDouble() }.toFloat() }
+      assertEquals(0f, out[0], 1e-5f)
+      assertEquals(0f, out[1], 1e-5f)
+      assertEquals(1f, out[2], 1e-5f)
+    }
+    assertEquals(1f, LiveMessage.level(floatArrayOf(0f, 0f, 0f))[0], 0f)
+  }
 }

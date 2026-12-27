@@ -91,3 +91,12 @@ export function minutes(value: number | null | undefined): string {
 export function rejection(result: CommandResult): string | null {
   return result.result === 'accepted' ? null : result.message ?? 'The scanner refused the command.';
 }
+
+export type LiveInfo = { state: 'connecting' | 'live' | 'silent' | 'unavailable'; pictures: number; points: number; missed: number };
+
+export function liveHint(info: LiveInfo, online: boolean): string {
+  if (info.state === 'live') return `Live, ${info.pictures} pictures per second${info.missed ? ', with gaps' : ''}`;
+  if (info.state === 'silent') return 'The lidar sends no points.';
+  if (info.state === 'unavailable' && online) return 'This scanner does not offer the live view.';
+  return 'Connecting';
+}

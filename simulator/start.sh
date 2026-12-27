@@ -12,7 +12,7 @@ else
   export MANDEYE_LIDAR_SDK=LIVOX_SDK2 MANDEYE_LIVOX_LISTEN_IP=127.0.0.1
   i=0
   while [ $i -lt "${LIDARS:-1}" ]; do
-    python3 -I /sim/livox_sim.py --points-per-second "${POINTS_PER_SECOND:-100000}" --device-type "${DEVICE_TYPE:-41}" --index $i &
+    python3 -I /sim/livox_sim.py --points-per-second "${POINTS_PER_SECOND:-100000}" --device-type "${DEVICE_TYPE:-41}" --index $i ${REPLAY:+--replay /replay} &
     i=$((i + 1))
   done
 fi

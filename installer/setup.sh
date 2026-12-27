@@ -100,7 +100,7 @@ if [ ! -f /etc/mandeye-gateway.toml ]; then
 fi
 chown "root:$(id -gn "$user")" /etc/mandeye-gateway.toml
 chmod 640 /etc/mandeye-gateway.toml
-sed "s/@USER@/$user/" "$here/files/mandeye-gateway.service" > /etc/systemd/system/mandeye-gateway.service
+for s in mandeye-gateway mandeye-live; do sed "s/@USER@/$user/" "$here/files/$s.service" > /etc/systemd/system/$s.service; done
 install -m 755 "$here/files/mandeye-remote" /usr/local/sbin/mandeye-remote
 cp "$here/files/qr.py" /opt/mandeye-gateway/qr.py
 
@@ -139,7 +139,7 @@ if [ -n "$wifi" ]; then
   systemctl restart mandeye-ap-net.service mandeye-ap.service mandeye-ap-dhcp.service || say "WARNING: the access point did not start. See: journalctl -u mandeye-ap"
 fi
 [ -z "$replace" ] || systemctl restart --no-block mandeye_controller.service
-systemctl enable mandeye-gateway.service
-systemctl restart mandeye-gateway.service
+systemctl enable mandeye-gateway.service mandeye-live.service
+systemctl restart mandeye-gateway.service mandeye-live.service
 say "Done. Scan this code with the app:"
 /usr/local/sbin/mandeye-remote qr

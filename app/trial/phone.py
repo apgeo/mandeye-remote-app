@@ -97,7 +97,12 @@ def notice(text, limit, gone=False):
     raise AssertionError(f"notification {text!r} {'still there' if gone else 'missing'} after {limit} s: {notices()}")
 
 
+def awake():
+    adb("shell", "svc power stayon true; settings put system screen_off_timeout 1800000; input keyevent 224; wm dismiss-keyguard")
+
+
 def connect(s, expected="Ready"):
+    awake()
     url = f"mandeye://connect?url=http://10.0.2.2:{s.url.rsplit(':', 1)[1]}\\&token={TOKEN}"
     adb("shell", "pm", "clear", APP)
     adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
@@ -209,7 +214,7 @@ TRIALS = {f.__name__: f for f in (main_functions, link_loss, locked, alerts, ref
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
     print(adb("install", "-r", "-g", apk, timeout=180).strip().splitlines()[-1])
-    adb("shell", "svc power stayon true; settings put system screen_off_timeout 1800000; input keyevent 224; wm dismiss-keyguard")
+    awake()
     READER = reader()
     failed = False
     for name in names:  # one phone, so one after the other

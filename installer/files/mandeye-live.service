@@ -1,0 +1,24 @@
+[Unit]
+Description=MANDEYE live view for the phone
+After=network.target mandeye-ap-net.service
+
+[Service]
+User=@USER@
+Environment=PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m mandeye_gateway.live
+Restart=always
+RestartSec=10
+# to receive copies of the lidar's packets; nothing else
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+# the recording always comes first
+Nice=15
+CPUWeight=10
+CPUQuota=60%
+MemoryMax=150M
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

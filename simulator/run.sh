@@ -4,6 +4,8 @@
 #   PORT=8003        controller on 127.0.0.1:PORT       GATEWAY_PORT=8080   also run the gateway, on 127.0.0.1:GATEWAY_PORT
 #   LIDAR=livox|butter   DEVICE_TYPE=41 (Mid-360L) | 9 (Mid-360)   LIDARS=1|2   POINTS_PER_SECOND=100000
 #   DATA=dir         recording folder                   DISK_MB=n   memory disk of n MB instead, for full-disk trials
+#   REPLAY=file      play a file from make_replay.py instead of random points
+#   LIVE_PORT=8081   with GATEWAY_PORT: also run the live view process, on 127.0.0.1:LIVE_PORT
 #   NAME, TOKEN, TSAN=1 (for a tsan build)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,5 +18,10 @@ else mkdir -p "$data"; set -- "$@" -v "$data:/data"; fi
 if [ -n "$CTL" ]; then set -- "$@" -v "$(cd "$CTL" && pwd):/ctl:ro"; fi
 if [ -n "$TSAN" ]; then set -- "$@" --security-opt seccomp=unconfined -e "CONTROLLER_PREFIX=setarch -R" -e TSAN_OPTIONS=halt_on_error=0; fi
 if [ -n "$GATEWAY_PORT" ]; then set -- "$@" -p "127.0.0.1:$GATEWAY_PORT:8080" -v "$here/../gateway:/gateway:ro" -e GATEWAY=1 -e "TOKEN=${TOKEN:-simulated-scanner}"; fi
+if [ -n "$REPLAY" ]; then set -- "$@" -v "$(realpath "$REPLAY"):/replay:ro" -e REPLAY=1; fi
+if [ -n "$LIVE_PORT" ]; then set -- "$@" -p "127.0.0.1:$LIVE_PORT:8081"; fi
 docker "$@" "${IMAGE:-mandeye-scanner:bookworm}" >/dev/null
+if [ -n "$LIVE_PORT" ]; then  # as root, because it needs the right CAP_NET_RAW
+  sleep 1; docker exec -d -u 0 -w /tmp -e PYTHONPATH=/gateway -e PYTHONDONTWRITEBYTECODE=1 "$name" python3 -m mandeye_gateway.live --config gateway.toml
+fi
 echo "controller http://127.0.0.1:$port${GATEWAY_PORT:+   gateway http://127.0.0.1:$GATEWAY_PORT}   recordings: $data   stop: docker rm -f $name"

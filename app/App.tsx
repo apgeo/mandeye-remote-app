@@ -5,12 +5,13 @@ import { AppState, KeyboardAvoidingView, Linking, PermissionsAndroid, Platform, 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { parseCode } from './src/connect.ts';
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link.ts';
+import { LiveScreen } from './src/screens/LiveScreen.tsx';
 import { MainScreen } from './src/screens/MainScreen.tsx';
 import { type Mode, SettingsScreen } from './src/screens/SettingsScreen.tsx';
 import { SurveysScreen } from './src/screens/SurveysScreen.tsx';
 import { color } from './src/ui.tsx';
 
-const TABS = ['Scanner', 'Surveys', 'Settings'] as const;
+const TABS = ['Scanner', 'View', 'Surveys', 'Settings'] as const;
 const NOTHING: Snapshot = { link: 'off', status: null };
 const mayNotify = () => Platform.OS !== 'android' || Platform.Version < 33
   ? Promise.resolve(true) : PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
@@ -86,7 +87,7 @@ export default function App() {
       <SafeAreaView style={a.screen}>
         <StatusBar style="light" />
         <KeyboardAvoidingView style={a.screen} behavior="padding">
-          <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
+          {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
             {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} />}
             {tab === 'Surveys' && <SurveysScreen link={link} online={now.link === 'online'} />}
@@ -94,7 +95,7 @@ export default function App() {
               <SettingsScreen mode={mode} onMode={onMode} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />
             )}
-          </ScrollView>
+          </ScrollView>}
         </KeyboardAvoidingView>
         <View style={a.tabs} accessibilityRole="tablist">
           {TABS.map((t) => (

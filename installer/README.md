@@ -22,6 +22,8 @@ What it changes:
   version 0.82 is installed. The originals are kept in `/var/lib/mandeye-remote/original/`. The hardware profile is read
   from the installed package.
 - **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller.
+- **Live view:** a second service from the same folder, which receives copies of the lidar's network packets. It works only while
+  a phone shows the view, with at most 60 % of one processor core. `mandeye-remote live off` switches it off for good.
 - **WiFi:** `hostapd` and `dnsmasq` with their own settings, for the USB adapter only: 5 GHz, WPA2, a random password,
   addresses 10.55.0.x. NetworkManager is told to leave the adapter alone.
 - **Firewall:** on the WiFi side only address assignment, name lookup and the gateway are open. The controller's own ports

@@ -32,6 +32,13 @@ class ScannerLinkModule : Module() {
       context.stopService(Intent(context, LinkService::class.java))
     }
 
+    View(LiveView::class) {
+      Events("onInfo")
+      Prop("pointsPerSecond") { view: LiveView, value: Int -> view.pointsPerSecond = value }
+      Prop("seconds") { view: LiveView, value: Float -> view.setSeconds(value) }
+      Prop("from") { view: LiveView, value: String -> view.setFrom(value) }
+    }
+
     AsyncFunction("request") { method: String, path: String, body: String? ->
       try {
         val (code, text) = Link.request(method, path, body)

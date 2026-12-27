@@ -36,7 +36,10 @@ install)
   mkdir -p /tmp/none
   (su pi -s /bin/sh -c 'PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway' > /tmp/gateway.log 2>&1 &)
   for port in 22 8003 5556; do (python3 -m http.server $port >/dev/null 2>&1 &); done
-  sleep 3; grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
+  setpriv --reuid pi --regid pi --clear-groups --inh-caps +net_raw --ambient-caps +net_raw --bounding-set -all,+net_raw --no-new-privs \
+    env PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway.live > /tmp/live.log 2>&1 &
+  sleep 3; [ ! -s /tmp/live.log ] || { cat /tmp/live.log; fail "live view does not run"; }
+  grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
   echo "  installed twice without internet, settings valid, gateway runs";;
 uninstall)
   mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }

@@ -1,13 +1,19 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
 case ${1:-} in
   qr) exec python3 /opt/mandeye-gateway/qr.py "$state";;
-  status) systemctl --no-pager --lines=5 status mandeye_controller mandeye-gateway mandeye-ap-net mandeye-ap mandeye-ap-dhcp || true;;
+  status) systemctl --no-pager --lines=5 status mandeye_controller mandeye-gateway mandeye-live mandeye-ap-net mandeye-ap mandeye-ap-dhcp || true;;
+  live)
+    case ${2:-} in
+      on) systemctl enable --now mandeye-live.service;;
+      off) systemctl disable --now mandeye-live.service;;
+      *) echo "live on or live off?" >&2; exit 2;;
+    esac;;
   uninstall)
-    for s in mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do
+    for s in mandeye-live mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do
       systemctl disable --now $s.service 2>/dev/null || true
       rm -f "/etc/systemd/system/$s.service"
     done

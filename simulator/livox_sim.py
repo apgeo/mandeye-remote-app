@@ -2,7 +2,7 @@
 # (branch codex/controller-soak-ci, commit 4837189, tests/livox_sim.py), MIT License,
 # Copyright (c) 2023 JanuszBedkowski and contributors.
 # Changes here: --device-type, so it can announce itself as a Mid-360 (9) or Mid-360L (41); --index for a second
-# lidar; faults read from a file while running (see read_fault).
+# lidar; faults read from a file while running (see read_fault); --replay plays a file from make_replay.py.
 """Send valid MID-360 control, point and IMU packets on CI loopback.
 
 Packet formats: https://livox-wiki-en.readthedocs.io/en/latest/tutorials/new_product/mid360/livox_eth_protocol_mid360.html
@@ -11,6 +11,7 @@ Packet formats: https://livox-wiki-en.readthedocs.io/en/latest/tutorials/new_pro
 import argparse
 import os
 import binascii
+import mmap
 import random
 import select
 import signal
@@ -116,7 +117,23 @@ def serve_command(sock, mode):
     return mode
 
 
-def simulate(points_per_second, device_type):
+def replay(path):
+    """Endless records (seconds since the start, kind, payload) of a file from make_replay.py, again and again."""
+    head = struct.Struct("<QBH")
+    with open(path, "rb") as f:
+        data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    begin = 0.0
+    while True:
+        at = when = 0
+        while at < len(data):
+            when, kind, size = head.unpack_from(data, at)
+            at += head.size
+            yield begin + when / 1e9, kind, data[at:at + size]
+            at += size
+        begin += when / 1e9 + 0.005
+
+
+def simulate(points_per_second, device_type, replay_file=None):
     # 96 Cartesian points fit in one UDP datagram without fragmentation.
     points = 96
     period = points / points_per_second
@@ -149,18 +166,24 @@ def simulate(points_per_second, device_type):
     ):
         next_discovery = next_point = next_imu = time.monotonic()
         mode = b"\x03"
+        started = time.time_ns()
         point_index = imu_index = 0
+        records = replay(replay_file) if replay_file else None
+        record = next(records) if records else None
+        origin = 0.0
         fault, next_fault = "", 0.0
         while running:
             now = time.monotonic()
             if now >= next_fault:
                 fault, next_fault = read_fault(), now + 0.5
             deadline = min(next_point, next_imu) if mode == NORMAL else next_discovery
+            if records and mode == NORMAL:
+                deadline = origin + record[0]
             if select.select([control], [], [], max(0, deadline - now))[0]:
                 previous = mode
                 mode = serve_command(control, mode)
                 if mode == NORMAL and previous != NORMAL:
-                    next_point = next_imu = time.monotonic() + 0.05
+                    next_point = next_imu = origin = time.monotonic() + 0.05
                     print(f"{SERIAL.decode()} streaming at {points_per_second} points/s", flush=True)
 
             now = time.monotonic()
@@ -170,6 +193,18 @@ def simulate(points_per_second, device_type):
                 announce.sendto(discovery, (HOST, DISCOVERY_PORT))
                 next_discovery = now + 0.5
             if mode != NORMAL:
+                continue
+            if records:
+                while now >= origin + record[0]:
+                    _, kind, payload = record
+                    stamp = started + round(record[0] * 1e9)
+                    frame, packet = divmod(point_index, packets_per_frame)
+                    if kind and fault not in ("silent", "no_points"):
+                        lidar.sendto(data_packet(1, len(payload) // 14, interval, packet, frame % 256, stamp, payload), (HOST, POINT_PORT + 1))
+                    if not kind and fault not in ("silent", "no_imu"):
+                        imu.sendto(data_packet(0, 1, 0, imu_index % 65536, 0, stamp, payload), (HOST, IMU_PORT + 1))
+                    point_index, imu_index = point_index + kind, imu_index + 1 - kind
+                    record = next(records)
                 continue
             if now >= next_point:
                 frame, packet = divmod(point_index, packets_per_frame)
@@ -195,6 +230,7 @@ if __name__ == "__main__":
     parser.add_argument("--device-type", type=int, choices=(9, 41), default=41,
                         help="9 = Mid-360, 41 = Mid-360L")
     parser.add_argument("--index", type=int, default=0, help="0 for the first lidar, 1 for the second")
+    parser.add_argument("--replay", help="file from make_replay.py, played again and again")
     args = parser.parse_args()
     LIDAR = f"127.0.0.{2 + args.index}"
     SERIAL = b"SIM%04d" % (args.index + 1)
@@ -202,4 +238,4 @@ if __name__ == "__main__":
         FAULT_FILE += str(args.index + 1)
     if not 1 <= args.points_per_second <= 200_000:
         parser.error("--points-per-second must be between 1 and 200000")
-    simulate(args.points_per_second, args.device_type)
+    simulate(args.points_per_second, args.device_type, args.replay)
