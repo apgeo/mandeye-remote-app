@@ -1,0 +1,254 @@
+"""Real controller, real gateway, simulated lidar: every fault must raise its alert, and no other, in time.
+
+usage: trial.py CTL_DIR [NAME ...]     CTL_DIR: run-gcc-integration-... from build-controller.sh
+Every trial has its own container; four run at a time.
+"""
+import concurrent.futures
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = pathlib.Path(__file__).parent
+TOKEN = "simulated-scanner"
+sys.path.insert(0, str(HERE.parent / "gateway/tests"))
+from schema import check  # noqa: E402
+
+
+class Scanner:
+    def __init__(self, name, ctl, **env):
+        self.name = f"mandeye-trial-{name}"
+        ports = []
+        for _ in range(2):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                ports.append(s.getsockname()[1])
+        self.controller, self.url = (f"http://127.0.0.1:{p}" for p in ports)
+        self.run("run.sh", CTL=ctl, NAME=self.name, PORT=ports[0], GATEWAY_PORT=ports[1], **{"DISK_MB": 900, **env})
+
+    def run(self, script, *args, **env):
+        subprocess.run([HERE / script, *args], check=True, capture_output=True, env={**os.environ, "NAME": self.name, **{k: str(v) for k, v in env.items()}})
+
+    def fault(self, name, on="on"):
+        self.run("fault.sh", name, on)
+
+    def call(self, method, path, body=None):
+        request = urllib.request.Request(self.url + path, method=method, headers={"X-Mandeye-Token": TOKEN, "Content-Type": "application/json"},
+                                         data=json.dumps(body).encode() if body is not None else None)
+        with urllib.request.urlopen(request, timeout=15) as r:
+            return json.load(r)
+
+    def status(self):
+        status = self.call("GET", "/v1/status")
+        check("Status", status)
+        return status
+
+    def codes(self):
+        return {a["code"] for a in self.status()["alerts"]}
+
+    def until(self, what, condition, limit):
+        start, last = time.time(), None
+        while time.time() - start < limit:
+            try:
+                last = self.status()
+                if condition(last):
+                    return round(time.time() - start, 1)
+            except OSError:
+                pass
+            time.sleep(0.3)
+        raise AssertionError(f"not within {limit} s: {what}; last: {last and (last['state'], [a['code'] for a in last['alerts']])}")
+
+    def state(self, state, limit=60):
+        return self.until(state, lambda s: s["state"] == state, limit)
+
+    def command(self, action, result="accepted", **body):
+        answer = self.call("POST", f"/v1/recording/{action}", body)
+        check("CommandResult", answer)
+        assert answer["result"] == result, answer
+        return answer
+
+    def alert(self, code, limit, on=True):
+        return self.until(f"{code} {'on' if on else 'off'}", lambda s: (code in {a["code"] for a in s["alerts"]}) == on, limit)
+
+    def record(self, seconds=11, **body):
+        self.command("start", **body)
+        time.sleep(seconds)
+        assert self.codes() == set(), self.codes()
+
+    def files(self):
+        found = subprocess.run(["docker", "exec", self.name, "sh", "-c", "find /data -name '*.laz' -size +0"], capture_output=True, text=True).stdout
+        return sorted(found.split())
+
+
+def normal(s):
+    assert s.status()["safe_to_power_off"] in (True, False)
+    s.command("stop", "rejected")
+    s.record(12, name="First")
+    r = s.status()["recording"]
+    assert r["files"] >= 1 and 10 < r["elapsed_s"] < 16 and r["survey_name"] == "First", r
+    s.command("start", "rejected")
+    s.command("stop")
+    s.state("idle", 15)
+    s.until("safe to switch off", lambda x: x["safe_to_power_off"], 5)
+    survey, = s.call("GET", "/v1/surveys")["surveys"]
+    check("Survey", survey)
+    assert survey["files"] == len(s.files()) and not survey["interrupted"], (survey, s.files())
+    s.command("still")
+    s.state("still_recording", 8)
+    s.state("idle", 45)
+    surveys = s.call("GET", "/v1/surveys")["surveys"]
+    assert [x["kind"] for x in surveys] == ["still", "continuous"] and surveys[0]["files"] == 1, surveys
+    assert s.codes() == set(), s.codes()
+    return f"{len(s.files())} files"
+
+
+def lidar_fault(fault, *expected):
+    def trial(s):
+        s.record()
+        s.fault(fault)
+        times = [s.alert(code, 8) for code in expected]
+        assert s.codes() == set(expected), s.codes()
+        s.fault(fault, "off")
+        for code in expected:
+            s.alert(code, 8, on=False)
+        return f"raised after {max(times)} s"
+    return trial
+
+
+def second_lidar(s):
+    s.record()
+    assert len(s.status()["lidars"]) == 2
+    s.fault("silent2")
+    s.alert("lidar_lost", 8)
+    lost = {(a["code"], a["lidar"]) for a in s.status()["alerts"] if a["code"] == "lidar_lost"}
+    assert lost == {("lidar_lost", "SIM0002")}, lost
+
+
+def full_disk(s):
+    s.record()
+    s.fault("full_disk")
+    t = s.alert("save_failed", 12)
+    s.alert("storage_very_low", 5)
+    s.alert("no_new_file", 25)
+    s.fault("full_disk", "off")
+    s.alert("save_failed", 12, on=False)
+    s.alert("no_new_file", 12, on=False)
+    s.command("stop")
+    return f"raised after {t} s"
+
+
+def slow_disk(s):
+    s.record()
+    s.fault("slow_disk")
+    return f"raised after {s.alert('storage_slow', 60)} s"
+
+
+def crash(s):
+    s.record(name="Crossed a crash")
+    s.fault("crash")
+    t = s.alert("controller_restarted", 20)
+    assert {a["severity"] for a in s.status()["alerts"] if a["code"] == "controller_restarted"} == {"critical"}
+    s.state("idle", 60)
+    s.until("survey closed", lambda _: not s.call("GET", "/v1/surveys")["surveys"][0]["active"], 10)
+    survey, = s.call("GET", "/v1/surveys")["surveys"]
+    assert survey["interrupted"] and survey["files"] == len(s.files()), survey
+    return f"raised after {t} s"
+
+
+def hang(s):
+    s.record()
+    s.fault("hang")
+    t = s.alert("controller_offline", 15)
+    s.fault("hang", "off")
+    s.alert("controller_offline", 10, on=False)
+    s.state("recording", 10)
+    return f"raised after {t} s"
+
+
+def power(s):
+    for fault in ("under_voltage", "throttled", "hot"):
+        s.fault(fault)
+        s.alert(fault, 5)
+        s.fault(fault, "off")
+        s.run("fault.sh", "hot", "off")
+        s.alert(fault, 5, on=False)
+
+
+def stop_holds(s):
+    s.command("stop")
+    s.state("idle", 15)
+    for _ in range(12):
+        assert s.status()["state"] == "idle", s.status()
+        time.sleep(1)
+    s.command("start")
+
+
+def cm5_crash(s):
+    time.sleep(8)
+    s.fault("crash")
+    s.alert("controller_restarted", 20)
+    s.state("recording", 90)
+    time.sleep(7)
+    survey, = s.call("GET", "/v1/surveys")["surveys"]
+    assert len(survey["segments"]) == 2 and survey["interrupted"] and survey["active"], survey
+
+
+def original(s):
+    """Original controller: only its state is known, and the full status is never asked for."""
+    assert s.status()["limited"] and s.codes() == {"limited_status"}
+    s.command("start", name="Limited")
+    time.sleep(7)
+    s.command("stop")
+    s.state("idle", 15)
+    survey, = s.call("GET", "/v1/surveys")["surveys"]
+    assert survey["name"] == "Limited" and survey["files"] == len(s.files()), survey
+
+
+# name: (what to do, controller, settings, state to wait for)
+RPI5, CM5 = "mandeye-standard-rpi5", "mandeye-direct-cm5"
+TRIALS = {
+    "normal": (normal, RPI5, {}, "idle"),
+    "silent": (lidar_fault("silent", "lidar_lost", "imu_lost"), RPI5, {}, "idle"),
+    "no_points": (lidar_fault("no_points", "lidar_lost"), RPI5, {}, "idle"),
+    "no_imu": (lidar_fault("no_imu", "imu_lost"), RPI5, {}, "idle"),
+    "second_lidar": (second_lidar, RPI5, {"LIDARS": 2, "DISK_MB": 2500}, "idle"),
+    "full_disk": (full_disk, RPI5, {}, "idle"),
+    "slow_disk": (slow_disk, RPI5, {}, "idle"),
+    "crash": (crash, RPI5, {}, "idle"),
+    "hang": (hang, RPI5, {}, "idle"),
+    "power": (power, RPI5, {}, "idle"),
+    "stop_holds": (stop_holds, CM5, {}, "recording"),
+    "cm5_crash": (cm5_crash, CM5, {}, "recording"),
+    "original": (original, "main-" + RPI5, {}, "idle"),
+}
+
+
+def one(name, builds):
+    trial, profile, env, state = TRIALS[name]
+    ctl = builds / (f"run-gcc-{profile}" if profile.startswith("main") else f"run-gcc-integration-{profile}")
+    s, start = None, time.time()
+    try:
+        s = Scanner(name, ctl, **env)
+        s.state(state, 45)
+        note = trial(s)
+        return True, f"PASS {name:13} {time.time() - start:4.0f} s  {note or ''}"
+    except Exception as e:  # one failing trial must not end the others
+        log = subprocess.run(["sh", "-c", f"docker logs {s.name} 2>&1 | grep -E 'alert|cleared|ERROR|Error|Trace|State trans|File|ended' | tail -25"], capture_output=True, text=True) if s else None
+        return False, f"FAIL {name}: {type(e).__name__} {e}\n{(log.stdout + log.stderr)[-1500:] if log else ''}"
+    finally:
+        if s:
+            subprocess.run(["docker", "rm", "-f", s.name], capture_output=True)
+
+
+if __name__ == "__main__":
+    builds, names = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:] or list(TRIALS)
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        results = []
+        for future in concurrent.futures.as_completed([pool.submit(one, n, builds) for n in names]):
+            results.append(future.result())
+            print(results[-1][1], flush=True)
+    sys.exit(0 if all(ok for ok, _ in results) else 1)

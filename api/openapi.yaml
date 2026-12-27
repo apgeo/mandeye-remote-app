@@ -1,0 +1,498 @@
+openapi: 3.1.0
+info:
+  title: MANDEYE gateway
+  version: 1.0.0
+  description: |
+    Interface between the phone app and the gateway service on the scanner. This file is the single source for the
+    gateway, the app and the checks.
+
+    - The recording runs in `mandeye_controller` and never depends on this service or on the phone.
+    - Unknown fields must be ignored, and a missing or null value means "not known", never "fine".
+    - Times ending in `_at` come from the scanner's clock, which may be wrong. Use the durations and ages for display.
+servers:
+  - url: http://10.55.0.1:8080
+security:
+  - token: []
+
+paths:
+  /v1/info:
+    get:
+      operationId: getInfo
+      summary: Versions and supported features
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Info' }
+              examples:
+                fixed: { $ref: '#/components/examples/info' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/status:
+    get:
+      operationId: getStatus
+      summary: Everything the main screen shows
+      responses:
+        '200':
+          description: OK, also when the controller itself does not answer (state `offline`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Status' }
+              examples:
+                starting: { $ref: '#/components/examples/starting' }
+                idle: { $ref: '#/components/examples/idle' }
+                recording: { $ref: '#/components/examples/recording' }
+                saving: { $ref: '#/components/examples/saving' }
+                still_countdown: { $ref: '#/components/examples/still_countdown' }
+                still_recording: { $ref: '#/components/examples/still_recording' }
+                lidar_error: { $ref: '#/components/examples/lidar_error' }
+                storage_error: { $ref: '#/components/examples/storage_error' }
+                offline: { $ref: '#/components/examples/offline' }
+                save_failed: { $ref: '#/components/examples/save_failed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/recording/start:
+    post:
+      operationId: startRecording
+      summary: Start a continuous recording
+      requestBody: { $ref: '#/components/requestBodies/Command' }
+      responses:
+        '200': { $ref: '#/components/responses/CommandResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/recording/stop:
+    post:
+      operationId: stopRecording
+      summary: Stop the continuous recording
+      requestBody: { $ref: '#/components/requestBodies/Command' }
+      responses:
+        '200': { $ref: '#/components/responses/CommandResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/recording/still:
+    post:
+      operationId: startStill
+      summary: Start a still scan (5 s countdown, 30 s recording). It cannot be cancelled
+      requestBody: { $ref: '#/components/requestBodies/Command' }
+      responses:
+        '200': { $ref: '#/components/responses/CommandResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/events:
+    get:
+      operationId: getEvents
+      summary: Stream of changes (server-sent events)
+      description: |
+        The first event is always `status` with the complete status. After that:
+
+        - `status`: a `Status`, on every change and at least every 2 seconds
+        - `alert`: an `Alert` that has just been raised
+        - `cleared`: an `Alert` that is over
+
+        Nothing is replayed after a lost link: connect again and read the first `status`.
+      responses:
+        '200':
+          description: OK
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/surveys:
+    get:
+      operationId: listSurveys
+      summary: Recordings on the disk, newest first
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SurveyList' }
+              examples:
+                two: { $ref: '#/components/examples/surveys' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/surveys/{id}:
+    patch:
+      operationId: renameSurvey
+      summary: Give a survey a name. The recorded files are never changed
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: The changed survey
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Survey' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: X-Mandeye-Token
+      description: Fixed per scanner, part of the QR code
+  requestBodies:
+    Command:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              name:
+                type: string
+                maxLength: 100
+                description: Name of the survey. Used by start and still
+              phone_time:
+                type: string
+                format: date-time
+                description: The phone's clock, stored with the survey because the scanner's clock may be wrong
+  responses:
+    Unauthorized:
+      description: Token missing or wrong
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Error:
+      description: The request was not carried out
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    CommandResult:
+      description: The command was accepted or rejected. The HTTP code is 200 in both cases
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CommandResult' }
+          examples:
+            accepted: { value: { result: accepted, state: recording, reason: null, message: null } }
+            not_idle: { value: { result: rejected, state: recording, reason: not_idle, message: A recording is already running. } }
+            offline: { value: { result: rejected, state: offline, reason: offline, message: The recording program does not answer. } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }
+    State:
+      type: string
+      description: |
+        | Value | Controller states |
+        |---|---|
+        | starting | WAIT_FOR_RESOURCES |
+        | idle | IDLE, STOPPED |
+        | recording | STARTING_SCAN, SCANNING, STOPPING_STAGE_1, STOPPING_STAGE_2 |
+        | saving | STOPPING, STOPING_STOP_SCAN |
+        | still_countdown | STARTING_STOP_SCAN, STOP_SCAN_IN_INITIAL_PROGRESS |
+        | still_recording | STOP_SCAN_IN_PROGRESS |
+        | lidar_error | LIDAR_ERROR |
+        | storage_error | USB_IO_ERROR |
+        | offline | the controller does not answer |
+      enum: [starting, idle, recording, saving, still_countdown, still_recording, lidar_error, storage_error, offline]
+    AlertCode:
+      type: string
+      enum:
+        - save_failed        # critical: the controller reports a failed save
+        - no_new_file        # critical: recording, but no new file for 15 s
+        - lidar_lost         # critical: a lidar sends no points
+        - imu_lost           # critical: a lidar sends no motion data
+        - storage_missing    # critical: the disk is not there or cannot be written
+        - storage_low        # warning: less than 15 minutes left
+        - storage_very_low   # critical: less than 5 minutes left
+        - storage_slow       # warning: saving takes too long, or points are thinned out
+        - under_voltage      # warning
+        - throttled          # warning: the Pi has slowed itself down
+        - hot                # warning
+        - stopped_unexpectedly # critical: recording ended without a command
+        - controller_restarted # critical while recording, warning otherwise
+        - controller_offline # critical
+        - limited_status     # warning: the controller lacks the fixes, so most checks are off
+    Alert:
+      type: object
+      required: [code, severity, message, since_s]
+      properties:
+        code: { $ref: '#/components/schemas/AlertCode' }
+        severity: { type: string, enum: [warning, critical] }
+        message: { type: string, description: English text. The app translates by code and falls back to this }
+        since_s: { type: number, description: Seconds since the alert was raised }
+        lidar: { type: [string, 'null'], description: Serial number when the alert concerns one lidar }
+    Lidar:
+      type: object
+      required: [serial]
+      properties:
+        serial: { type: string }
+        model: { type: [string, 'null'] }
+        points_ok: { type: [boolean, 'null'] }
+        imu_ok: { type: [boolean, 'null'] }
+        point_packets_per_s: { type: [number, 'null'] }
+        imu_packets_per_s: { type: [number, 'null'] }
+    Recording:
+      type: object
+      required: [kind, elapsed_s, survey_id]
+      properties:
+        kind: { type: string, enum: [continuous, still] }
+        elapsed_s: { type: number }
+        remaining_s: { type: [number, 'null'], description: Still scans only }
+        survey_id: { type: [string, 'null'] }
+        survey_name: { type: [string, 'null'] }
+        files: { type: [integer, 'null'], description: Point files saved in this recording }
+        points: { type: [integer, 'null'] }
+        last_file_age_s: { type: [number, 'null'] }
+    Storage:
+      type: object
+      required: [writable]
+      properties:
+        writable: { type: [boolean, 'null'] }
+        free_bytes: { type: [integer, 'null'] }
+        total_bytes: { type: [integer, 'null'] }
+        minutes_left: { type: [number, 'null'], description: From the measured rate; a default rate before the first recording }
+    System:
+      type: object
+      properties:
+        cpu_temp_c: { type: [number, 'null'] }
+        mem_available_mb: { type: [integer, 'null'] }
+        mem_total_mb: { type: [integer, 'null'] }
+        under_voltage: { type: [boolean, 'null'] }
+        throttled: { type: [boolean, 'null'] }
+    Status:
+      type: object
+      required: [state, health, alerts, recording, storage, lidars, system, safe_to_power_off, limited]
+      properties:
+        state: { $ref: '#/components/schemas/State' }
+        health:
+          type: string
+          enum: [ok, warning, critical, unknown]
+          description: The worst alert. `unknown` while limited, starting or offline without an alert
+        alerts: { type: array, items: { $ref: '#/components/schemas/Alert' } }
+        recording:
+          oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/Recording' }]
+        storage: { $ref: '#/components/schemas/Storage' }
+        lidars: { type: array, items: { $ref: '#/components/schemas/Lidar' } }
+        system: { $ref: '#/components/schemas/System' }
+        safe_to_power_off:
+          type: boolean
+          description: Idle, the last save succeeded and the disk is flushed
+        limited:
+          type: boolean
+          description: The controller lacks the locking fix, so only its state is known
+    Info:
+      type: object
+      required: [api, gateway_version, controller, features]
+      properties:
+        api: { type: string }
+        gateway_version: { type: string }
+        name: { type: string, description: Name of the scanner }
+        demo: { type: boolean, description: True for the mock gateway }
+        controller:
+          type: object
+          properties:
+            version: { type: [string, 'null'] }
+            hash: { type: [string, 'null'] }
+            hardware: { type: [string, 'null'] }
+            lidar_sdk: { type: [string, 'null'] }
+        features:
+          type: array
+          description: Fixes found in the controller
+          items: { type: string, enum: [status-locking, save-errors, command-result, stop-holds] }
+    CommandResult:
+      type: object
+      required: [result, state, reason, message]
+      properties:
+        result: { type: string, enum: [accepted, rejected] }
+        state: { $ref: '#/components/schemas/State' }
+        reason:
+          type: [string, 'null']
+          enum: [not_idle, not_recording, starting, lidar_error, storage_error, offline, no_reaction, null]
+        message: { type: [string, 'null'] }
+    Segment:
+      type: object
+      required: [folder, first, last]
+      description: A run of files in one folder. The controller starts a new folder after every restart
+      properties:
+        folder: { type: string }
+        first: { type: integer }
+        last: { type: [integer, 'null'], description: Null while nothing is saved yet }
+    Survey:
+      type: object
+      required: [id, name, kind, segments]
+      properties:
+        id: { type: string }
+        name: { type: [string, 'null'], description: Null for recordings started with the button }
+        kind: { type: string, enum: [continuous, still] }
+        started_at: { type: [string, 'null'], format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+        phone_started_at: { type: [string, 'null'], format: date-time }
+        duration_s: { type: [number, 'null'] }
+        active: { type: boolean }
+        interrupted: { type: boolean, description: The controller restarted or the recording ended without a command }
+        segments: { type: array, items: { $ref: '#/components/schemas/Segment' } }
+        files: { type: integer }
+        bytes: { type: integer }
+    SurveyList:
+      type: object
+      required: [available, writable, surveys]
+      properties:
+        available: { type: boolean, description: False when the disk is missing }
+        writable: { type: boolean, description: False when names cannot be saved }
+        surveys: { type: array, items: { $ref: '#/components/schemas/Survey' } }
+
+  examples:
+    info:
+      value:
+        api: 1.0.0
+        gateway_version: 0.1.0
+        name: mandeye
+        demo: false
+        controller: { version: '0.82', hash: 754a1d9, hardware: mandeye-standard-rpi5.h, lidar_sdk: LIVOX_SDK2 }
+        features: [status-locking, save-errors, command-result, stop-holds]
+    starting:
+      value:
+        state: starting
+        health: unknown
+        alerts: []
+        recording: null
+        storage: &storage { writable: true, free_bytes: 48000000000, total_bytes: 64000000000, minutes_left: 550 }
+        lidars: []
+        system: &system { cpu_temp_c: 52, mem_available_mb: 1400, mem_total_mb: 2048, under_voltage: false, throttled: false }
+        safe_to_power_off: false
+        limited: false
+    idle:
+      value:
+        state: idle
+        health: ok
+        alerts: []
+        recording: null
+        storage: *storage
+        lidars: &lidars
+          - { serial: SIM0001, model: Mid-360L, points_ok: true, imu_ok: true, point_packets_per_s: 1041, imu_packets_per_s: 200 }
+        system: *system
+        safe_to_power_off: true
+        limited: false
+    recording:
+      value:
+        state: recording
+        health: ok
+        alerts: []
+        recording: { kind: continuous, elapsed_s: 312, remaining_s: null, survey_id: s1, survey_name: North passage, files: 62, points: 31000000, last_file_age_s: 2.1 }
+        storage: *storage
+        lidars: *lidars
+        system: *system
+        safe_to_power_off: false
+        limited: false
+    saving:
+      value:
+        state: saving
+        health: ok
+        alerts: []
+        recording: { kind: continuous, elapsed_s: 315, remaining_s: null, survey_id: s1, survey_name: North passage, files: 62, points: 31000000, last_file_age_s: 5 }
+        storage: *storage
+        lidars: *lidars
+        system: *system
+        safe_to_power_off: false
+        limited: false
+    still_countdown:
+      value:
+        state: still_countdown
+        health: ok
+        alerts: []
+        recording: { kind: still, elapsed_s: 2, remaining_s: 33, survey_id: s2, survey_name: null, files: 0, points: 0, last_file_age_s: null }
+        storage: *storage
+        lidars: *lidars
+        system: *system
+        safe_to_power_off: false
+        limited: false
+    still_recording:
+      value:
+        state: still_recording
+        health: ok
+        alerts: []
+        recording: { kind: still, elapsed_s: 20, remaining_s: 15, survey_id: s2, survey_name: null, files: 0, points: 0, last_file_age_s: null }
+        storage: *storage
+        lidars: *lidars
+        system: *system
+        safe_to_power_off: false
+        limited: false
+    lidar_error:
+      value:
+        state: lidar_error
+        health: critical
+        alerts: [{ code: lidar_lost, severity: critical, message: The lidar sends no data., since_s: 12, lidar: null }]
+        recording: null
+        storage: *storage
+        lidars: []
+        system: *system
+        safe_to_power_off: true
+        limited: false
+    storage_error:
+      value:
+        state: storage_error
+        health: critical
+        alerts: [{ code: storage_missing, severity: critical, message: The disk is missing or cannot be written., since_s: 4, lidar: null }]
+        recording: null
+        storage: { writable: false, free_bytes: null, total_bytes: null, minutes_left: null }
+        lidars: *lidars
+        system: *system
+        safe_to_power_off: true
+        limited: false
+    offline:
+      value:
+        state: offline
+        health: critical
+        alerts: [{ code: controller_offline, severity: critical, message: The recording program does not answer., since_s: 30, lidar: null }]
+        recording: null
+        storage: *storage
+        lidars: []
+        system: { cpu_temp_c: null, mem_available_mb: null, mem_total_mb: null, under_voltage: null, throttled: null }
+        safe_to_power_off: false
+        limited: false
+    save_failed:
+      value:
+        state: recording
+        health: critical
+        alerts:
+          - { code: save_failed, severity: critical, message: 'Saving failed. Data is being lost.', since_s: 6, lidar: null }
+          - { code: storage_very_low, severity: critical, message: Less than 5 minutes of recording left., since_s: 280, lidar: null }
+        recording: { kind: continuous, elapsed_s: 600, remaining_s: null, survey_id: s1, survey_name: North passage, files: 118, points: 59000000, last_file_age_s: 11 }
+        storage: { writable: true, free_bytes: 0, total_bytes: 64000000000, minutes_left: 0 }
+        lidars: *lidars
+        system: *system
+        safe_to_power_off: false
+        limited: false
+    surveys:
+      value:
+        available: true
+        writable: true
+        surveys:
+          - id: s1
+            name: North passage
+            kind: continuous
+            started_at: '2026-12-27T08:00:00Z'
+            ended_at: '2026-12-27T08:20:00Z'
+            phone_started_at: '2026-12-27T08:00:01Z'
+            duration_s: 1200
+            active: false
+            interrupted: true
+            segments: [{ folder: continousScanning_0003, first: 0, last: 118 }, { folder: continousScanning_0004, first: 0, last: 110 }]
+            files: 230
+            bytes: 1150000000
+          - id: s0
+            name: null
+            kind: still
+            started_at: '2026-12-27T07:50:00Z'
+            ended_at: '2026-12-27T07:50:36Z'
+            phone_started_at: null
+            duration_s: 36
+            active: false
+            interrupted: false
+            segments: [{ folder: stopScans_0003, first: 0, last: 0 }]
+            files: 1
+            bytes: 17000000

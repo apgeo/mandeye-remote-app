@@ -1,13 +1,15 @@
 # Simulated Livox lidar, adapted from https://github.com/dlubom/mandeye_controller
 # (branch codex/controller-soak-ci, commit 4837189, tests/livox_sim.py), MIT License,
 # Copyright (c) 2023 JanuszBedkowski and contributors.
-# Change here: --device-type, so it can announce itself as a Mid-360 (9) or Mid-360L (41).
+# Changes here: --device-type, so it can announce itself as a Mid-360 (9) or Mid-360L (41); --index for a second
+# lidar; faults read from a file while running (see read_fault).
 """Send valid MID-360 control, point and IMU packets on CI loopback.
 
 Packet formats: https://livox-wiki-en.readthedocs.io/en/latest/tutorials/new_product/mid360/livox_eth_protocol_mid360.html
 """
 
 import argparse
+import os
 import binascii
 import random
 import select
@@ -19,7 +21,8 @@ import time
 
 HOST = "127.0.0.1"
 LIDAR = "127.0.0.2"
-SERIAL = b"CI-MID360"
+SERIAL = b"SIM0001"
+FAULT_FILE = "/tmp/fault-lidar"
 DISCOVERY_PORT = 56000
 COMMAND_PORT = 56100
 POINT_PORT = 56300
@@ -32,6 +35,15 @@ NORMAL = b"\x01"
 COMMAND_HEADER = struct.Struct("<BBHIHBB6xHI")
 DATA_HEADER = struct.Struct("<BHHHHBBB12xI")
 IMU = struct.pack("<6f", 0.01, 0.02, 0.03, 0.1, 0.2, 0.3)
+
+
+def read_fault():
+    """silent: no packets at all; no_points; no_imu; garbage: wrong checksum-free payload; empty or missing: none."""
+    try:
+        with open(FAULT_FILE) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def command_packet(sequence, command, payload):
@@ -138,33 +150,41 @@ def simulate(points_per_second, device_type):
         next_discovery = next_point = next_imu = time.monotonic()
         mode = b"\x03"
         point_index = imu_index = 0
+        fault, next_fault = "", 0.0
         while running:
             now = time.monotonic()
+            if now >= next_fault:
+                fault, next_fault = read_fault(), now + 0.5
             deadline = min(next_point, next_imu) if mode == NORMAL else next_discovery
             if select.select([control], [], [], max(0, deadline - now))[0]:
                 previous = mode
                 mode = serve_command(control, mode)
                 if mode == NORMAL and previous != NORMAL:
                     next_point = next_imu = time.monotonic() + 0.05
-                    print(f"CI-MID360 streaming at {points_per_second} points/s", flush=True)
+                    print(f"{SERIAL.decode()} streaming at {points_per_second} points/s", flush=True)
 
             now = time.monotonic()
+            if now >= next_discovery and fault != "silent":
+                # The SDK accepts this unicast discovery reply on its discovery socket. Like a real lidar, go on
+                # answering while streaming, so that a restarted controller finds the lidar.
+                announce.sendto(discovery, (HOST, DISCOVERY_PORT))
+                next_discovery = now + 0.5
             if mode != NORMAL:
-                if now >= next_discovery:
-                    # The SDK accepts this unicast discovery reply on its discovery socket.
-                    announce.sendto(discovery, (HOST, DISCOVERY_PORT))
-                    next_discovery = now + 0.5
                 continue
             if now >= next_point:
                 frame, packet = divmod(point_index, packets_per_frame)
                 data = data_packet(1, points, interval, packet, frame % 256,
                                    time.time_ns(), clouds[point_index % len(clouds)])
-                lidar.sendto(data, (HOST, POINT_PORT + 1))
+                if fault == "garbage":
+                    data = data[:DATA_HEADER.size] + os.urandom(len(data) - DATA_HEADER.size)
+                if fault not in ("silent", "no_points"):
+                    lidar.sendto(data, (HOST, POINT_PORT + 1))
                 point_index += 1
                 next_point = max(next_point + period, now)
             if now >= next_imu:
-                imu.sendto(data_packet(0, 1, 0, imu_index % 65536, 0, time.time_ns(), IMU),
-                           (HOST, IMU_PORT + 1))
+                if fault not in ("silent", "no_imu"):
+                    imu.sendto(data_packet(0, 1, 0, imu_index % 65536, 0, time.time_ns(), IMU),
+                               (HOST, IMU_PORT + 1))
                 imu_index += 1
                 next_imu = max(next_imu + 0.005, now)
 
@@ -174,7 +194,12 @@ if __name__ == "__main__":
     parser.add_argument("--points-per-second", type=int, required=True)
     parser.add_argument("--device-type", type=int, choices=(9, 41), default=41,
                         help="9 = Mid-360, 41 = Mid-360L")
+    parser.add_argument("--index", type=int, default=0, help="0 for the first lidar, 1 for the second")
     args = parser.parse_args()
+    LIDAR = f"127.0.0.{2 + args.index}"
+    SERIAL = b"SIM%04d" % (args.index + 1)
+    if args.index:
+        FAULT_FILE += str(args.index + 1)
     if not 1 <= args.points_per_second <= 200_000:
         parser.error("--points-per-second must be between 1 and 200000")
     simulate(args.points_per_second, args.device_type)

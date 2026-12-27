@@ -1,2 +1,5 @@
 simulator/data/
 __pycache__/
+.venv/
+.tests-*.log
+/dist/

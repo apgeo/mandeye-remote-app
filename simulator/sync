@@ -1,4 +1,5 @@
 #!/bin/sh
 # The controller runs a bare "sync" after each file. In a container that flushes every disk of the host,
-# so limit it to the recording folder.
-exec /bin/sync -f /data
+# so limit it to the recording folder. /tmp/fault-sync holds extra seconds, for a slow disk.
+/bin/sync -f /data
+[ ! -f /tmp/fault-sync ] || sleep "$(cat /tmp/fault-sync)"

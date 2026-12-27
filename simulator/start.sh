@@ -1,10 +1,34 @@
 #!/bin/sh
-# LIDAR=butter: the controller's own dummy lidar. LIDAR=livox: simulated Mid-360(L) through the real Livox driver.
+# Inside the simulated scanner. LIDAR=butter: the controller's own dummy lidar. LIDAR=livox: simulated Mid-360(L)
+# through the real Livox driver; LIDARS=2 adds a second one. GATEWAY=1 also starts the gateway on port 8080.
+# Controller and gateway are restarted when they end, as systemd does on the scanner.
 set -e
+cd /tmp
+if [ -d /ctl ]; then export LD_LIBRARY_PATH=/ctl; CONTROLLER=/ctl/control_program; fi
+export MANDEYE_GPIO_SIM=1 MANDEYE_DISABLE_BUZZER=1 MANDEYE_REPO=/data
 if [ "${LIDAR:-livox}" = butter ]; then
   export MANDEYE_LIDAR_SDK=BUTTER_LIDAR
 else
   export MANDEYE_LIDAR_SDK=LIVOX_SDK2 MANDEYE_LIVOX_LISTEN_IP=127.0.0.1
-  python3 -I /sim/livox_sim.py --points-per-second "${POINTS_PER_SECOND:-200000}" --device-type "${DEVICE_TYPE:-41}" &
+  i=0
+  while [ $i -lt "${LIDARS:-1}" ]; do
+    python3 -I /sim/livox_sim.py --points-per-second "${POINTS_PER_SECOND:-100000}" --device-type "${DEVICE_TYPE:-41}" --index $i &
+    i=$((i + 1))
+  done
 fi
-exec /build/control_program
+if [ -n "$GATEWAY" ]; then
+  cat > gateway.toml <<EOF
+token = "${TOKEN:-simulated-scanner}"
+listen_address = "0.0.0.0"
+recordings = "/data"
+recordings_must_be_mounted = true
+throttled_file = "/tmp/fault-throttled"
+temperature_file = "/tmp/fault-temp"
+EOF
+  echo 41000 > fault-temp
+  while :; do PYTHONPATH=/gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway --config gateway.toml || true; sleep 1; done &
+fi
+while :; do
+  tail -f /dev/null | $CONTROLLER_PREFIX "${CONTROLLER:-/build/control_program}" || echo "controller ended"
+  sleep "${RESTART_DELAY:-2}"
+done

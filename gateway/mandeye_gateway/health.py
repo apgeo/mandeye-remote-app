@@ -1,0 +1,211 @@
+"""Turns a series of samples into alerts. No input or output and no clock of its own, so it can be checked directly."""
+from collections import deque
+
+from .states import STILL, is_busy
+
+MESSAGES = {
+    "save_failed": ("critical", "Saving failed. Data is being lost."),
+    "no_new_file": ("critical", "Recording, but no new file is being written."),
+    "lidar_lost": ("critical", "The lidar sends no data."),
+    "imu_lost": ("critical", "The lidar sends no motion data."),
+    "storage_missing": ("critical", "The disk is missing or cannot be written."),
+    "storage_low": ("warning", "Less than {storage_low_min:.0f} minutes of recording left."),
+    "storage_very_low": ("critical", "Less than {storage_very_low_min:.0f} minutes of recording left."),
+    "storage_slow": ("warning", "The disk is slow. Points may get lost."),
+    "under_voltage": ("warning", "The scanner's supply voltage is too low."),
+    "throttled": ("warning", "The scanner's computer has slowed itself down."),
+    "hot": ("warning", "The scanner's computer is hot."),
+    "stopped_unexpectedly": ("critical", "The recording ended by itself."),
+    "controller_restarted": ("warning", "The recording program has restarted."),
+    "controller_offline": ("critical", "The recording program does not answer."),
+    "limited_status": ("warning", "Original controller software: only its state is known, most checks are off."),
+}
+RATE_WINDOW_S = 5.0
+MB = 1024 * 1024
+
+
+class _Lidar:
+    def __init__(self, now):
+        self.history = deque()  # (time, points, imu)
+        self.points_at = self.imu_at = now  # last increase
+
+    def add(self, now, points, imu):
+        if self.history:
+            _, p, i = self.history[-1]
+            if points is not None and points != p:
+                self.points_at = now
+            if imu is not None and imu != i:
+                self.imu_at = now
+        self.history.append((now, points, imu))
+        while len(self.history) > 2 and now - self.history[1][0] >= RATE_WINDOW_S:
+            self.history.popleft()
+
+    def rate(self, column):
+        (t0, *a), (t1, *b) = self.history[0], self.history[-1]
+        first, last = a[column], b[column]
+        if first is None or last is None or t1 <= t0 or last < first:
+            return None
+        return round((last - first) / (t1 - t0), 1)
+
+
+class Monitor:
+    def __init__(self, limits):
+        self.limits = limits
+        self.alerts = {}  # (code, lidar) -> raised at
+        self._notices = {}  # code -> (severity, until)
+        self._lidars = {}
+        self._previous = None  # last state that was not offline
+        self._busy_since = None
+        self._offline_since = None
+        self._was_online = False
+        self._reported_gone = False
+        self._last_file = None
+        self._last_file_at = None
+        self._file_in_recording = False
+        self._usual_points = None
+        self._mb_per_s = None
+
+    def command_accepted(self):
+        """A new start by the user: one-time alerts about the previous recording are read."""
+        self._notices.clear()
+
+    def _notice(self, code, now, severity=None):
+        self._notices[code] = (severity or MESSAGES[code][0], now + self.limits.notice_s)
+
+    def update(self, s, now):
+        """@return (raised, cleared) alerts as API objects"""
+        active = {}
+        self._track_state(s, now, active)
+        if s.state != "offline":
+            if s.limited:
+                active["limited_status", None] = None
+            self._check_lidars(s, now, active)
+        self._check_files(s, now, active)
+        self._check_storage(s, active)
+        if s.under_voltage:
+            active["under_voltage", None] = None
+        if s.throttled:
+            active["throttled", None] = None
+        if s.cpu_temp_c is not None and s.cpu_temp_c >= self.limits.hot_c:
+            active["hot", None] = None
+        for code, (severity, until) in list(self._notices.items()):
+            if now >= until:
+                del self._notices[code]
+            else:
+                active[code, None] = severity
+        cleared = [self._describe(key, now) for key in self.alerts if key not in active]
+        raised_keys = [key for key in active if key not in self.alerts]
+        self.alerts = {key: self.alerts.get(key, (now, None))[0:1] + (severity,) for key, severity in active.items()}
+        return [self._describe(key, now) for key in raised_keys], cleared
+
+    def _track_state(self, s, now, active):
+        if s.state == "offline":
+            if self._offline_since is None:
+                self._offline_since = now
+            if now - self._offline_since >= self.limits.controller_silent_s:
+                active["controller_offline", None] = None
+            return
+        came_back = self._offline_since is not None and self._was_online
+        # "starting" after another state is a restart too quick to be seen as offline
+        restarted = self._previous is not None and (
+            (s.state == "starting" and self._previous != "starting") or (came_back and is_busy(self._previous) and not is_busy(s.state)))
+        if restarted:
+            busy = is_busy(self._previous)
+            self._notice("controller_restarted", now, "critical" if busy else "warning")
+        elif self._previous in ("recording",) + STILL and s.state in ("lidar_error", "storage_error"):
+            self._notice("stopped_unexpectedly", now)
+        if is_busy(s.state) and (self._busy_since is None):
+            self._busy_since = now
+            self._last_file_at = now
+            self._file_in_recording = False
+        elif not is_busy(s.state):
+            self._busy_since = None
+        self._previous, self._offline_since, self._was_online = s.state, None, True
+
+    def _check_lidars(self, s, now, active):
+        if s.state == "starting":
+            self._lidars.clear()
+            return
+        if s.state == "lidar_error":
+            active["lidar_lost", None] = None
+        for lidar in s.lidars:
+            track = self._lidars.setdefault(lidar.serial, _Lidar(now))
+            track.add(now, lidar.points, lidar.imu)
+            name = lidar.serial if len(s.lidars) > 1 else None
+            if lidar.points is not None and now - track.points_at >= self.limits.sensor_silent_s:
+                active["lidar_lost", name] = None
+            if lidar.imu is not None and now - track.imu_at >= self.limits.sensor_silent_s:
+                active["imu_lost", name] = None
+        if s.data_flowing is False and not any(code == "lidar_lost" for code, _ in active):
+            active["lidar_lost", None] = None
+
+    def _check_files(self, s, now, active):
+        if s.save_errors_consecutive:
+            active["save_failed", None] = None
+        if s.last_file and s.last_file != self._last_file:
+            # Only between two files of one continuous recording: a still scan has 30 s in one file.
+            between = now - self._last_file_at if self._last_file_at is not None else 0
+            if s.state == "recording" and self._file_in_recording and between > 2:
+                if s.last_file_mb and s.last_file_mb > 0:
+                    self._mb_per_s = 1.25 * s.last_file_mb / between  # motion data and status files add about a quarter
+                self._usual_points = s.last_file_points or self._usual_points
+            self._file_in_recording = s.state == "recording" and self._last_file_at is not None
+            self._last_file, self._last_file_at = s.last_file, now
+        if s.state == "recording" and self._busy_since is not None and self._last_file_at is not None:
+            if now - self._last_file_at >= self.limits.no_new_file_s:
+                active["no_new_file", None] = None
+        if is_busy(s.state):
+            slow = (s.save_seconds or 0) >= self.limits.save_slow_s or (s.decimation or 1) > 1
+            waiting = s.state == "recording" and s.buffer_points and self._usual_points and \
+                s.buffer_points > self.limits.buffer_factor * self._usual_points
+            if slow or waiting:
+                active["storage_slow", None] = None
+
+    def minutes_left(self, s):
+        if s.free_bytes is None:
+            return None
+        return round(s.free_bytes / MB / (self._mb_per_s or self.limits.default_mb_per_s) / 60, 1)
+
+    def _check_storage(self, s, active):
+        if s.writable is False or s.state == "storage_error":
+            active["storage_missing", None] = None
+            return
+        left = self.minutes_left(s)
+        if left is not None and left < self.limits.storage_very_low_min:
+            active["storage_very_low", None] = None
+        elif left is not None and left < self.limits.storage_low_min:
+            active["storage_low", None] = None
+
+    def _describe(self, key, now):
+        code, lidar = key
+        raised, severity = self.alerts.get(key, (now, None))
+        default, text = MESSAGES[code]
+        return {"code": code, "severity": severity or default, "message": text.format(**vars(self.limits)),
+                "since_s": round(now - raised, 1), "lidar": lidar}
+
+    def alert_list(self, now):
+        found = [self._describe(key, now) for key in self.alerts]
+        return sorted(found, key=lambda a: (a["severity"] != "critical", a["since_s"]))
+
+    def health(self, s, now):
+        severities = {a["severity"] for a in self.alert_list(now)}
+        for level in ("critical", "warning"):
+            if level in severities:
+                return level
+        return "unknown" if s.state in ("starting", "offline") else "ok"
+
+    def lidar_list(self, s, now):
+        out = []
+        for lidar in s.lidars:
+            track = self._lidars.get(lidar.serial)
+            silent = self.limits.sensor_silent_s
+            out.append({
+                "serial": lidar.serial, "model": lidar.model,
+                "points_ok": None if not track or lidar.points is None else now - track.points_at < silent,
+                "imu_ok": None if not track or lidar.imu is None else now - track.imu_at < silent,
+                "point_packets_per_s": track.rate(0) if track else None,
+                "imu_packets_per_s": track.rate(1) if track else None})
+        return out
+
+    def last_file_age(self, now):
+        return None if self._last_file is None or self._last_file_at is None else round(now - self._last_file_at, 1)

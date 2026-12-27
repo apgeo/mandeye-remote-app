@@ -1,0 +1,29 @@
+# MANDEYE gateway. Every value shown is the default, except token, which has none.
+
+listen_address = "10.55.0.1"
+listen_port = 8080
+token = ""                                  # required; the installer writes a random one
+scanner_name = "mandeye"
+
+controller_url = "http://127.0.0.1:8003"
+controller_zmq = "tcp://127.0.0.1:5556"
+# auto: read the full status only from a controller that says it is protected for that. Do not use "always" on a
+# scanner with the original controller: reading its status during a recording can crash the recording.
+status_polling = "auto"                     # auto | always | never
+
+recordings = "/media/usb"
+recordings_must_be_mounted = true           # without the stick, this folder is on the SD card
+throttled_file = ""                         # default: ask vcgencmd
+temperature_file = "/sys/class/thermal/thermal_zone0/temp"
+
+[limits]                                    # first guesses, to be adjusted with the real scanner
+no_new_file_s = 15.0                        # the controller saves a file every 5 s
+sensor_silent_s = 3.0
+storage_low_min = 15.0
+storage_very_low_min = 5.0
+save_slow_s = 4.0                           # normal: 0.2 to 1.5 s
+buffer_factor = 2.5                         # points waiting, compared with a normal file
+hot_c = 80.0
+controller_silent_s = 5.0
+notice_s = 300.0                            # how long one-time alerts stay, for example after a restart
+default_mb_per_s = 0.5                      # until measured

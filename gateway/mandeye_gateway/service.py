@@ -1,0 +1,212 @@
+"""Joins controller, health rules and survey list, once per second."""
+import asyncio
+import logging
+import time
+
+from . import API_VERSION, __version__, system
+from .health import Monitor
+from .sample import Sample
+from .states import STILL, STILL_TOTAL_S, is_busy
+from .surveys import Store, Tracker
+
+log = logging.getLogger("mandeye_gateway")
+TICK_S = 1.0
+DISK_TIMEOUT_S = 5.0
+REJECTED = {
+    "starting": ("starting", "The scanner is still starting."),
+    "lidar_error": ("lidar_error", "The lidar does not work."),
+    "storage_error": ("storage_error", "The disk is missing or cannot be written."),
+    "offline": ("offline", "The recording program does not answer."),
+}
+# states that prove that a command was carried out; short ones may be missed, so the following ones count too
+PROOF = {"start": ("recording",), "stop": ("saving", "idle"), "still": STILL + ("saving",)}
+
+
+class Service:
+    def __init__(self, config, controller):
+        self.config = config
+        self.controller = controller
+        self.monitor = Monitor(config.limits)
+        self.tracker = None
+        self.sample = Sample()
+        self.listeners = set()
+        self._flushed = False
+        self._flush_task = None
+        self._command_lock = asyncio.Lock()
+        self._disk_call = None
+        self._disk = (None, None, None)
+        self._recording_files = None  # (first file seen, files, points)
+        self._sent = (None, 0.0)
+        self._task = None
+
+    async def open(self):
+        await self.controller.open()
+        self.tracker = await asyncio.to_thread(lambda: Tracker(Store(self.config.recordings), time.time))
+        await self.tick()
+        self._task = asyncio.create_task(self._run())
+
+    async def close(self):
+        self._task.cancel()
+        await self.controller.close()
+
+    async def _run(self):
+        while True:
+            await asyncio.sleep(TICK_S)
+            try:
+                await self.tick()
+            except Exception:  # the service must go on; the recording does not depend on it
+                log.exception("tick failed")
+
+    async def _on_disk(self, function, *args):
+        """Runs one disk call at a time. A hanging stick must not block the service. @return None when busy or late"""
+        if self._disk_call and not self._disk_call.done():
+            return None
+        self._disk_call = asyncio.ensure_future(asyncio.to_thread(function, *args))
+        try:
+            return await asyncio.wait_for(asyncio.shield(self._disk_call), DISK_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            log.warning("the disk does not answer")
+            return None
+
+    def _look_at_disk(self, sample, now):
+        disk = system.disk(self.config.recordings, self.config.recordings_must_be_mounted)
+        sample.writable = disk[0]
+        self.tracker.update(sample, now)
+        return disk
+
+    async def tick(self):
+        sample, power = await asyncio.gather(self.controller.read(), asyncio.to_thread(system.power, self.config.throttled_file))
+        sample.under_voltage, sample.throttled = power
+        sample.cpu_temp_c = system.temperature(self.config.temperature_file)
+        now = time.monotonic()
+        disk = await self._on_disk(self._look_at_disk, sample, now)
+        if disk is not None:
+            self._disk = disk
+        sample.writable, sample.free_bytes, sample.total_bytes = self._disk
+        self._count_files(sample)
+        was = self.sample.state
+        self.sample = sample
+        raised, cleared = self.monitor.update(sample, now)
+        self._keep_flushed(sample)
+        for alert in raised:
+            log.warning("alert %s: %s", alert["code"], alert["message"])
+            self._send("alert", alert)
+        for alert in cleared:
+            log.info("cleared %s", alert["code"])
+            self._send("cleared", alert)
+        if raised or cleared or was != sample.state or now - self._sent[1] >= 1.9:
+            self._sent = (None, now)
+            self._send("status", self.status())
+
+    def _count_files(self, sample):
+        active = self.tracker.active
+        if active is None:
+            self._recording_files = None
+            return
+        if self._recording_files is None or self._recording_files[0] != active["id"]:
+            self._recording_files = [active["id"], self.sample.last_file, 0, 0]
+        count = self._recording_files
+        if sample.last_file and sample.last_file != count[1]:
+            count[1] = sample.last_file
+            count[2] += 1
+            count[3] += sample.last_file_points or 0
+
+    def _keep_flushed(self, sample):
+        if is_busy(sample.state) or sample.state in ("starting", "offline"):
+            self._flushed = False
+        elif not self._flushed and (self._flush_task is None or self._flush_task.done()):
+            async def flush():
+                self._flushed = await asyncio.to_thread(system.flush, self.config.recordings)
+            self._flush_task = asyncio.create_task(flush())
+
+    def _send(self, kind, data):
+        for queue in list(self.listeners):
+            if queue.full():  # a slow phone gets the newest, not the oldest
+                queue.get_nowait()
+            queue.put_nowait((kind, data))
+
+    # --- what the interface returns -------------------------------------------------------------------------------
+
+    def info(self):
+        c = self.controller.capabilities or {}
+        return {"api": API_VERSION, "gateway_version": __version__, "name": self.config.scanner_name, "demo": False,
+                "controller": {"version": c.get("version"), "hash": c.get("hash"), "hardware": c.get("hardware"),
+                               "lidar_sdk": None},
+                "features": self.controller.features}
+
+    def status(self):
+        s, now = self.sample, time.monotonic()
+        alerts = self.monitor.alert_list(now)
+        lost = any(a["code"] == "save_failed" for a in alerts)
+        still_there = s.state in ("idle", "lidar_error") and s.writable is True or s.state == "storage_error"
+        return {
+            "state": s.state, "health": self.monitor.health(s, now), "alerts": alerts, "recording": self._recording(now),
+            "storage": {"writable": s.writable, "free_bytes": s.free_bytes, "total_bytes": s.total_bytes,
+                        "minutes_left": self.monitor.minutes_left(s)},
+            "lidars": self.monitor.lidar_list(s, now),
+            "system": {"cpu_temp_c": s.cpu_temp_c, "mem_available_mb": s.mem_available_mb, "mem_total_mb": s.mem_total_mb,
+                       "under_voltage": s.under_voltage, "throttled": s.throttled},
+            "safe_to_power_off": bool(still_there and self._flushed and not lost and not s.limited),
+            "limited": s.limited}
+
+    def _recording(self, now):
+        active = self.tracker.active
+        if active is None or self.tracker.started is None:
+            return None
+        elapsed = round(now - self.tracker.started, 1)
+        known = not self.sample.limited and self._recording_files is not None
+        age = self.monitor.last_file_age(now) if known and self._recording_files[2] else None
+        return {"kind": active["kind"], "elapsed_s": elapsed,
+                "remaining_s": round(max(0.0, STILL_TOTAL_S - elapsed), 1) if active["kind"] == "still" else None,
+                "survey_id": active["id"], "survey_name": active["name"],
+                "files": self._recording_files[2] if known else None, "points": self._recording_files[3] if known else None,
+                "last_file_age_s": age}
+
+    def _result(self, reason=None, message=None):
+        return {"result": "rejected" if reason else "accepted", "state": self.sample.state, "reason": reason, "message": message}
+
+    async def command(self, name, survey_name=None, phone_time=None):
+        async with self._command_lock:
+            state = self.sample.state
+            if state in REJECTED:
+                return self._result(*REJECTED[state])
+            if name == "stop" and state != "recording":
+                return self._result("not_recording", "No continuous recording is running.")
+            if name != "stop" and state != "idle":
+                return self._result("not_idle", "A recording is already running.")
+            if name != "stop":
+                self.tracker.expect(survey_name, phone_time, time.monotonic())
+            try:
+                accepted = await self.controller.command(name)
+            except Exception as e:  # any failure here means: not known to be carried out
+                log.warning("command %s failed: %r", name, e)
+                accepted = False
+            deadline = time.monotonic() + 5
+            while accepted is not False and time.monotonic() < deadline:
+                await self.tick()
+                if self.sample.state in PROOF[name]:
+                    if name != "stop":
+                        self.monitor.command_accepted()
+                    return self._result()
+                await asyncio.sleep(0.2)
+            self.tracker.forget()
+            await self.tick()
+            return self._result("no_reaction", "The scanner did not react to the command.")
+
+    async def surveys(self):
+        return await self._on_disk_or_wait(self.tracker.list, self.sample.writable)
+
+    async def rename(self, survey_id, name):
+        return await self._on_disk_or_wait(self.tracker.rename, survey_id, name)
+
+    async def _on_disk_or_wait(self, function, *args):
+        """For requests: wait for a running disk call instead of giving up."""
+        end = time.monotonic() + DISK_TIMEOUT_S
+        while self._disk_call and not self._disk_call.done():
+            if time.monotonic() > end:
+                raise TimeoutError
+            await asyncio.sleep(0.02)
+        result = await self._on_disk(lambda: (function(*args),))
+        if result is None:
+            raise TimeoutError
+        return result[0]

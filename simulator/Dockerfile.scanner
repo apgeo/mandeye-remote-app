@@ -1,0 +1,7 @@
+# Simulated scanner: Debian as on the Raspberry Pi, with what controller and gateway need. The programs are mounted:
+# /ctl (controller from build-controller.sh) and /gateway.
+ARG DEBIAN=bookworm
+FROM debian:${DEBIAN}-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    libserial1 '^libgpiod[23]$' libzmq5 '^libpistache0.*' curl python3 python3-aiohttp python3-zmq iproute2 procps && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /data

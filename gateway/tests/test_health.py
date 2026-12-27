@@ -1,0 +1,153 @@
+import unittest
+
+from mandeye_gateway.config import Limits
+from mandeye_gateway.health import MESSAGES, Monitor
+from mandeye_gateway.sample import LidarSample, Sample, parse_status
+
+GB = 10**9
+
+
+class Run:
+    """Plays a scanner second by second; `change` alters what is seen."""
+
+    def __init__(self):
+        self.m, self.t, self.file, self.packets = Monitor(Limits()), 0.0, 0, 0
+        self.seen, self.lidars, self.frozen = set(), 1, set()
+
+    def step(self, seconds, state="recording", files=True, **change):
+        for _ in range(seconds):
+            self.t += 1
+            self.packets += 1000
+            if state == "recording" and files and self.t % 5 == 0:
+                self.file += 1
+            s = Sample(state=state, data_flowing=True, last_file=f"f{self.file}" if self.file else None, last_file_points=500000,
+                       last_file_mb=1.8, save_seconds=0.2, decimation=1, buffer_points=200000, save_errors_consecutive=0,
+                       writable=True, free_bytes=50 * GB, total_bytes=64 * GB, cpu_temp_c=40.0, under_voltage=False, throttled=False)
+            s.lidars = [LidarSample(f"L{i}", None, None if state == "starting" else
+                                    self.frozen_or(f"p{i}"), self.frozen_or(f"i{i}")) for i in range(self.lidars)]
+            for key, value in change.items():
+                setattr(s, key, value)
+            raised, _ = self.m.update(s, self.t)
+            self.seen |= {a["code"] for a in raised}
+            self.last = s
+        return self
+
+    def frozen_or(self, key):
+        return 7 if key in self.frozen else self.packets
+
+    @property
+    def now(self):
+        return {a["code"] for a in self.m.alert_list(self.t)}
+
+
+class Health(unittest.TestCase):
+    covered = set()
+
+    def expect(self, run, *codes):
+        Health.covered |= set(codes)
+        self.assertEqual(run.now, set(codes))
+
+    def test_healthy_run_raises_nothing(self):
+        r = Run().step(3, "starting").step(5, "idle").step(600).step(3, "saving").step(5, "idle")
+        r.step(5, "still_countdown").step(30, "still_recording").step(2, "saving").step(100, "idle")
+        self.assertEqual(r.seen, set())
+        self.assertEqual(r.m.health(r.last, r.t), "ok")
+
+    def test_save_failed(self):
+        r = Run().step(20).step(6, files=False, save_errors_consecutive=1)
+        self.expect(r, "save_failed")
+        self.assertEqual(r.m.health(r.last, r.t), "critical")
+        self.expect(r.step(5))
+
+    def test_no_new_file(self):
+        r = Run().step(20).step(13, files=False)
+        self.expect(r)
+        self.expect(r.step(3, files=False), "no_new_file")
+
+    def test_no_first_file(self):
+        self.expect(Run().step(5, "idle").step(17, files=False), "no_new_file")
+
+    def test_lidar_silent_while_idle_and_recording(self):
+        for state in ("idle", "recording"):
+            r = Run().step(10, state)
+            r.frozen = {"p0", "i0"}
+            self.expect(r.step(5, state), "lidar_lost", "imu_lost")
+
+    def test_second_lidar_is_named(self):
+        r = Run()
+        r.lidars = 2
+        r.step(10)
+        r.frozen = {"p1"}
+        r.step(5)
+        self.assertEqual([(a["code"], a["lidar"]) for a in r.m.alert_list(r.t)], [("lidar_lost", "L1")])
+
+    def test_lidar_without_counters(self):
+        self.expect(Run().step(5, lidars=[], data_flowing=False), "lidar_lost")
+        self.expect(Run().step(5, "lidar_error", lidars=[]), "lidar_lost")
+
+    def test_storage(self):
+        self.expect(Run().step(20, free_bytes=int(0.3 * GB)), "storage_low")
+        self.expect(Run().step(20, free_bytes=int(0.05 * GB)), "storage_very_low")
+        self.expect(Run().step(5, "idle", writable=False, free_bytes=None), "storage_missing")
+        self.expect(Run().step(5, "storage_error"), "storage_missing")
+
+    def test_minutes_left_uses_the_measured_rate(self):
+        r = Run().step(30)
+        self.assertAlmostEqual(r.m.minutes_left(r.last), 50 * GB / 1048576 / (1.25 * 1.8 / 5) / 60, delta=1)
+
+    def test_a_still_scan_does_not_change_the_rate(self):
+        r = Run().step(31).step(3, "saving").step(5, "idle")
+        before = r.m.minutes_left(r.last)
+        r.step(35, "still_recording").step(3, "saving", last_file="still", last_file_mb=12.0)
+        r.step(3, "idle", last_file="still", last_file_mb=12.0)
+        self.assertEqual(r.m.minutes_left(r.last), before)
+
+    def test_slow_disk(self):
+        self.expect(Run().step(20, save_seconds=6.0), "storage_slow")
+        self.expect(Run().step(20, decimation=2), "storage_slow")
+        self.expect(Run().step(20).step(2, buffer_points=1500000), "storage_slow")
+
+    def test_power_and_heat(self):
+        self.expect(Run().step(2, "idle", under_voltage=True), "under_voltage")
+        self.expect(Run().step(2, "idle", throttled=True), "throttled")
+        self.expect(Run().step(2, "idle", cpu_temp_c=85.0), "hot")
+
+    def test_offline_and_restart_during_recording(self):
+        r = Run().step(20)
+        self.expect(r.step(4, "offline", lidars=[], data_flowing=None))
+        self.expect(r.step(3, "offline", lidars=[], data_flowing=None), "controller_offline")
+        r.step(3, "starting")
+        self.expect(r, "controller_restarted")
+        self.assertEqual(r.m.alert_list(r.t)[0]["severity"], "critical")
+        r.m.command_accepted()
+        self.expect(r.step(5))
+
+    def test_restart_while_idle_is_a_warning(self):
+        r = Run().step(5, "idle").step(3, "starting")
+        self.assertEqual([a["severity"] for a in r.m.alert_list(r.t)], ["warning"])
+        self.expect(r.step(301, "idle"))
+
+    def test_first_start_is_not_a_restart(self):
+        self.expect(Run().step(3, "offline", lidars=[]).step(5, "starting").step(5, "idle"))
+
+    def test_error_during_recording(self):
+        self.expect(Run().step(20).step(3, "storage_error"), "stopped_unexpectedly", "storage_missing")
+
+    def test_limited(self):
+        self.expect(Run().step(3, "idle", limited=True, lidars=[], data_flowing=None), "limited_status")
+
+    @classmethod
+    def tearDownClass(cls):
+        missing = set(MESSAGES) - cls.covered
+        assert not missing, f"alerts without a check: {missing}"
+
+
+class Parse(unittest.TestCase):
+    def test_two_lidars_and_missing_parts(self):
+        info = [{"sn": "A", "dev_type": 41, "point_packets": 5, "imu_packets": 6}, {"sn": "B", "dev_type": 9}]
+        s = parse_status({"state": "SCANNING", "lidar": {"multi": {"LivoxLidarInfo": info, "lidar": [1, 2], "imu": [3, 4]}}})
+        self.assertEqual([(x.serial, x.model, x.points, x.imu) for x in s.lidars], [("A", "Mid-360L", 5, 6), ("B", "Mid-360", None, None)])
+        for odd in ({}, {"state": 5}, {"state": "NEW_STATE"}, {"state": "IDLE", "lidar": None}, {"state": "IDLE", "lidar": [1]},
+                    {"state": "IDLE", "lidar": {"multi": {"LivoxLidarInfo": [None]}}, "lastLazStatus": "x"}):
+            parse_status(odd)
+        self.assertEqual(parse_status({"state": "NEW_STATE"}).state, "offline")
