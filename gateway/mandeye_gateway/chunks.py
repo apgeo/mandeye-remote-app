@@ -2,7 +2,8 @@
 
 GET /v1/chunks?thin=0.1&samples=20   (header X-Mandeye-Token) answers with an endless sequence of messages, about ten per
 second, little-endian. Each holds `samples` motion samples and the points measured from the first of them up to the first
-of the next message, one point per cube of `thin` metres (0: all points):
+of the next message, one point per cube of `thin` metres (0: all points). A hole of more than half a second in the motion
+data ends a message early, so it may hold fewer samples:
   4s "MLC1"   I size of the rest in bytes
   I  run: another number means that the numbers begin again     I  number of this chunk, consecutive
   Q  time of the first motion sample in ns, lidar clock
@@ -42,6 +43,9 @@ HALF = 1 << 17
 LATEST_NS = 10_000_000   # a point after its motion sample
 WAIT_NS = 50_000_000     # for points that are still on their way
 JUMP_NS = 5_000_000_000  # the lidar sends without a pause, so a longer one is its clock
+HOLE_NS = 500_000_000    # in the motion data: ends a chunk, so that nothing is taken as measured during it
+LONGEST_NS = 2_000_000_000  # of a chunk; the times in it have 32 bits
+KEEP_NS = 1_000_000_000  # points older than this wait for motion data that will not come any more
 THIN, SAMPLES = (0.0, 1.0), (5, 32)
 
 
@@ -93,18 +97,29 @@ class Chunker:
             self.expected = (number + 1) % 65536
             self.packets.append((when, interval * 100, kind, count, data))
             self.newest = when
+            if abs(when - self.packets[0][0]) > KEEP_NS * 5 // 4:  # not with every packet
+                self.packets = [p for p in self.packets if abs(when - p[0]) <= KEEP_NS]
         else:
             return
         self.source = source
-        while len(self.motion) > self.samples:
-            last, following = self.motion[self.samples - 1][0], self.motion[self.samples][0]
+        while count := self.ready():
+            last, following = self.motion[count - 1][0], self.motion[count][0]
             end = following if following - last <= LATEST_NS else last
             if (self.newest or 0) < end and self.motion[-1][0] - end < WAIT_NS:
                 return
-            self.finish(end)
+            self.finish(count, end)
 
-    def finish(self, end):
-        motion, self.motion = np.array(self.motion[:self.samples], dtype=object), self.motion[self.samples:]
+    def ready(self):
+        """How many motion samples the next chunk gets, 0 while there are too few."""
+        m = self.motion
+        if m and m[-1][0] - m[0][0] > HOLE_NS:  # rare, so the rest costs nothing
+            for i in range(1, min(len(m), self.samples + 1)):
+                if m[i][0] - m[i - 1][0] > HOLE_NS or m[i][0] - m[0][0] > LONGEST_NS:
+                    return i
+        return self.samples if len(m) > self.samples else 0
+
+    def finish(self, count, end):
+        motion, self.motion = np.array(self.motion[:count], dtype=object), self.motion[count:]
         now, self.packets = [p for p in self.packets if p[0] < end], [p for p in self.packets if p[0] + p[1] >= end]
         begin = int(motion[0, 0])
         when = np.array([t - begin for t in motion[:, 0]], np.int64)
