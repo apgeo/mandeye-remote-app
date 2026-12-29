@@ -192,17 +192,18 @@ class Service:
                 self.tracker.expect(details or {}, phone_time, time.monotonic())
             try:
                 accepted = await self.controller.command(name)
+                deadline = time.monotonic() + 5
+                while (accepted is not False or name == "stop") and time.monotonic() < deadline:
+                    await self.tick()
+                    if self.sample.state in PROOF[name]:
+                        if name != "stop":
+                            self.monitor.command_accepted()
+                        return self._result()
+                    await asyncio.sleep(0.2)
+                    if name == "stop" and self.sample.state == "recording":
+                        await self.controller.command(name)  # the controller refuses it while a recording is just starting
             except Exception as e:  # any failure here means: not known to be carried out
                 log.warning("command %s failed: %r", name, e)
-                accepted = False
-            deadline = time.monotonic() + 5
-            while accepted is not False and time.monotonic() < deadline:
-                await self.tick()
-                if self.sample.state in PROOF[name]:
-                    if name != "stop":
-                        self.monitor.command_accepted()
-                    return self._result()
-                await asyncio.sleep(0.2)
             self.tracker.forget()
             await self.tick()
             return self._result("no_reaction", "The scanner did not react to the command.")
