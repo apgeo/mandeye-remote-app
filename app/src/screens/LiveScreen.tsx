@@ -5,9 +5,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import { LiveView } from '../LiveView'; // without extension: LiveView.web.tsx takes its place in a browser
 import { odometry } from '../odometry'; // without extension: odometry.web.ts takes its place in a browser
 import { ProblemList, useProblems } from '../OdometryMessages.tsx';
+import type { Drawn } from '../live/measuring.ts';
 import { mapBegan } from '../odometryTypes.ts';
 import { Button, color, s, TONE } from '../ui.tsx';
 import { liveHint, type LiveInfo, mapHint } from '../view.ts';
+import { DistancePanel, useDistances } from './Distances.tsx';
+import { useViewLimits } from './MapSettings.tsx';
+import { ViewNotes } from './ViewNotes.tsx';
 
 const NOTHING: LiveInfo = { state: 'connecting', pictures: 0, points: 0, missed: 0, tracking: 0, breaks: 0, walked: 0 };
 
@@ -21,8 +25,12 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const [pictureNumber, setPictureNumber] = useState(0);
   const [said, setSaid] = useState('');
   const [marking, setMarking] = useState(false);
+  const [drawn, setDrawn] = useState<Drawn | null>(null);
+  const [followNumber, setFollowNumber] = useState(0);
+  const limits = useViewLimits();
   const since = mapBegan(p.mapSince, odometry()?.state()); // asked with every "onInfo", so twice a second
   const problems = useProblems().filter((e) => Date.parse(e.time) >= since); // an earlier map has other places
+  const distances = useDistances(since, info.map, source === 'map');
   if (!p.possible) return <View style={v.empty}><Text style={s.text}>The view of the lidar needs a real scanner.</Text></View>;
   const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
@@ -42,18 +50,23 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   return (
     <View style={v.all}>
       <Text testID="live" accessibilityLiveRegion="polite" style={[s.text, v.hint, source === 'map' && { backgroundColor: TONE[hint.tone].back, color: TONE[hint.tone].text }]}>{hint.text}</Text>
-      <LiveView source={source} mapNumber={mapNumber} pointsPerSecond={40000} seconds={1} from={from} onInfo={setInfo}
-        marks={[...marks, ...problems.flatMap((e) => (e.x === null || e.y === null || e.z === null ? [] : [[e.x, e.y, e.z, 1]]))]} pictureNumber={pictureNumber} onPicture={keep} />
+      <View style={v.all}>
+        <LiveView source={source} mapNumber={mapNumber} pointsPerSecond={40000} seconds={1} from={from} onInfo={setInfo}
+          marks={[...marks, ...problems.flatMap((e) => (e.x === null || e.y === null || e.z === null ? [] : [[e.x, e.y, e.z, 1]]))]} pictureNumber={pictureNumber} onPicture={keep}
+          limits={limits} onDrawn={setDrawn} measuring={distances.on} measured={distances.places} onPick={distances.pick} followNumber={followNumber} />
+        {source === 'map' && <ViewNotes drawn={drawn} onFollow={() => setFollowNumber(followNumber + 1)} />}
+      </View>
       {source === 'map' && <ProblemList seen={problems} />}
       {!!said && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{said}</Text>}
       {marking && recording && <View style={v.buttons}>{p.kinds.map((k) => <Button key={k} testID={`mark-${k}`} tone="active" label={k} onPress={() => mark(k)} />)}</View>}
-      <View style={v.buttons}>
+      {distances.on ? <DistancePanel {...distances} /> : <View style={v.buttons}>
         <Button testID="source" tone="active" label={source === 'map' ? 'Show now' : 'Show map'} onPress={() => show(source === 'map' ? 'now' : 'map')} />
         <Button testID="from" label={from === 'top' ? 'From behind' : 'From above'} onPress={() => setFrom(from === 'top' ? 'behind' : 'top')} />
         {source === 'map' && <Button testID="new" label="New map" onPress={() => { setInfo(NOTHING); setMapNumber(mapNumber + 1); p.onNewMap(); }} />}
         {recording && <Button testID="mark" label="Mark" onPress={() => setMarking(!marking)} />}
+        {source === 'map' && <Button testID="measure" label="Measure" onPress={distances.begin} />}
         {recording && source === 'map' && <Button testID="take-picture" label="Keep picture" onPress={() => setPictureNumber(pictureNumber + 1)} />}
-      </View>
+      </View>}
     </View>
   );
 }

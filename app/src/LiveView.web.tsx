@@ -31,11 +31,16 @@ export function LiveView(p: LiveViewProps) {
   onInfo.current = p.onInfo;
   const onPicture = useRef(p.onPicture);
   onPicture.current = p.onPicture;
+  const onDrawn = useRef(p.onDrawn);
+  onDrawn.current = p.onDrawn;
+  const onPick = useRef(p.onPick);
+  onPick.current = p.onPick;
   const newMap = useRef(p.mapNumber);
 
   useEffect(() => {
     try {
       const [made, end] = attach(canvas.current!);
+      made.onDrawn = (d) => onDrawn.current(d);
       setRenderer(made);
       return end;
     } catch {
@@ -49,8 +54,17 @@ export function LiveView(p: LiveViewProps) {
     renderer.turn = 0;
     renderer.height = p.from === 'top' ? 89 : 25;
     renderer.distance = p.from === 'top' ? 14 : 7;
-    renderer.request();
+    renderer.follow();
   }, [renderer, p.from, p.seconds]);
+
+  useEffect(() => { renderer?.setLimits(p.limits); }, [renderer, p.limits]);
+  useEffect(() => { renderer?.setMeasured(p.measured); }, [renderer, p.measured]);
+  useEffect(() => { renderer?.follow(); }, [renderer, p.followNumber]);
+  useEffect(() => {
+    if (!renderer) return;
+    renderer.tap = p.measuring ? (x, y) => onPick.current(renderer.pick(x, y)) : null;
+    renderer.hold(p.measuring);
+  }, [renderer, p.measuring]);
 
   useEffect(() => {
     const scanner = target();
@@ -62,7 +76,7 @@ export function LiveView(p: LiveViewProps) {
       live: (m: Parameters<Renderer['addLive']>[0]) => renderer.addLive(m),
       map: (m: Parameters<Renderer['addMap']>[0]) => renderer.addMap(m),
       get pictures() { return renderer.pictures; },
-      get full() { return renderer.full; },
+      get mapNumber() { return renderer.mapNumber; },
     };
     let end: (() => void) | null = null;
     const change = () => { // only while it is seen; the scanner goes on with the map meanwhile

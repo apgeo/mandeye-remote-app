@@ -1,4 +1,4 @@
-"""Runs the measuring screen of the web page (#measure) on this PC and prints a table. About a minute; run nothing else meanwhile.
+"""Runs the measuring screen of the web page (#measure) on this PC and prints a table. About two minutes; run nothing else meanwhile.
 
 usage: measure.py [SCREENSHOT]        needs playwright, and the page built by app/build-web.sh
 Without a graphics chip the browser draws in software: the numbers then say nothing about a phone.
@@ -49,7 +49,7 @@ with sync_playwright() as play:
     browser.close()
 print(f"{results[0]['chip']}, {results[0]['width']} x {results[0]['height']} pixels, load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores")
 print(f"Processes before: graphics {before[0]} MB, page {before[1]} MB. Highest while measuring in the last two columns")
-print("| Points | Pictures/s | Slowest 5 % | Work per picture | Memory for points | Graphics process | Page process |\n|---|---|---|---|---|---|---|")
+print("| Points | Drawn | Pictures/s | Slowest 5 % | Work per picture | Memory for points | Graphics process | Page process |\n|---|---|---|---|---|---|---|---|")
 for r, (graphics, own) in zip(results, sizes):
     name = f"{r['points']:,}" if r["points"] else "live view"
-    print(f"| {name} | {r['picturesPerSecond']:.0f} | {r['slowestPerSecond']:.0f} | {r['msPerPicture']:.0f} ms | twice {r['pointsMB']:.1f} MB | {graphics} MB | {own} MB |")
+    print(f"| {name} | {r['drawn']:,} | {r['picturesPerSecond']:.0f} | {r['slowestPerSecond']:.0f} | {r['msPerPicture']:.0f} ms | twice {r['pointsMB']:.1f} MB | {graphics} MB | {own} MB |")

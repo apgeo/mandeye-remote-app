@@ -106,7 +106,7 @@ export function rejection(result: CommandResult): string | null {
 export type LiveInfo = {
   state: 'connecting' | 'live' | 'silent' | 'unavailable' | 'failed'; pictures: number; points: number; missed: number;
   tracking: 0 | 1 | 2 | 3; breaks: number; walked: number;
-  full?: boolean; // browser only: the map has no room for new points
+  map?: number; // which map it is, if the scanner tells: places of another one mean nothing here
   place?: number[]; // of the scanner in the map, in m
 };
 
@@ -128,6 +128,5 @@ export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: 
   if (info.tracking === 3) return { text: `Tracking lost. The recording is not affected.${broken}`, tone: 'bad' };
   if (info.tracking === 2) return { text: 'Poor view. Walk slowly, keep walls in sight.', tone: 'warning' };
   if (info.tracking === 0) return { text: 'Waiting for the lidar. Hold the scanner still for a moment.', tone: 'quiet' };
-  if (info.full) return { text: `The map is full. New parts are not shown, the recording is not affected.${broken}`, tone: 'warning' };
   return { text: `Following, ${Math.round(info.walked)} m walked.${broken}`, tone: broken ? 'warning' : 'good' };
 }

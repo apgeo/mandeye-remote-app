@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { type LiveInfo, mapHint } from '../view.ts';
+import type { LiveInfo } from '../view.ts';
 import { level, liveAddress, type LiveMessage, liveReader, type MapMessage, mapReader, type MessageReader } from './messages.ts';
 import { cameraMatrix, markPlaces, pictureSize } from './renderer.ts';
 import { follow } from './stream.ts';
@@ -109,7 +109,7 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port - 1}`;
   const got = { live: [] as LiveMessage[], map: [] as MapMessage[] };
-  const sink = { live: (m: LiveMessage) => { got.live.push(m); }, map: (m: MapMessage) => { got.map.push(m); }, get pictures() { return got.live.length; }, full: false };
+  const sink = { live: (m: LiveMessage) => { got.live.push(m); }, map: (m: MapMessage) => { got.map.push(m); }, get pictures() { return got.live.length; }, mapNumber: 5 };
   const until = async (what: string, condition: () => boolean, limit = 9000) => {
     for (const end = Date.now() + limit; !condition(); await new Promise((d) => setTimeout(d, 10))) assert.ok(Date.now() < end, what);
   };
@@ -122,7 +122,7 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
   answer = (r) => { r.write(MAP.subarray(0, 30)); setTimeout(() => r.write(Buffer.concat([MAP.subarray(30), message('XXXX')])), 20); };
   const a = run(true, true);
   await until('two connections', () => asked.length === 2);
-  assert.deepEqual(asked, ['/v1/map?new=1 t', '/v1/map t']);
+  assert.deepEqual(asked, ['/v1/map?large=1&new=1 t', '/v1/map?large=1 t']);
   assert.deepEqual(got.map.slice(0, 5).map((m) => m.kind), ['new', 'pose', 'points', 'points', 'points']);
   assert.deepEqual(a.told.slice(0, 3).map((i) => [i.state, i.tracking, i.breaks, i.walked]), [['connecting', 0, 0, 0], ['live', 3, 2, 9.5], ['unavailable', 0, 0, 0]]);
   assert.deepEqual(a.told.slice(0, 3).map((i) => i.place), [undefined, [1, 2, 3], undefined]);
@@ -155,7 +155,7 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
 });
 
 test('marks and size of the picture', () => {
-  assert.deepEqual([...markPlaces([[1, -2.5, 0.009], [NaN, 0, 0], [0, Infinity, 0], [1, 2], [999, -999, 1], [1, 1, 1, 1]])], [100, -250, 0, 0, 32000, -32000, 100, 0, 100, 100, 100, 255]);
+  assert.deepEqual([...markPlaces([[1, -2.5, 0.25], [NaN, 0, 0], [0, Infinity, 0], [1, 2], [999, -999, 1], [1, 1, 1, 1]])], [100, -250, 25, 0, 99900, -99900, 100, 0, 100, 100, 100, 1]);
   assert.equal(markPlaces([]).length, 0);
   assert.deepEqual(pictureSize(1080, 1920), [450, 800]);
   assert.deepEqual(pictureSize(1600, 900), [800, 450]);
@@ -163,8 +163,16 @@ test('marks and size of the picture', () => {
   assert.deepEqual(pictureSize(5000, 1), [800, 1]);
 });
 
-test('a full map is said', () => {
-  const info: LiveInfo = { state: 'live', pictures: 0, points: 0, missed: 0, tracking: 1, breaks: 0, walked: 1, full: true };
-  assert.match(mapHint(info, true).text, /map is full/);
-  assert.match(mapHint({ ...info, tracking: 3 }, true).text, /Tracking lost/);
+test('messages of large maps: number, points far from the origin, thinning', () => {
+  const far = Buffer.alloc(12 + 8);
+  [40000, -20000, 0].forEach((v, i) => far.writeInt32LE(v, 4 * i));
+  far.writeInt16LE(-7, 12);
+  const four = Buffer.from([1, 0, 0, 128]);
+  const data = Buffer.concat([message('MPX2', four), message('MPM2', far), message('MPS1', Buffer.from([2, 0, 0, 0]))]);
+  for (let size = 1; size <= data.length; size++) {
+    const [begin, points, thin] = inPieces<MapMessage>(mapReader(), data, size) as [MapMessage & { kind: 'new' }, MapMessage & { kind: 'points' }, MapMessage & { kind: 'thin' }];
+    assert.deepEqual([begin.map, points.count, points.place, thin.step], [0x80000001, 1, [40000, -20000, 0], 2]);
+    assert.equal(new Int16Array(points.points.buffer, points.points.byteOffset)[0], -7);
+  }
+  for (const bad of [message('MPX2'), message('MPS1', Buffer.alloc(8)), message('MPM2', Buffer.alloc(8)), message('MPM2', Buffer.alloc(16))]) assert.throws(() => [...mapReader().push(bad)], /Wrong size/);
 });

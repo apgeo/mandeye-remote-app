@@ -3,6 +3,7 @@ import { Connect } from '../Connect'; // without extension: Connect.web.tsx take
 import type { Connection } from '../connect.ts';
 import { Button, Card, Row, s } from '../ui.tsx';
 import type { Workflow } from '../workflow.ts';
+import { MapSettings } from './MapSettings.tsx';
 import { OdometrySettings } from './OdometrySettings.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
 
@@ -37,6 +38,8 @@ export function SettingsScreen(p: {
       <WorkflowSettings value={p.workflow} onChange={p.onWorkflow} />
 
       <OdometrySettings />
+
+      <MapSettings />
 
       <Text style={s.heading}>Alerts</Text>
       {Platform.OS === 'web'
