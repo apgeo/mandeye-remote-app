@@ -364,6 +364,7 @@ def two_scanners(s):
     port = two_ports()
     other = Scanner("app-second", sys.argv[1], DISK_MB=2500, GATEWAY_PORT=port)
     other.url = f"http://127.0.0.1:{port}"
+    first = s.url.replace("127.0.0.1", "10.0.2.2")
     try:
         other.state("recording", 45)
         adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url=http://10.0.2.2:{port}&token={TOKEN}&name=Blue' {APP}")
@@ -373,6 +374,9 @@ def two_scanners(s):
         shot("two-scanners")
         tap("use-scanner")
         wait("Blue is recording", 5)
+        tap("stay")
+        adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url={first}&token={TOKEN}&name=scanner' {APP}")
+        wait("Blue is recording", 10)  # a code from outside the app asks as well
         tap("stay")
         tap("use-scanner")
         tap("leave")
@@ -413,7 +417,7 @@ def copy_files(s):
     s.command("stop")
     wait("Copying", 40)
     adb("shell", "am", "force-stop", APP)
-    folder = adb("shell", "ls /sdcard/Download/MANDEYE").strip()
+    folder = adb("shell", "ls -t /sdcard/Download/MANDEYE").splitlines()[0].strip()
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
     wait("Ready", 40)
     tap("Surveys")
@@ -431,10 +435,16 @@ def copy_files(s):
     there = sums(subprocess.run(["docker", "exec", "-w", "/data", s.name, "sha256sum", *sorted(f["path"] for f in listed["files"])],
                                 capture_output=True, text=True, check=True).stdout)
     assert here == there and len(there) > 10, (len(here), len(there), set(here) ^ set(there))
+    adb("shell", f"rm '/sdcard/Download/MANDEYE/{folder}/{min(there)}'")
+    tap("Back to the list")
+    tap("Hall 1, details")
+    wait("not on the phone any more", 10)
+    tap("copy-start")
+    wait("Copied:", 30)
     tap("copy-remove")
     tap("copy-remove-yes")
     wait("Copied:", 10, gone=True)
-    assert not adb("shell", "find /sdcard/Download/MANDEYE -type f").strip(), "files left on the phone"
+    assert folder not in adb("shell", "ls /sdcard/Download/MANDEYE"), "something is left on the phone"
     return f"{len(there)} files, {listed['bytes'] / 1e6:.0f} MB, all equal"
 
 

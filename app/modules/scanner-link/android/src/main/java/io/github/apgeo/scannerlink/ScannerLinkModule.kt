@@ -26,7 +26,7 @@ class ScannerLinkModule : Module() {
     Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status, "ageMs" to Link.statusAgeMs.toDouble()) }
 
     Function("start") { target: String ->
-      Target.parse(target)
+      Link.leave(Target.parse(target))
       ContextCompat.startForegroundService(context, Intent(context, LinkService::class.java).putExtra(LinkService.TARGET, target))
     }
 
@@ -37,9 +37,9 @@ class ScannerLinkModule : Module() {
 
     // Copies of recordings on this phone. page: how the app knows a survey, see book.ts
     Function("copyState") { page: String -> Copier.state(context, page) }
-    Function("startCopy") { page: String, survey: String, title: String ->
+    Function("startCopy") { page: String, survey: String, title: String, waitMinutes: Int ->
       try {
-        Copier.start(context, page, survey, title)
+        Copier.start(context, page, survey, title, waitMinutes)
       } catch (e: IllegalStateException) {
         throw CodedException("ERR_COPY", e.message ?: "Not possible now", e)
       }

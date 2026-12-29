@@ -11,8 +11,9 @@ export type Workflow = {
   summary: boolean; // show the summary after a recording
   marks: string[]; // the buttons during a recording
   offS: number; // so long after switching off the power may be cut
+  copyWaitMin: number; // so long a copy waits for a scanner that does not answer
 };
-export const WORKFLOW: Workflow = { checklist: true, minMinutes: 60, maxClockS: 60, suggestNames: true, summary: true, marks: ['Junction', 'Station', 'Problem', 'Note'], offS: 20 };
+export const WORKFLOW: Workflow = { checklist: true, minMinutes: 60, maxClockS: 60, suggestNames: true, summary: true, marks: ['Junction', 'Station', 'Problem', 'Note'], offS: 20, copyWaitMin: 30 };
 export const MAX_KINDS = 8;
 
 /** Settings from an older version, or damaged ones: takes what fits and the default for the rest. */
@@ -26,6 +27,7 @@ export function readWorkflow(text: string | null): Workflow {
   const out: Workflow = { ...WORKFLOW };
   for (const key of ['checklist', 'suggestNames', 'summary'] as const) if (typeof given[key] === 'boolean') out[key] = given[key];
   for (const key of ['minMinutes', 'maxClockS', 'offS'] as const) if (typeof given[key] === 'number' && given[key] >= 0 && Number.isFinite(given[key])) out[key] = given[key];
+  if (typeof given.copyWaitMin === 'number' && Number.isInteger(given.copyWaitMin) && given.copyWaitMin > 0) out.copyWaitMin = given.copyWaitMin;
   if (Array.isArray(given.marks)) out.marks = kinds(given.marks.filter((k) => typeof k === 'string').join(','));
   return out;
 }

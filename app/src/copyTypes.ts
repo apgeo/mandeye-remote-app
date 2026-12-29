@@ -9,8 +9,8 @@ export type CopyState = {
 
 export interface Copies {
   state(page: string): CopyState | null;
-  /** title: name of the folder. The same survey again goes on where it stopped. */
-  start(page: string, survey: string, title: string): void;
+  /** title: name of the folder. The same survey again goes on where it stopped. waitMinutes: without a link */
+  start(page: string, survey: string, title: string, waitMinutes: number): void;
   stop(): void;
   /** Only the copy on the phone. */
   remove(page: string): Promise<void>;
@@ -20,7 +20,7 @@ export interface Copies {
 export function copyText(c: CopyState): string {
   const part = c.bytes ? Math.floor((c.bytesDone / c.bytes) * 100) : 0;
   const so = `${part} %, ${size(c.bytesDone)} of ${size(c.bytes)}`;
-  if (c.state === 'done') return `Copied: ${c.filesDone} files, ${size(c.bytes)}`;
+  if (c.state === 'done') return `Copied: everything, ${size(c.bytes)}`;
   if (c.state === 'running') return `Copying ${so}${c.bytesPerS > 0 ? `\n${(c.bytesPerS / 1e6).toFixed(1)} MB per second, ${duration((c.bytes - c.bytesDone) / c.bytesPerS)} left` : ''}`;
   return `${c.state === 'waiting' ? 'Waiting' : c.state === 'paused' ? 'Stopped' : 'Not finished'} at ${so}${c.message ? `\n${c.message}` : ''}`;
 }

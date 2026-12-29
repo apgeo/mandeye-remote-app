@@ -28,7 +28,7 @@ object Copier {
   private const val RESERVE = 300_000_000L // stays free on the phone
   private const val TELL_MS = 500L
 
-  private class Now(val page: String) {
+  private class Now(val page: String, val waitMs: Long) {
     @Volatile var state = "running" // running | waiting | paused | failed | done
     @Volatile var message: String? = null
     @Volatile var stopped = false
@@ -49,11 +49,11 @@ object Copier {
     else Folder(File(context.getExternalFilesDir(null) ?: context.filesDir, "MANDEYE/$title"))
   private fun running(n: Now?) = n != null && n.state in listOf("running", "waiting")
 
-  @Synchronized fun start(context: Context, page: String, survey: String, title: String) {
+  @Synchronized fun start(context: Context, page: String, survey: String, title: String, waitMinutes: Int) {
     if (running(now)) throw IllegalStateException("Another recording is being copied.")
     val target = Link.target ?: throw IllegalStateException("Not connected to the scanner.")
     val app = context.applicationContext
-    val n = Now(page)
+    val n = Now(page, waitMinutes * 60_000L)
     now = n
     n.thread = Thread({ run(app, n, target, survey, title) }, "copy").also { it.start() }
   }
@@ -73,7 +73,7 @@ object Copier {
       wake.acquire(12 * 3600 * 1000L)
       radio.acquire()
       val log = log(context, n.page)
-      log.begin(n.page, survey, CopyJob.folderName(title))
+      if (log.head.isEmpty()) log.begin(n.page, survey, CopyLog.freeTitle(folder(context), CopyJob.folderName(title)))
       n.log = log
       copy(context, n, target, log)
     } catch (e: Exception) {
@@ -116,6 +116,7 @@ object Copier {
     var pause = 1000L
     var missing = 0
     var before = -1L
+    val patience = Patience(n.waitMs)
     while (true) {
       try {
         return if (job.run()) end(n, "done") else stopped(n)
@@ -123,6 +124,7 @@ object Copier {
         return end(n, "failed", e.message)
       } catch (e: NotSent) {
         if (!goOn()) return stopped(n)
+        patience.answered()
         when (e.code) {
           409, 503 -> waiting(context, n, e.message)
           404 -> if (++missing > 2) return end(n, "failed", "This recording is not in the scanner now.") // once: the list has changed
@@ -131,6 +133,8 @@ object Copier {
       } catch (e: IOException) {
         if (!goOn()) return stopped(n)
         Log.i(TAG, "copy: $e")
+        if (job.bytesDone > before) patience.answered()
+        if (patience.over(SystemClock.elapsedRealtime())) return end(n, "paused", "No link to the scanner for ${n.waitMs / 60_000} minutes.")
         waiting(context, n, "Waiting for the link to the scanner.")
       }
       pause = if (job.bytesDone > before) 1000L else (pause * 2).coerceAtMost(8000L)
@@ -157,11 +161,12 @@ object Copier {
     Link.listener?.invoke("onCopy", describe(context, n.page, n, n.log).toString())
   }
 
-  private fun describe(context: Context, page: String, n: Now?, kept: CopyLog?): JSONObject {
+  private fun describe(context: Context, page: String, n: Now?, kept: CopyLog?, there: List<CopyLog.Entry>? = null): JSONObject {
     val log = kept ?: log(context, page)
-    val done = log.entries.values.filter { it.done }
+    val done = there ?: log.entries.values.filter { it.done }
     val job = n?.job
-    return JSONObject().put("page", page).put("state", n?.state ?: if (log.complete) "done" else "paused").put("message", n?.message ?: JSONObject.NULL)
+    return JSONObject().put("page", page).put("state", n?.state ?: if (log.complete && there == null) "done" else "paused")
+      .put("message", n?.message ?: if (there == null) JSONObject.NULL else "Some of its files are not on the phone any more.")
       .put("files", log.files).put("filesDone", job?.filesDone ?: done.size).put("bytes", log.total).put("bytesDone", job?.bytesDone ?: done.sumOf { it.bytes })
       .put("bytesPerS", n?.speed ?: 0.0)
       .put("place", (if (Build.VERSION.SDK_INT >= 29) "Download" else "Android/data/${context.packageName}/files") + "/MANDEYE/" + (log.head.getOrNull(2) ?: ""))
@@ -171,7 +176,13 @@ object Copier {
   fun state(context: Context, page: String): String? {
     val n = now?.takeIf { it.page == page }
     val log = log(context, page)
-    return if (n == null && log.head.isEmpty()) null else describe(context, page, n, log).toString()
+    if (n == null && log.head.isEmpty()) return null
+    // the notes say "copied", but files may have been deleted with another app
+    if (if (n == null) log.complete else n.state == "done") {
+      val there = log.present(place(context, log.head[2]).sizes())
+      if (there.size < log.entries.size) return describe(context, page, null, log, there).toString()
+    }
+    return describe(context, page, n, log).toString()
   }
 
   /** Only the copy. What is on the scanner's stick stays. */
@@ -184,6 +195,7 @@ object Copier {
     val log = log(context, page)
     val place = place(context, log.head.getOrNull(2) ?: return)
     log.entries.values.forEach { try { place.delete(it.id) } catch (e: Exception) { Log.i(TAG, "delete: $e") } }
+    place.tidy()
     log.forget()
     synchronized(this) { if (now?.page == page) now = null }
   }
@@ -262,5 +274,14 @@ private class Downloads(context: Context, private val folder: String) : Place {
 
   override fun delete(id: String) {
     resolver.delete(Uri.parse(id), null, null)
+  }
+
+  override fun tidy() = removeEmpty(File(Environment.getExternalStorageDirectory(), folder))
+
+  override fun sizes(): Map<String, Long> {
+    val found = HashMap<String, Long>()
+    resolver.query(table, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE), "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("$folder/%"), null)
+      ?.use { c -> while (c.moveToNext()) found[ContentUris.withAppendedId(table, c.getLong(0)).toString()] = if (c.isNull(1)) -1 else c.getLong(1) }
+    return found
   }
 }

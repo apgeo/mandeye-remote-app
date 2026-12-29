@@ -7,7 +7,7 @@ import { Button, Card, color, s } from '../ui.tsx';
 import { size } from '../view.ts';
 
 /** The recording itself on the phone: copy, watch, remove. can: the scanner with this recording is connected and offers it */
-export function CopyCard({ page, can }: { page: Page; can: boolean }) {
+export function CopyCard({ page, can, waitMinutes }: { page: Page; can: boolean; waitMinutes: number }) {
   const all = copies();
   const [copy, setCopy] = useState<CopyState | null>(() => all?.state(page.key) ?? null);
   const [message, setMessage] = useState<string | null>(null);
@@ -17,7 +17,7 @@ export function CopyCard({ page, can }: { page: Page; can: boolean }) {
 
   const start = () => {
     try {
-      all.start(page.key, page.survey.id, copyTitle(page.survey));
+      all.start(page.key, page.survey.id, copyTitle(page.survey), waitMinutes);
       setMessage(null);
       setCopy(all.state(page.key));
     } catch (e) {

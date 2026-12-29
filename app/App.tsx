@@ -41,12 +41,17 @@ export default function App() {
   const known = useRef<Connection[]>([]);
   const [info, setInfo] = useState<Info | null>(null);
   const [offAt, setOffAt] = useState<number | null>(null);
+  const [asked, setAsked] = useState<Mode | null>(null);
+  const used = useRef(link);
+  used.current = link;
   const [typed, setTyped] = useState<Record<string, Partial<Filled>>>({});
   const drafts = { get: (key: string) => typed[key], set: (key: string, value: Partial<Filled> | null) => setTyped(({ [key]: _, ...rest }) => (value ? { ...rest, [key]: value } : rest)) };
   const { book, refresh, checking } = useBook(link, now, mode?.kind === 'scanner' ? mode.connection.name : '', mode?.kind === 'demo', finished);
   const recording = now.status?.recording ?? null;
   const current = recording?.survey_id ?? null;
   const running = useRef<string | null>(null);
+  const leaving = useRef<Connection | null>(null); // the scanner in use, while it is recording
+  leaving.current = recording && mode?.kind === 'scanner' ? mode.connection : null;
 
   const askNotifications = useCallback(async () => {
     if (Platform.OS === 'android' && Platform.Version >= 33) await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
@@ -89,7 +94,12 @@ export default function App() {
       }
       setNotifications(await mayNotify());
     })();
-    const end = onOpened((connection) => change({ kind: 'scanner', connection }));
+    const end = onOpened((connection) => {
+      const next: Mode = { kind: 'scanner', connection };
+      if (!leaving.current || sameScanner(leaving.current, connection)) return change(next);
+      setAsked(next);
+      setTab('Settings');
+    });
     const active = AppState.addEventListener('change', (state) => { if (state === 'active') mayNotify().then(setNotifications); });
     return () => { end(); active.remove(); };
   }, [change, keepScanners]);
@@ -117,7 +127,7 @@ export default function App() {
     if (running.current && running.current !== current) setFinished(running.current);
     running.current = current;
   }, [now.link, now.status, current]);
-  useEffect(() => { running.current = null; setFinished(null); setOpen(null); setTyped({}); setOffAt(null); setInfo(null); }, [mode]);
+  useEffect(() => { running.current = null; setFinished(null); setOpen(null); setTyped({}); setOffAt(null); setInfo(null); setAsked(null); }, [mode]);
   useEffect(() => {
     if (!link || now.link !== 'online') return;
     let open = true;
@@ -127,7 +137,7 @@ export default function App() {
 
   const store = (key: string, value: unknown) => { AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {}); };
   const onRename = (c: Connection, name: string) => {
-    const list = renamed(known.current, c, name);
+    const list = renamed(known.current.some((x) => sameScanner(x, c)) ? known.current : [...known.current, c], c, name); // a browser keeps no list
     keepScanners(list);
     const used = mode?.kind === 'scanner' && sameScanner(mode.connection, c) && list.find((x) => sameScanner(x, c));
     if (used) {
@@ -161,10 +171,10 @@ export default function App() {
             {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} book={book} workflow={workflow} remembered={remembered}
               onRemember={(r) => { setRemembered(r); if (mode?.kind === 'scanner') store('remembered', r); }} drafts={drafts} checking={checking} finished={finished} onFinished={setFinished} onDetails={(key) => { setOpen(key); setTab('Surveys'); }}
-              canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={setOffAt} />}
-            {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
+              canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={(at) => { if (link === used.current) setOffAt(at); }} />}
+            {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
             {tab === 'Settings' && mode && (
-              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} busy={!!recording} onRename={onRename}
+              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} busy={!!recording} asked={asked} onAsk={setAsked} onRename={onRename}
                 onRemove={(c) => keepScanners(known.current.filter((x) => !sameScanner(x, c)))} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
                 workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />

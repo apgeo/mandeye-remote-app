@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Platform, Text, TextInput, View } from 'react-native';
 import { Button, color, s } from '../ui.tsx';
 import { kinds, type Workflow, WORKFLOW } from '../workflow.ts';
 
@@ -32,6 +32,14 @@ export function WorkflowSettings({ value, onChange }: { value: Workflow; onChang
       <View style={s.buttons}>
         {[10, 20, 40].map((n) => <Button key={n} label={`${n} s`} tone={value.offS === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, offS: n })} />)}
       </View>
+      {Platform.OS !== 'web' && (
+        <>
+          <Text style={s.dim}>Copying to the phone: stop waiting when the scanner is out of reach for</Text>
+          <View style={s.buttons}>
+            {[10, 30, 120].map((n) => <Button key={n} label={n < 60 ? `${n} min` : `${n / 60} h`} tone={value.copyWaitMin === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, copyWaitMin: n })} />)}
+          </View>
+        </>
+      )}
     </>
   );
 }

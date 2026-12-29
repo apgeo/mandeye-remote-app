@@ -16,10 +16,11 @@ export function SettingsScreen(p: {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
   workflow: Workflow; onWorkflow: (w: Workflow) => void;
   scanners: Connection[]; info: Info | null; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
+  asked: Mode | null; onAsk: (m: Mode | null) => void; // a change that waits for a second press
 }) {
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
-  const [asked, setAsked] = useState<Mode | null>(null);
-  const change = (mode: Mode) => (scanner && p.busy ? setAsked(mode) : p.onMode(mode));
+  const { asked, onAsk } = p;
+  const change = (mode: Mode) => (scanner && p.busy ? onAsk(mode) : p.onMode(mode));
   return (
     <>
       <Text style={s.heading}>Scanner</Text>
@@ -28,8 +29,8 @@ export function SettingsScreen(p: {
           <Text style={s.heading}>{scanner.name} is recording</Text>
           <Text style={s.text}>It goes on recording, but this phone will no longer warn you if something goes wrong there.</Text>
           <View style={s.buttons}>
-            <Button testID="stay" tone="active" label="Stay connected" onPress={() => setAsked(null)} />
-            <Button testID="leave" tone="bad" label={asked.kind === 'scanner' ? `Change to ${asked.connection.name}` : 'Disconnect anyway'} onPress={() => { setAsked(null); p.onMode(asked); }} />
+            <Button testID="stay" tone="active" label="Stay connected" onPress={() => onAsk(null)} />
+            <Button testID="leave" tone="bad" label={asked.kind === 'scanner' ? `Change to ${asked.connection.name}` : 'Disconnect anyway'} onPress={() => { onAsk(null); p.onMode(asked); }} />
           </View>
         </Card>
       )}

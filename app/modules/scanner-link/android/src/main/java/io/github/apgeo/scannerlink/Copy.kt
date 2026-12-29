@@ -28,7 +28,13 @@ interface Place {
   fun append(id: String): OutputStream
   fun finish(id: String)
   fun delete(id: String)
+  /** Finished files that are really there, with their length; -1: not known */
+  fun sizes(): Map<String, Long>
+  /** Removes folders in which nothing is left. */
+  fun tidy()
 }
+
+internal fun removeEmpty(folder: File) = folder.walkBottomUp().filter { it.isDirectory }.forEach { it.delete() } // fails when something is in it
 
 /** A plain folder. Unfinished files end in .part */
 class Folder(private val root: File) : Place {
@@ -48,8 +54,9 @@ class Folder(private val root: File) : Place {
   override fun delete(id: String) {
     File(id).delete()
     part(id).delete()
-    File(id).parentFile?.delete() // only when it is empty
   }
+  override fun sizes() = root.walk().filter { it.isFile && !it.name.endsWith(".part") }.associate { it.path to it.length() }
+  override fun tidy() = removeEmpty(root)
   private fun part(id: String) = File("$id.part")
 }
 
@@ -112,7 +119,28 @@ class CopyLog(private val file: File) {
     add("complete")
   }
 
+  /** The files that are still on the phone as they were copied. */
+  fun present(sizes: Map<String, Long>) = entries.values.filter { e -> e.done && sizes[e.id].let { it == e.bytes || it == -1L } }
+
   fun forget() = file.delete()
+
+  companion object {
+    /** Two surveys may have the same name and minute, and the same numbers of files. Each needs a folder of its own. */
+    fun freeTitle(logs: File, title: String): String {
+      val used = logs.listFiles().orEmpty().mapNotNull { CopyLog(it).head.getOrNull(2)?.lowercase() }
+      return generateSequence(1) { it + 1 }.map { if (it == 1) title else "$title ($it)" }.first { it.lowercase() !in used }
+    }
+  }
+}
+
+/** Ends waiting for a scanner that does not answer any more, because waiting costs battery. */
+class Patience(private val limitMs: Long) {
+  private var since = -1L
+  fun answered() { since = -1 }
+  fun over(now: Long): Boolean {
+    if (since < 0) since = now
+    return now - since >= limitMs
+  }
 }
 
 /** Copies the files of one survey and goes on where it stopped. The files of the scanner are only read. */

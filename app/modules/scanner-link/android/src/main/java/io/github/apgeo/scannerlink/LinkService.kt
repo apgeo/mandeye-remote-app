@@ -165,7 +165,7 @@ class LinkService : Service() {
         else -> return
       }
       EventReader(c.inputStream.bufferedReader()).forEach { kind, data ->
-        if (worker !== me) return@forEach
+        if (worker !== me || Link.target != target) return@forEach
         if (kind == "status") {
           connected()
           val status = JSONObject(data)

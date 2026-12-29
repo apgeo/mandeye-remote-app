@@ -41,6 +41,8 @@ test('switching off never promises more than is known', () => {
   assert.equal(offView(46, 'online', 20), null); // it is on again, or never went off
   assert.ok(offView(4000, 'lost', 20));
   assert.equal(readWorkflow('{"offS":40}').offS, 40);
+  assert.equal(readWorkflow('{"copyWaitMin":120}').copyWaitMin, 120);
+  assert.equal(readWorkflow('{"copyWaitMin":0}').copyWaitMin, 30);
   assert.equal(readWorkflow('{}').offS, 20);
 });
 
@@ -58,7 +60,7 @@ test('texts of a copy', () => {
   assert.equal(copyText(copy), 'Copying 25 %, 50 MB of 200 MB\n10.0 MB per second, 0:15 left');
   assert.equal(copyText({ ...copy, bytesPerS: 0, bytes: 0, bytesDone: 0 }), 'Copying 0 %, 0 kB of 0 kB');
   assert.equal(copyText({ ...copy, state: 'waiting', message: 'x' }), 'Waiting at 25 %, 50 MB of 200 MB\nx');
-  assert.equal(copyText({ ...copy, state: 'done', filesDone: 40 }), 'Copied: 40 files, 200 MB');
+  assert.equal(copyText({ ...copy, state: 'done', filesDone: 40 }), 'Copied: everything, 200 MB');
   const survey = { id: 'abc', name: 'Hall', started_at: new Date(2026, 0, 5, 8, 7).toISOString() } as Survey;
   assert.equal(copyTitle(survey), 'Hall 2026-01-05 0807');
   assert.equal(copyTitle({ ...survey, name: null, started_at: null }), 'Unnamed abc');

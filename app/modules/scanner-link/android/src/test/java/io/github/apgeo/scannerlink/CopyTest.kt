@@ -113,9 +113,41 @@ class CopyTest {
     val s = recording()
     val log = log()
     job(s, log).run()
+    val mine = File(root, "notes/mine.txt").also { it.writeText("of somebody else") }
     log.entries.values.forEach { Folder(root).delete(it.id) }
-    assertEquals(0, root.walk().count { it.isFile })
+    Folder(root).tidy()
+    assertEquals(listOf(root, mine.parentFile, mine), root.walk().toList())
+    mine.delete()
+    Folder(root).tidy()
+    assertFalse(root.exists())
     assertTrue(log.forget() && CopyLog(notes).head.isEmpty())
+  }
+
+  @Test fun `files deleted with another app are noticed`() {
+    val s = recording()
+    job(s).run()
+    assertEquals(4, CopyLog(notes).present(Folder(root).sizes()).size)
+    File(root, "continousScanning_0001/imu0000.csv").delete()
+    File(root, "continousScanning_0001/lidar0000.laz").writeText("short")
+    assertEquals(2, CopyLog(notes).present(Folder(root).sizes()).size)
+  }
+
+  @Test fun `two surveys with the same name and minute get two folders`() {
+    assertEquals("Hall", CopyLog.freeTitle(notes.parentFile!!, "Hall"))
+    CopyLog(notes).begin("a", "id", "Hall")
+    assertEquals("hall (2)", CopyLog.freeTitle(notes.parentFile!!, "hall"))
+    CopyLog(File(notes.parentFile, "b.log")).begin("b", "id", "Hall (2)")
+    assertEquals("Hall (3)", CopyLog.freeTitle(notes.parentFile!!, "Hall"))
+    assertEquals("Hall 1", CopyLog.freeTitle(notes.parentFile!!, "Hall 1"))
+  }
+
+  @Test fun `waiting has an end, counted from the last answer`() {
+    val p = Patience(1000)
+    assertFalse(p.over(5000))
+    assertFalse(p.over(5999))
+    assertTrue(p.over(6000))
+    p.answered()
+    assertFalse(p.over(9000))
   }
 
   @Test fun `names for folders`() {
