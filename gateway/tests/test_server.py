@@ -99,6 +99,16 @@ class Server(unittest.IsolatedAsyncioTestCase):
         renamed = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", json={"name": "Höhle 1"})
         self.assertEqual((renamed["name"], renamed["files"]), ("Höhle 1", 1))
         await self.call("PUT", "/v1/surveys/none", "Error", 404, json={"name": "x"})
+        details = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", json={"project": "P", "note": "n"})
+        self.assertEqual((details["name"], details["project"], details["note"]), ("Höhle 1", "P", "n"))
+        mark = f"/v1/surveys/{survey['id']}/marks/"
+        marked = await self.call("PUT", mark + "a-1", "Survey", json={"kind": "Station", "at_s": 3, "place": [1, 2, 3]})
+        self.assertEqual((marked["marks"][0]["kind"], marked["marks"][0]["folder"]), ("Station", "continousScanning_0000"))
+        for bad in ({}, {"kind": " "}, {"kind": "x" * 41}, {"kind": "x", "at_s": -1}, {"kind": "x", "at_s": True}, {"kind": "x", "place": [1, 2]},
+                    {"kind": "x", "text": "x" * 501}, {"kind": "x", "place": [1, 2, "3"]}):
+            await self.call("PUT", mark + "a-1", "Error", 400, json=bad)
+        await self.call("PUT", "/v1/surveys/none/marks/a", "Error", 404, json={"kind": "x"})
+        self.assertEqual((await self.call("DELETE", mark + "a-1", "Survey"))["marks"], [])
         for bad in ({"json": {}}, {"json": {"name": 5}}, {"json": {"name": "x" * 101}}, {"data": b"{"}):
             await self.call("PUT", "/v1/surveys/" + survey["id"], "Error", 400, **bad)
         task.cancel()

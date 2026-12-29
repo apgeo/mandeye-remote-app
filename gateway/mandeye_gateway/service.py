@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import time
+from datetime import datetime, timezone
 
 from . import API_VERSION, __version__, system
 from .health import Monitor
@@ -36,12 +37,13 @@ class Service:
         self._disk_call = None
         self._disk = (None, None, None)
         self._recording_files = None  # (first file seen, files, points)
+        self._alerts = []  # as of the tick before
         self._sent = (None, 0.0)
         self._task = None
 
     async def open(self):
         await self.controller.open()
-        self.tracker = await asyncio.to_thread(lambda: Tracker(Store(self.config.recordings), time.time))
+        self.tracker = await asyncio.to_thread(lambda: Tracker(Store(self.config.recordings), time.time, self.config.notes))
         await self.tick()
         self._task = asyncio.create_task(self._run())
 
@@ -72,6 +74,7 @@ class Service:
         disk = system.disk(self.config.recordings, self.config.recordings_must_be_mounted)
         sample.writable = disk[0]
         self.tracker.update(sample, now)
+        self.tracker.watch(self._alerts, now)
         return disk
 
     async def tick(self):
@@ -87,6 +90,7 @@ class Service:
         was = self.sample.state
         self.sample = sample
         raised, cleared = self.monitor.update(sample, now)
+        self._alerts = self.monitor.alert_list(now)
         self._keep_flushed(sample)
         for alert in raised:
             log.warning("alert %s: %s", alert["code"], alert["message"])
@@ -145,7 +149,8 @@ class Service:
                         "minutes_left": self.monitor.minutes_left(s)},
             "lidars": self.monitor.lidar_list(s, now),
             "system": {"cpu_temp_c": s.cpu_temp_c, "mem_available_mb": s.mem_available_mb, "mem_total_mb": s.mem_total_mb,
-                       "under_voltage": s.under_voltage, "throttled": s.throttled},
+                       "under_voltage": s.under_voltage, "throttled": s.throttled,
+                       "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")},
             "safe_to_power_off": bool(still_there and self._flushed and not lost and not s.limited),
             "limited": s.limited}
 
@@ -165,7 +170,7 @@ class Service:
     def _result(self, reason=None, message=None):
         return {"result": "rejected" if reason else "accepted", "state": self.sample.state, "reason": reason, "message": message}
 
-    async def command(self, name, survey_name=None, phone_time=None):
+    async def command(self, name, details=None, phone_time=None):
         async with self._command_lock:
             state = self.sample.state
             if state in REJECTED:
@@ -175,7 +180,7 @@ class Service:
             if name != "stop" and state != "idle":
                 return self._result("not_idle", "A recording is already running.")
             if name != "stop":
-                self.tracker.expect(survey_name, phone_time, time.monotonic())
+                self.tracker.expect(details or {}, phone_time, time.monotonic())
             try:
                 accepted = await self.controller.command(name)
             except Exception as e:  # any failure here means: not known to be carried out
@@ -196,8 +201,14 @@ class Service:
     async def surveys(self):
         return await self._on_disk_or_wait(self.tracker.list, self.sample.writable)
 
-    async def rename(self, survey_id, name):
-        return await self._on_disk_or_wait(self.tracker.rename, survey_id, name)
+    async def describe(self, survey_id, details):
+        return await self._on_disk_or_wait(self.tracker.describe, survey_id, details)
+
+    async def mark(self, survey_id, mark_id, values):
+        return await self._on_disk_or_wait(self.tracker.mark, survey_id, mark_id, values)
+
+    async def unmark(self, survey_id, mark_id):
+        return await self._on_disk_or_wait(self.tracker.unmark, survey_id, mark_id)
 
     async def _on_disk_or_wait(self, function, *args):
         """For requests: wait for a running disk call instead of giving up."""

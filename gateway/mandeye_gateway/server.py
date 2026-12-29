@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 import json
+import math
 import pathlib
 import re
 import socket
@@ -9,7 +10,8 @@ import socket
 from aiohttp import web
 
 IP_FREEBIND = 15  # allows listening before the access point has its address
-MAX_NAME = 100
+LENGTHS = {"name": 100, "project": 100, "team": 200, "note": 4000}
+MAX_KIND, MAX_TEXT, MAX_TIME = 40, 500, 40
 TOKEN = "mandeye_token"
 WEB = pathlib.Path(__file__).parent.parent / "web"  # made by app/build-web.sh
 
@@ -41,6 +43,33 @@ async def _body(request):
 
 def _text(value, limit):
     return value[:limit] if isinstance(value, str) else None
+
+
+def _details(body):
+    """@return what the body says about the survey, or None if something in it is not acceptable"""
+    out = {}
+    for field, limit in LENGTHS.items():
+        value = body.get(field, "")
+        if value is not None and (not isinstance(value, str) or len(value) > limit):
+            return None
+        if field in body:
+            out[field] = (value or "").strip() or None
+    return out
+
+
+def _number(value, low, high):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and low <= value <= high
+
+
+def _mark(body):
+    kind, text, at, place = (body.get(k) for k in ("kind", "text", "at_s", "place"))
+    if not isinstance(kind, str) or not 0 < len(kind.strip()) <= MAX_KIND or text is not None and (not isinstance(text, str) or len(text) > MAX_TEXT):
+        return None
+    if at is not None and not _number(at, 0, 1e7):
+        return None
+    if place is not None and not (isinstance(place, list) and len(place) == 3 and all(_number(v, -1e5, 1e5) for v in place)):
+        return None
+    return {"kind": kind.strip(), "text": (text or "").strip() or None, "at_s": at, "place": place, "phone_time": _text(body.get("phone_time"), MAX_TIME)}
 
 
 def _add_page(app, folder):
@@ -82,8 +111,9 @@ def build(service, token, page=WEB):
     def command(name):
         async def handler(request):
             body = await _body(request)
+            details = _details({k: _text(body.get(k), limit) for k, limit in LENGTHS.items()})  # never refuse a start because of a text
             # shield: a phone that disappears must not leave a half-finished command
-            result = await asyncio.shield(service.command(name, _text(body.get("name"), MAX_NAME), _text(body.get("phone_time"), 40)))
+            result = await asyncio.shield(service.command(name, details, _text(body.get("phone_time"), MAX_TIME)))
             return web.json_response(result)
         return handler
 
@@ -108,16 +138,30 @@ def build(service, token, page=WEB):
     async def surveys(_):
         return web.json_response(await service.surveys())
 
-    async def rename(request):
-        name = (await _body(request)).get("name")
-        if not isinstance(name, str) or len(name) > MAX_NAME:
-            return error(400, "bad_name", f"The name must be text of at most {MAX_NAME} characters.")
-        survey = await service.rename(request.match_info["id"], name)
+    def changed(survey):
         if survey is None:
             return error(404, "not_found", "There is no such survey.")
         if not service.tracker.store.saved:
-            return error(503, "not_saved", "The name could not be saved, because the disk cannot be written.")
+            return error(503, "not_saved", "This could not be saved, because the disk cannot be written.")
         return web.json_response(survey)
+
+    async def describe(request):
+        details = _details(await _body(request))
+        if not details:
+            return error(400, "bad_details", "Expected: " + ", ".join(f"{k} (at most {n} characters)" for k, n in LENGTHS.items()))
+        return changed(await service.describe(request.match_info["id"], details))
+
+    async def mark(request):
+        values = _mark(await _body(request))
+        if values is None:
+            return error(400, "bad_mark", "The mark is not complete or too long.")
+        survey = await service.mark(request.match_info["id"], request.match_info["mark"], values)
+        if survey == "full":
+            return error(400, "too_many", "This survey has no room for more marks.")
+        return changed(survey)
+
+    async def unmark(request):
+        return changed(await service.unmark(request.match_info["id"], request.match_info["mark"]))
 
     app.router.add_get("/v1/info", info)
     app.router.add_get("/v1/status", status)
@@ -125,7 +169,9 @@ def build(service, token, page=WEB):
         app.router.add_post(f"/v1/recording/{name}", command(name))
     app.router.add_get("/v1/events", events)
     app.router.add_get("/v1/surveys", surveys)
-    app.router.add_put("/v1/surveys/{id}", rename)
+    app.router.add_put("/v1/surveys/{id}", describe)
+    app.router.add_put("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", mark)
+    app.router.add_delete("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", unmark)
     _add_page(app, page)
 
     async def close_streams(_):

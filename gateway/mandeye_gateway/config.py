@@ -1,6 +1,10 @@
 import dataclasses
+import re
 import tomllib
 from dataclasses import dataclass, field
+
+from .notes import FORMATS
+from .surveys import FOLDER
 
 
 @dataclass
@@ -18,6 +22,14 @@ class Limits:
 
 
 @dataclass
+class Notes:
+    folder: str = "notes"
+    formats: list = field(default_factory=lambda: ["txt", "csv"])
+    max_marks: int = 2000
+    max_problems: int = 200
+
+
+@dataclass
 class Config:
     token: str = ""
     listen_address: str = "10.55.0.1"
@@ -31,6 +43,7 @@ class Config:
     throttled_file: str = ""
     temperature_file: str = "/sys/class/thermal/thermal_zone0/temp"
     limits: Limits = field(default_factory=Limits)
+    notes: Notes = field(default_factory=Notes)
 
 
 def _build(cls, values, where):
@@ -45,9 +58,14 @@ def load(path) -> Config:
     with open(path, "rb") as f:
         values = tomllib.load(f)
     values["limits"] = _build(Limits, values.get("limits", {}), "[limits]")
+    values["notes"] = _build(Notes, values.get("notes", {}), "[notes]")
     config = _build(Config, values, str(path))
     if len(config.token) < 16:
         raise ValueError("token is missing or shorter than 16 characters")
     if config.status_polling not in ("auto", "always", "never"):
         raise ValueError("status_polling must be auto, always or never")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", config.notes.folder) or FOLDER.match(config.notes.folder):
+        raise ValueError("[notes] folder must be a simple name, and not that of a recording")
+    if set(config.notes.formats) - set(FORMATS):
+        raise ValueError(f"[notes] formats must be from: {', '.join(FORMATS)}")
     return config

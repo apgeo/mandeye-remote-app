@@ -4,15 +4,28 @@ The list is kept beside the recordings in two files that are written in turn. A 
 damage only the one being written; the other still holds the state before.
 """
 import json
+import logging
 import os
 import re
 import uuid
 import zlib
 from datetime import datetime, timezone
 
+from . import notes
+
+log = logging.getLogger("mandeye_gateway")
+
 SLOTS = ("mandeye_surveys.a.json", "mandeye_surveys.b.json")
 FOLDER = re.compile(r"^(continousScanning|stopScans)_\d+$")  # sic, as the controller writes it
 LAZ = re.compile(r"^lidar(\d+)\.laz$")
+DETAILS = ("name", "project", "team", "note")
+ONE_TIME = ("stopped_unexpectedly", "controller_restarted")
+SAVE_PROBLEMS_S = 10  # a loose cable must not make the stick busy with the list
+
+
+def new_fields():
+    """What lists written by older versions lack."""
+    return {"project": None, "team": None, "note": None, "marks": [], "problems": [], "notes_files": []}
 
 
 def utc(timestamp):
@@ -60,7 +73,7 @@ class Store:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         self.sequence = best["sequence"] if best else 0
-        self.surveys = best["surveys"] if best else []
+        self.surveys = [{**new_fields(), **s} for s in best["surveys"]] if best else []
         self.saved = True
 
     def changed_disk(self):
@@ -88,18 +101,21 @@ class Store:
 class Tracker:
     """Follows the controller and writes down which files belong to which recording."""
 
-    def __init__(self, store, wall):
+    def __init__(self, store, wall, settings=None):
         self.store = store
+        self.settings = settings  # config.Notes; None: no files with notes
         self.wall = wall  # clock for the times in the list
         self.active = None
         self.started = None  # monotonic
-        self.expected = None  # (name, phone_time, until) from a command
+        self.expected = None  # (details, phone_time, until) from a command
+        self._closed = None  # (survey, when), for problems that are noticed with the end of a recording
+        self._problems_saved_at = None  # None: nothing to save
         self._gone_since = self._back_at = None
         store.load()
         self._close_left_over = True
 
-    def expect(self, name, phone_time, now):
-        self.expected = (name or None, phone_time, now + 15)
+    def expect(self, details, phone_time, now):
+        self.expected = (details, phone_time, now + 15)
 
     def forget(self):
         self.expected = None
@@ -156,12 +172,12 @@ class Tracker:
             self._close(sample)
 
     def _open(self, sample, kind, now):
-        name = phone_time = None
+        details, phone_time = {}, None
         if self.expected and now <= self.expected[2]:
-            name, phone_time, _ = self.expected
+            details, phone_time, _ = self.expected
         self.expected = None
         self.active = {
-            "id": uuid.uuid4().hex[:12], "name": name, "kind": kind, "started_at": utc(self.wall()), "ended_at": None,
+            **new_fields(), "id": uuid.uuid4().hex[:12], "name": None, **details, "kind": kind, "started_at": utc(self.wall()), "ended_at": None,
             "phone_started_at": phone_time, "duration_s": None, "active": True, "interrupted": False,
             "segments": [{"folder": self._folder(sample, kind), "first": last_number(sample.folders.values()) + 1, "last": None}]}
         self.started = now
@@ -189,21 +205,112 @@ class Tracker:
         self.active["ended_at"] = utc(self.wall())
         self.active["duration_s"] = round(max(0.0, self.wall() - _parse(self.active["started_at"])), 1)
         self.active["active"] = False
+        for problem in self.active["problems"]:
+            if problem["lasted_s"] is None:
+                problem["lasted_s"] = round(max(0.0, self.active["duration_s"] - problem["at_s"]), 1)
         if sample.state in ("lidar_error", "storage_error") or self._gone_since is not None:
             self.active["interrupted"] = True
+        closed = self.active
+        self._closed = (closed, self.wall())
         self.active = self.started = self._gone_since = self._back_at = None
+        self._save(closed)
+
+    def _save(self, survey):
+        """The list, and the notes of this survey as files if there is anything in them."""
+        s = self.settings
+        if s and s.formats and not survey["active"] and (survey["notes_files"] or survey["marks"] or any(survey[d] for d in DETAILS)):
+            try:
+                survey["notes_files"] = notes.write(self.store.root, s.folder, s.formats, survey)
+            except OSError as e:  # the list is what counts
+                log.warning("notes not written: %s", e)
         self.store.save()
 
-    def rename(self, survey_id, name):
-        """@return the survey, or None if there is no such survey"""
+    def watch(self, alerts, now):
+        """Writes down what went wrong during a recording. alerts: all present ones. Call after update()."""
+        survey = self.active
+        if survey is None and self._closed and self.wall() - self._closed[1] < 3:
+            survey = self._closed[0]
+        if survey is None:
+            return
+        at = max(0.0, self.wall() - _parse(survey["started_at"]))
+        present = {(a["code"], a["lidar"]): a for a in alerts if a["code"] != "limited_status"}
+        changed = False
+        if survey["active"]:
+            for problem in survey["problems"]:
+                if problem["lasted_s"] is None and (problem["code"], problem["lidar"]) not in present:
+                    problem["lasted_s"] = round(max(0.0, at - problem["at_s"]), 1)
+                    changed = True
+        known = {(p["code"], p["lidar"]) for p in survey["problems"] if p["lasted_s"] is None}
+        for key, a in present.items():
+            # An older one-time alert is about the recording before; a condition such as low voltage still counts.
+            old = a["code"] in ONE_TIME and a["since_s"] > at + 1
+            again = any((p["code"], p["lidar"]) == key for p in survey["problems"]) and not survey["active"]
+            if key in known or old or again or len(survey["problems"]) >= (self.settings.max_problems if self.settings else 200):
+                continue
+            began = round(max(0.0, at - a["since_s"]), 1)
+            survey["problems"].append({"code": a["code"], "severity": a["severity"], "lidar": a["lidar"], "at_s": began,
+                                       "lasted_s": None if survey["active"] else 0.0})
+            changed = True
+        if changed and self._problems_saved_at is None:
+            self._problems_saved_at = now
+        if self._problems_saved_at is not None and (now - self._problems_saved_at >= SAVE_PROBLEMS_S or not survey["active"]):
+            self._problems_saved_at = None
+            self._save(survey)
+
+    def _find(self, survey_id):
+        """@return the survey, now in the list even if it was only found on the disk; None if there is no such survey"""
         survey = next((s for s in self.store.surveys if s["id"] == survey_id), None)
         if survey is None:
             survey = next((s for s in self._unlisted() if s["id"] == survey_id), None)
-            if survey is None:
-                return None
-            self.store.surveys.append(survey)
-        survey["name"] = name.strip() or None
-        self.store.save()
+            if survey is not None:
+                self.store.surveys.append(survey)
+        return survey
+
+    def _file_at(self, survey, at_s):
+        """Folder and number of the file that holds this moment, from the times at which the files were finished."""
+        if at_s is None or not survey["started_at"]:
+            return None, None
+        when = _parse(survey["started_at"]) + at_s
+        folder = number = None
+        for s in survey["segments"]:
+            folder, number = s["folder"], s["first"]
+            for n in file_numbers(os.path.join(self.store.root, folder)):
+                if n < s["first"] or s["last"] is not None and n > s["last"]:
+                    continue
+                if self._written(folder, n) >= when:
+                    return folder, n
+                number = n if s["last"] is not None else n + 1
+        return folder, number
+
+    def mark(self, survey_id, mark_id, values):
+        """Adds or changes a mark. The phone may send the same one again. @return the survey, None, or "full" """
+        survey = self._find(survey_id)
+        if survey is None:
+            return None
+        old = next((m for m in survey["marks"] if m["id"] == mark_id), None)
+        if old is None and len(survey["marks"]) >= (self.settings.max_marks if self.settings else 2000):
+            return "full"
+        folder, number = self._file_at(survey, values["at_s"])
+        mark = {"id": mark_id, **values, "folder": folder, "file": number}
+        survey["marks"] = sorted([m for m in survey["marks"] if m is not old] + [mark], key=lambda m: m["at_s"] or 0)
+        self._save(survey)
+        return self._with_sizes(survey, {})
+
+    def unmark(self, survey_id, mark_id):
+        survey = self._find(survey_id)
+        if survey is None:
+            return None
+        survey["marks"] = [m for m in survey["marks"] if m["id"] != mark_id]
+        self._save(survey)
+        return self._with_sizes(survey, {})
+
+    def describe(self, survey_id, details):
+        """Changes name, project, team or note. @return the survey, or None if there is no such survey"""
+        survey = self._find(survey_id)
+        if survey is None:
+            return None
+        survey.update(details)
+        self._save(survey)
         return self._with_sizes(survey, {})
 
     def _unlisted(self):
@@ -230,28 +337,34 @@ class Tracker:
                     run.append(n)
         return found
 
+    def _written(self, folder, n):
+        try:
+            return os.stat(os.path.join(self.store.root, folder, f"lidar{n:04d}.laz")).st_mtime
+        except OSError:
+            return 0
+
     def _from_files(self, folder, first, last):
-        def written(n):
-            try:
-                return os.stat(os.path.join(self.store.root, folder, f"lidar{n:04d}.laz")).st_mtime
-            except OSError:
-                return None
-        start, end = written(first), written(last)
-        return {"id": f"{folder}-{first}", "name": None, "kind": "still" if folder.startswith("stop") else "continuous",
+        start, end = self._written(folder, first), self._written(folder, last)
+        return {**new_fields(), "id": f"{folder}-{first}", "name": None, "kind": "still" if folder.startswith("stop") else "continuous",
                 "started_at": utc(start) if start else None, "ended_at": utc(end) if end else None, "phone_started_at": None,
                 "duration_s": round(end - start, 1) if start and end and end >= start else None,
                 "active": False, "interrupted": False, "segments": [{"folder": folder, "first": first, "last": last}]}
 
     def _with_sizes(self, survey, cache):
-        files = size = 0
+        files = size = empty = missing = 0
         for s in survey["segments"]:
             if s["folder"] not in cache:
                 cache[s["folder"]] = _sizes(os.path.join(self.store.root, s["folder"]))
+            found = 0
             for n, (is_laz, length) in cache[s["folder"]]:
                 if n >= s["first"] and (s["last"] is None and survey["active"] or s["last"] is not None and n <= s["last"]):
-                    files += is_laz
+                    found += is_laz
+                    empty += is_laz and not length
                     size += length
-        return {**survey, "files": files, "bytes": size}
+            files += found
+            if s["last"] is not None:
+                missing += max(0, s["last"] - s["first"] + 1 - found)
+        return {**survey, "files": files, "bytes": size, "empty_files": empty, "missing_files": missing}
 
     def list(self, writable):
         cache = {}
