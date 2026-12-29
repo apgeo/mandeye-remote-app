@@ -160,7 +160,16 @@ any other; the old map itself stays as it is.
 What was recognised lay at most 7 cm off. Without comparing with the lidar's own exactness (`own_off`, `own_share`) 19 of 33 in R4 were wrong. The limits were chosen with these same recordings, so other caves with walls
 that repeat may still surprise. The first and second visit were always of the same day and the same hand; two visits on different days have not been tried.
 
-For the view: in `MPM1` the last byte of a point is 1 for the earlier map and 0 otherwise. All of it comes with the `MPX1` that follows the recognition.
+For the view: in `MPM1` and `MPM2` the last byte of a point is 1 for the earlier map and 0 otherwise. All of it comes with the `MPX1` that follows the recognition.
+
+## Very long maps
+
+The view gets one point for each cell of `shown.grid_m` (8 cm). When there are more than `shown.points_most` (4,000,000, what the view on Android keeps), every second one is given up, again
+and again if needed, by the same rule as on the scanner (`rank` in `shown.cpp`, `gateway/mandeye_gateway/spread.py`): evenly everywhere, so the whole cave stays in view, only less dense. The
+messages are those of `gateway/mandeye_gateway/track.py`: `MPS1` tells how many are left, `MPM2` has points more than 320 m from where the map began. What the phone keeps for straightening and
+for a view opened later is thinned as well. An earlier map counts towards the limit. The calculation, the places and the recording have nothing to do with it.
+
+Tried with an invented passage of 1.2 km with 6.0 million points: 3.0 million are left, in every 100 m the same number within 1 %, at once, after straightening and after undoing it.
 
 ## Events
 

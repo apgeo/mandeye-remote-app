@@ -6,7 +6,7 @@
 
 namespace live
 {
-Live::Live(const Settings& s) : settings_(s), odometry_(s), automatic_(s), checks_(s), rest_(s), loops_(s), keep_(s.all()["loops"]["on"])
+Live::Live(const Settings& s) : settings_(s), odometry_(s), automatic_(s), checks_(s), rest_(s), loops_(s), keep_(s.all()["loops"]["on"]), shown_(s, messages_, keep_)
 {
     write("MPX1\0\0\0\0", 8);
 }
@@ -127,6 +127,7 @@ void Live::earlier(const uint8_t* data, size_t size)
     const std::vector<PlacePtr> places = read_places(data, size);
     loops_.earlier(places);
     ankerl::unordered_dense::set<uint64_t> seen;
+    std::vector<Eigen::Vector3i> points;
     const double grid = settings_.number("shown", "earlier_grid_m");
     for (const PlacePtr& p : places)
         for (const Wall& w : p->walls)
@@ -135,10 +136,10 @@ void Live::earlier(const uint8_t* data, size_t size)
             uint64_t key = 0;
             for (int k = 0; k < 3; k++)
                 key = key << 21 | (static_cast<uint64_t>(static_cast<int64_t>(std::floor(at[k] / grid))) & 0x1FFFFF);
-            if (at.cwiseAbs().maxCoeff() < 320 && seen.insert(key).second)
-                for (int k = 0; k < 4; k++)
-                    old_points_.push_back(k < 3 ? static_cast<int16_t>(std::lround(at[k] * 100)) : 255 | EARLIER << 8);
+            if (at.cwiseAbs().maxCoeff() < 1e7 && seen.insert(key).second)
+                points.push_back((at * 100).array().round().cast<int>());
         }
+    shown_.earlier(std::move(points));
 }
 
 std::vector<uint8_t> Live::kept() const
@@ -188,29 +189,7 @@ void Live::show(const Step& step)
     if (keep_ && (way_.empty() || status != way_.back().status || (p.at - way_.back().at).norm() > 0.2))
         way_.push_back(p);
 
-    const double grid = settings_.number("shown", "grid_m");
-    const size_t most = static_cast<size_t>(settings_.number("shown", "points_most"));
-    const Eigen::Isometry3f straight = loops_.straight().at(now_).cast<float>();
-    const auto place = static_cast<uint16_t>(std::min<size_t>(loops_.places().size(), 65535)); // the one that is growing
-    std::vector<int16_t> fresh;
-    for (size_t i = 0; i < step.seen.size() && shown_.size() < most; i++)
-    {
-        const Eigen::Vector3f &s = step.seen[i], x = straight * s;
-        uint64_t key = 0;
-        bool near_enough = true;
-        for (int k = 0; k < 3; k++)
-        {
-            near_enough &= std::abs(s[k]) < 320 && std::abs(x[k]) < 320; // what fits into 16 bits in cm
-            key = key << 21 | (static_cast<uint64_t>(static_cast<int64_t>(std::floor(s[k] / grid))) & 0x1FFFFF);
-        }
-        if (!near_enough || !shown_.insert(key).second)
-            continue;
-        const auto cm = [](float v) { return static_cast<int16_t>(std::lround(v * 100)); };
-        if (keep_)
-            points_.push_back({ { cm(s.x()), cm(s.y()), cm(s.z()) }, place });
-        fresh.insert(fresh.end(), { cm(x.x()), cm(x.y()), cm(x.z()), 255 });
-    }
-    points(fresh);
+    shown_.add(step.seen, loops_.straight().at(now_), loops_.places().size()); // the place that is growing
 }
 
 void Live::write(const Point& p)
@@ -238,37 +217,12 @@ void Live::write(const Point& p)
     write(&head, sizeof head);
 }
 
-void Live::points(const std::vector<int16_t>& points)
-{
-    constexpr size_t MOST = 1'600'000; // 3 MB; the receiver takes at most 4 MB at once
-    for (size_t i = 0; i < points.size(); i += MOST)
-    {
-        const uint32_t size = static_cast<uint32_t>(std::min(MOST, points.size() - i) * 2);
-        write("MPM1", 4);
-        write(&size, 4);
-        write(points.data() + i, size);
-    }
-}
-
 void Live::again()
 {
     messages_.clear(); // what is left there comes with the rest
     write("MPX1\0\0\0\0", 8);
-    std::vector<Eigen::Isometry3f> by;
-    for (const PlacePtr& p : loops_.places())
-        by.push_back(loops_.straight().at(p->now).cast<float>());
-    by.push_back(loops_.straight().at(now_).cast<float>());
-    std::vector<int16_t> all;
-    all.reserve(points_.size() * 4);
-    for (const Shown& p : points_)
-    {
-        const Eigen::Vector3f x = by[std::min<size_t>(p.place, by.size() - 1)] * (Eigen::Vector3f(p.at[0], p.at[1], p.at[2]) / 100) * 100;
-        if (x.cwiseAbs().maxCoeff() < 32000)
-            all.insert(all.end(), { static_cast<int16_t>(std::lround(x.x())), static_cast<int16_t>(std::lround(x.y())), static_cast<int16_t>(std::lround(x.z())), 255 });
-    }
-    if (loops_.earlier() == Loops::Earlier::Found)
-        points(old_points_);
-    points(all);
+    const auto move = [&](size_t place) { return loops_.straight().at(place < loops_.places().size() ? loops_.places()[place]->now : now_); };
+    shown_.again(move, loops_.earlier() == Loops::Earlier::Found);
     for (const Point& p : way_)
         write(p);
     if (chunks_)

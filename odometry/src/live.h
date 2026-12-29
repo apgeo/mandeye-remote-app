@@ -4,14 +4,13 @@
 #include "checks.h"
 #include "loops.h"
 #include "rest.h"
+#include "shown.h"
 
 namespace live
 {
 class Live
 {
 public:
-    static constexpr int EARLIER = 1; // in the last byte of a point of "MPM1": it is of the earlier map. Otherwise 0
-
     explicit Live(const Settings& settings);
 
     //! One message of /v1/chunks: "MLC1", or "MLG1" for chunks that the scanner no longer has. Throws std::runtime_error.
@@ -38,7 +37,7 @@ public:
     //! Places that were marked in the map, and where they are after it was straightened. JSON: [[ns of the lidar's clock, x, y, z], ...], and [[x, y, z], ...]
     std::string moved(const std::string& places) const;
 
-    //! What is new for the screen, in the format of gateway/mandeye_gateway/track.py: MPX1, MPP1, MPM1.
+    //! What is new for the screen, in the format of gateway/mandeye_gateway/track.py: MPX1, MPP1, MPM1, MPM2, MPS1.
     std::vector<uint8_t> take_messages();
     //! JSON: a list of events, see checks.h
     std::string take_events();
@@ -49,6 +48,7 @@ public:
     const std::string& preset() const { return automatic_.preset(); }
     const Checks& checks() const { return checks_; }
     const Loops& loops() const { return loops_; }
+    const Shown& shown() const { return shown_; }
     double now() const { return now_; } // s of data so far
     //! For how many seconds the scanner has been still; 0: it moves.
     double resting() const { return resting_; }
@@ -59,14 +59,8 @@ private:
     void show(const Step& step);
     void again(); // everything that was shown, where it belongs now
     void event(const Event& e);
-    void points(const std::vector<int16_t>& points);
 
-    struct Shown // as calculated, not straightened
-    {
-        int16_t at[3]; // cm
-        uint16_t place;
-    };
-    struct Point
+    struct Point // of the way, as calculated, not straightened
     {
         double now;
         int64_t t;
@@ -86,10 +80,8 @@ private:
     Step step_;
     std::vector<uint8_t> messages_;
     nlohmann::json events_ = nlohmann::json::array();
-    ankerl::unordered_dense::set<uint64_t> shown_;
     const bool keep_; // points and way, for straightening them
-    std::vector<Shown> points_;
-    std::vector<int16_t> old_points_; // of the earlier map, as they are sent
+    Shown shown_;
     std::vector<Point> way_; // every 20 cm
     Point here_{};
     double loop_until_ = -1;

@@ -43,7 +43,7 @@ const char* const DEFAULTS = R"({
     "perhaps_share": 0.28, "perhaps_through": 0.3, "perhaps_second": 0.8, "perhaps_tilt_deg": 1.5, "perhaps_off_m": 0.03, "perhaps_hold": 0.03, "perhaps_own_off": 1.8, "perhaps_own_share": 0.6
   },
   "stream": { "retry_s": 1.5, "silent_s": 6, "waiting_most_s": 130, "linger_s": 120 },
-  "shown": { "grid_m": 0.08, "points_most": 1500000, "earlier_grid_m": 0.15 },
+  "shown": { "grid_m": 0.08, "points_most": 4000000, "earlier_grid_m": 0.15 },
   "maps": { "keep": 10, "megabytes": 100 },
   "checks": {
     "lost":      { "on": true, "speed_mps": 4, "matched_share": 0.1,
@@ -104,7 +104,7 @@ const Limits LIMITS[] = {
     { "sure_share", 0, 1 }, { "sure_through", 0, 1 }, { "sure_second", 0, 1 }, { "sure_tilt_deg", 0.1, 90 }, { "sure_off_m", 0.001, 0.08 }, { "sure_hold", 0, 0.34 }, { "sure_own_off", 0.5, 100 }, { "sure_own_share", 0, 2 },
     { "perhaps_share", 0, 1 }, { "perhaps_through", 0, 1 }, { "perhaps_second", 0, 1 }, { "perhaps_tilt_deg", 0.1, 90 }, { "perhaps_off_m", 0.001, 0.08 }, { "perhaps_hold", 0, 0.34 }, { "perhaps_own_off", 0.5, 100 }, { "perhaps_own_share", 0, 2 },
     // stream, shown
-    { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 1600000 }, { "earlier_grid_m", 0.05, 5 }, { "keep", 0, 1000 }, { "megabytes", 1, 10000 },
+    { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 100000000 }, { "earlier_grid_m", 0.05, 5 }, { "keep", 0, 1000 }, { "megabytes", 1, 10000 },
     // checks
     { "min_s", 0, 60 }, { "clear_s", 0, 60 }, { "repeat_s", 5, 3600 }, { "speed_mps", 0.5, 50 }, { "matched_share", 0, 1 }, { "off_wall_m", 0.01, 2 },
     { "grace_s", 0, 60 }, { "grace_m", 0, 20 }, { "hold", 0, 0.34 }, { "turn_dps", 10, 5000 }, { "near_share", 0, 1 }, { "empty_share", 0, 1 }, { "gap_s", 0.02, 60 },

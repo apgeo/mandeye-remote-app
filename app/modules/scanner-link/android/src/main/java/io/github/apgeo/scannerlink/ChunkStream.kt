@@ -23,6 +23,33 @@ object Messages {
   fun kind(message: ByteArray) = String(message, 0, 4, Charsets.US_ASCII)
   fun number(message: ByteArray, at: Int) = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN).getInt(at)
   fun long(message: ByteArray, at: Int) = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN).getLong(at)
+
+  /** Where the messages of a block begin, one after the other. */
+  private fun heads(block: ByteArray) = generateSequence(0) { it + 8 + number(block, it + 4).coerceAtLeast(0) }.takeWhile { it in 0..block.size - 8 }
+
+  /** The last "MPS1" in a block: the map has only one in 2 to the power of this of its points left. 0: none in it */
+  fun step(block: ByteArray) = heads(block).lastOrNull { block[it + 2] == 'S'.code.toByte() && number(block, it + 4) == 4 }?.let { number(block, it + 8) } ?: 0
+
+  /** A block without the points that the map no longer has, as the views do it; `rank` in odometry/src/shown.cpp */
+  fun thin(block: ByteArray, step: Int): ByteArray {
+    val out = ByteBuffer.wrap(ByteArray(block.size)).order(ByteOrder.LITTLE_ENDIAN)
+    val b = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN)
+    for (at in heads(block)) {
+      val end = minOf(block.size, at + 8 + b.getInt(at + 4))
+      val far = block[at + 2] == 'M'.code.toByte() && block[at + 3] == '2'.code.toByte()
+      val first = if (block[at + 2] != 'M'.code.toByte()) end else if (far) at + 20 else at + 8
+      val begun = out.position()
+      out.put(block, at, first - at)
+      for (p in first..end - 8 step 8) {
+        fun cell(k: Int) = (b.getShort(p + 2 * k) + if (far) b.getInt(at + 8 + 4 * k) else 0) shr 3
+        var h = cell(0) * 73856093 xor cell(1) * 19349669 xor cell(2) * 83492791
+        h = (h xor (h ushr 15)) * 0x2c1b3c6d
+        if ((h xor (h ushr 12)) and 255 < (256 shr step)) out.putLong(b.getLong(p))
+      }
+      out.putInt(begun + 4, out.position() - begun - 8)
+    }
+    return block.takeIf { out.position() == it.size } ?: out.array().copyOf(out.position())
+  }
 }
 
 private const val CHUNK_HEAD = 56
@@ -128,6 +155,8 @@ class Kept {
   @Synchronized fun add(to: Int, block: ByteArray) {
     if (block.isEmpty() || to != number) return
     blocks += block
+    val step = Messages.step(block)
+    if (step > 0) blocks.replaceAll { Messages.thin(it, step) } // or a long map would fill the memory with points that nobody sees
     (this as Object).notifyAll()
   }
 

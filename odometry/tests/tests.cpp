@@ -3,11 +3,13 @@
 #include "cave.h"
 #include "live.h"
 #include "loops.h"
+#include "shown.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <set>
 
 using namespace live;
 
@@ -742,6 +744,147 @@ void earlier_map()
     CHECK(mistaken.earlier() == Loops::Earlier::Not && mistaken.remade() && mistaken.straight().nothing());
 }
 
+//! What the views make of the messages, as tiles.ts and MapTiles.kt of the app do: they thin by themselves what they have.
+struct View
+{
+    std::vector<Eigen::Vector3i> points;
+    size_t of_old = 0, far = 0, most = 0;
+    int step = 0;
+
+    void read(std::vector<uint8_t>& messages)
+    {
+        for (size_t at = 0; at + 8 <= messages.size();)
+        {
+            const uint8_t* m = messages.data() + at;
+            const std::string kind(m, m + 4);
+            uint32_t size;
+            std::memcpy(&size, m + 4, 4);
+            CHECK(size <= 4'000'000 && at + 8 + size <= messages.size());
+            if (kind == "MPX1")
+                *this = {};
+            else if (kind == "MPS1")
+            {
+                std::memcpy(&step, m + 8, 4);
+                std::erase_if(points, [&](const Eigen::Vector3i& p) { return rank(p) >= 256 >> step; });
+            }
+            else if (kind == "MPM1" || kind == "MPM2")
+            {
+                const uint32_t head = kind == "MPM1" ? 0 : 12;
+                Eigen::Vector3i place = Eigen::Vector3i::Zero();
+                std::memcpy(place.data(), m + 8, head);
+                CHECK((size - head) % 8 == 0);
+                far += head ? (size - head) / 8 : 0;
+                for (uint32_t i = head; i < size; i += 8)
+                {
+                    int16_t v[4];
+                    std::memcpy(v, m + 8 + i, 8);
+                    of_old += v[3] >> 8 == Shown::EARLIER;
+                    points.push_back(place + Eigen::Vector3i(v[0], v[1], v[2]));
+                    CHECK(rank(points.back()) < 256 >> step);
+                }
+            }
+            at += 8 + size;
+        }
+        most = std::max(most, points.size());
+        messages.clear();
+    }
+};
+
+//! The numbers of gateway/tests/test_track.py, tiles.test.ts and MapTilesTest.kt
+void ranks()
+{
+    const std::pair<Eigen::Vector3i, int> known[] = { { { 0, 0, 0 }, 0 }, { { 8, 0, 0 }, 228 }, { { 7, 7, 7 }, 0 }, { { -1, -1, -1 }, 50 }, { { 100, -250, 30 }, 21 },
+                                                      { { 31999, -32000, 5 }, 17 }, { { 123456, -98765, 4321 }, 29 } };
+    for (const auto& [at, r] : known)
+        CHECK(rank(at) == r);
+}
+
+//! An invented passage, 1200 m long and 10 x 6 m wide, through the origin: more points than the views keep, and further away than 16 bits reach.
+void large_map()
+{
+    constexpr int HALF = 600, PLACE = 5; // m
+    const Settings settings;
+    const size_t limit = static_cast<size_t>(settings.number("shown", "points_most"));
+    CHECK(limit == 4'000'000);
+    std::vector<uint8_t> out;
+    Shown shown(settings, out, true);
+    View view;
+    const auto straight = [](size_t) { return Eigen::Isometry3d::Identity(); };
+    // bent like a way that drifts: after straightening every place is elsewhere
+    const auto bent = [](size_t place) -> Eigen::Isometry3d
+    { return Eigen::Translation3d(0, 0.013 * place, 0.007 * place) * Eigen::AngleAxisd(0.0003 * place, Eigen::Vector3d::UnitZ()); };
+    size_t all = 0;
+    const auto walk = [&](int from, int to, const Shown::Moves& move)
+    {
+        for (int m = from; m < to; m += PLACE)
+        {
+            std::vector<Eigen::Vector3f> seen;
+            for (float x = m * 100 + 4; x < (m + PLACE) * 100; x += 8)
+                for (float a = 0; a < 3200; a += 8) // round the passage
+                    seen.push_back(Eigen::Vector3f(x, a < 1000 ? a : a < 1600 ? 1000 : a < 2600 ? 2600 - a : 0, a < 1000 ? 0 : a < 1600 ? a - 1000 : a < 2600 ? 600 : 3200 - a) / 100);
+            all += seen.size();
+            const size_t place = (m + HALF) / PLACE;
+            shown.add(seen, move(place), place);
+            shown.add(seen, move(place), place); // seen again
+            view.read(out);
+            CHECK(view.points.size() == shown.count() && shown.count() <= limit);
+        }
+    };
+    //! how even: the fewest and the most points in 100 m
+    const auto even = [&]
+    {
+        std::vector<size_t> n(2 * HALF / 100);
+        for (const Eigen::Vector3i& p : view.points)
+            if (p.x() >= -HALF * 100 && p.x() < HALF * 100)
+                n[(p.x() + HALF * 100) / 10000]++;
+        const auto [least, most] = std::minmax_element(n.begin(), n.end());
+        return static_cast<double>(*least) / *most;
+    };
+    walk(-HALF, HALF, straight);
+    if (std::getenv("SHOW"))
+        std::printf("large map: %zu points, step %d, %zu in the view, %zu far away, even %.2f\n", all, view.step, view.points.size(), view.far, even());
+    CHECK(all > limit && view.step == 1 && view.most > limit * 9 / 10);
+    CHECK(view.points.size() > all * 45 / 100 && view.points.size() < all * 55 / 100);
+    CHECK(view.far > 1'000'000);
+    CHECK(even() > 0.95);
+
+    // straightened: as many points in their new places, not thinned a second time
+    const size_t before = view.points.size();
+    const auto again = [&](const Shown::Moves& move, bool earlier)
+    {
+        out = { 'M', 'P', 'X', '1', 0, 0, 0, 0 };
+        shown.again(move, earlier);
+        view.read(out);
+        CHECK(view.points.size() == shown.count());
+    };
+    again(bent, false);
+    const size_t after = view.points.size();
+    CHECK(after > before * 99 / 100 && after < before * 101 / 100 && view.step == 0 && even() > 0.9);
+    const Eigen::Vector3i last = view.points.back();
+    again(straight, false); // undone: every point where it was seen
+    CHECK(view.points.size() == after && view.points.back() != last);
+    CHECK(std::all_of(view.points.begin(), view.points.end(), [](const auto& p) { return p.x() % 4 == 0 && p.y() % 8 == 0 && p.z() % 8 == 0; }));
+
+    // what is new now is as dense as the rest, and what was given up does not come back
+    const size_t sofar = all;
+    walk(HALF - 50, HALF, straight);
+    CHECK(view.points.size() == after);
+    walk(HALF, HALF + 100, straight);
+    const double share = static_cast<double>(view.points.size() - after) / (all - sofar - (all - sofar) / 3);
+    CHECK(share > 0.45 && share < 0.55);
+
+    // an earlier map counts, too
+    std::vector<Eigen::Vector3i> old;
+    for (int x = 0; x < 3000; x++)
+        for (int y = 0; y < 1000; y++)
+            old.emplace_back(8 * x - 70000, 8 * y - 90000, -5000);
+    shown.earlier(old);
+    again(straight, true);
+    if (std::getenv("SHOW"))
+        std::printf("with an earlier map: step %d, %zu points, %zu of %zu old ones\n", view.step, view.points.size(), view.of_old, old.size());
+    CHECK(view.step == 1 && view.points.size() <= limit && view.of_old > old.size() * 45 / 100 && view.of_old < old.size() * 55 / 100);
+}
+
 //! The same through everything: told once, the whole map comes again, and marks go with it.
 void straightened_map()
 {
@@ -801,35 +944,28 @@ void straightened_map()
     // the next recording begins at the same place
     const std::vector<uint8_t> kept = live.kept();
     CHECK(kept.size() > 10'000);
-    Live next(Settings(R"({"quality":"fast","loops":{"beside":false},"calculation":{"time_limit_s":10,"wide_load":0}})"));
+    Live next(Settings(R"({"quality":"fast","loops":{"beside":false},"calculation":{"time_limit_s":10,"wide_load":0},"shown":{"points_most":30000}})"));
     CHECK(error([&] { next.earlier(kept.data(), kept.size() / 2); }) == "damaged map");
     next.earlier(kept.data(), kept.size());
     CHECK(nlohmann::json::parse(next.numbers())["loop"]["earlier"] == "looking");
-    size_t of_old = 0;
+    View view;
     std::string standing;
     for (int i = 0; i < 260; i++)
     {
         next.add(cave.chunk(i), 0);
         if (nlohmann::json::parse(next.numbers())["walked_m"] == 0)
             standing = nlohmann::json::parse(next.numbers())["loop"]["said"];
-        const auto now = next.take_messages();
-        for (size_t at = 0; at + 8 <= now.size();)
-        {
-            uint32_t size;
-            std::memcpy(&size, now.data() + at + 4, 4);
-            if (!std::memcmp(now.data() + at, "MPM1", 4))
-                for (size_t p = at + 8; p < at + 8 + size; p += 8)
-                    of_old += now[p + 7] == Live::EARLIER;
-            at += 8 + size;
-        }
+        auto now = next.take_messages();
+        view.read(now);
+        CHECK(view.points.size() == next.shown().count() && view.points.size() <= 30'000);
     }
     const auto events = nlohmann::json::parse(next.take_events());
     CHECK(nlohmann::json::parse(next.numbers())["loop"]["earlier"] == "found");
     CHECK(events.size() >= 1 && events[0]["kind"] == "loop" && events[0]["text"].get<std::string>().find("Recognised") == 0);
-    CHECK(of_old > 5000);
+    CHECK(view.step > 0 && view.of_old > 3000);
     CHECK(standing.find("Not recognised here yet") == 0 || standing.find("This looks right") == 0 || standing.find("Comparing") == 0);
     if (std::getenv("SHOW"))
-        std::printf("before walking: %s\n", standing.c_str());
+        std::printf("before walking: %s; at the end step %d, %zu points, %zu sent of the earlier map\n", standing.c_str(), view.step, view.points.size(), view.of_old);
 }
 } // namespace
 
@@ -897,6 +1033,8 @@ int main()
     coming_back();
     earlier_map();
     straightened_map();
+    ranks();
+    large_map();
     scanner_messages();
     gyro_error();
     levelling();

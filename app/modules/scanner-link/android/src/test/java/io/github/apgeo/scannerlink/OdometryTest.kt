@@ -216,6 +216,29 @@ class OdometryTest {
     assertEquals("ended meanwhile", mine, kept.replace(mine, message("MPX1")))
   }
 
+  @Test fun `a map that became too large is kept without the points it gave up`() {
+    val kept = Kept()
+    val mine = kept.clear()
+    fun points(kind: String, place: List<Int>, vararg at: List<Int>) = message(kind, *place.toIntArray(), *at.flatMap { (x, y, z) -> listOf((x and 0xFFFF) or (y shl 16), (z and 0xFFFF) or (255 shl 16)) }.toIntArray())
+    // the ranks that the scanner and the views calculate: 0, 228, 50, 21; and far away 29
+    val near = points("MPM1", emptyList(), listOf(0, 0, 0), listOf(8, 0, 0), listOf(-1, -1, -1), listOf(100, -250, 30))
+    val far = points("MPM2", listOf(120000, -100000, 0), listOf(3456, 1235, 4321))
+    kept.add(mine, message("MPX1") + near + message("MPP1", 1))
+    kept.add(mine, far)
+    val reader = kept.Reader()
+    reader.next(0)
+    kept.add(mine, near + message("MPS1", 1))
+    val less = points("MPM1", emptyList(), listOf(0, 0, 0), listOf(-1, -1, -1), listOf(100, -250, 30))
+    assertArrayEquals("one that reads goes on where it was", far, reader.next(0))
+    assertArrayEquals(less + message("MPS1", 1), reader.next(0))
+    kept.add(mine, message("MPS1", 3))
+    val late = kept.Reader()
+    assertArrayEquals(message("MPX1") + points("MPM1", emptyList(), listOf(0, 0, 0), listOf(100, -250, 30)) + message("MPP1", 1), late.next(0))
+    assertArrayEquals(far, late.next(0))
+    kept.add(mine, message("MPS1", 4))
+    assertArrayEquals(message("MPM2", 120000, -100000, 0), kept.Reader().run { next(0); next(0) })
+  }
+
   @Test fun `a time of the phone is found on the lidar's clock`() {
     val clock = LidarClock()
     assertNull(clock.lidar(5000))
