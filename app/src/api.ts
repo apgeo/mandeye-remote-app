@@ -249,7 +249,7 @@ export interface components {
          */
         State: "starting" | "idle" | "recording" | "saving" | "still_countdown" | "still_recording" | "lidar_error" | "storage_error" | "offline";
         /** @enum {string} */
-        AlertCode: "save_failed" | "no_new_file" | "lidar_lost" | "imu_lost" | "storage_missing" | "storage_low" | "storage_very_low" | "storage_slow" | "under_voltage" | "throttled" | "hot" | "stopped_unexpectedly" | "controller_restarted" | "controller_offline" | "limited_status";
+        AlertCode: "save_failed" | "no_new_file" | "lidar_lost" | "imu_lost" | "storage_missing" | "storage_low" | "storage_very_low" | "storage_slow" | "points_thinned" | "under_voltage" | "throttled" | "hot" | "stopped_unexpectedly" | "controller_restarted" | "controller_offline" | "limited_status";
         Alert: {
             code: components["schemas"]["AlertCode"];
             /** @enum {string} */

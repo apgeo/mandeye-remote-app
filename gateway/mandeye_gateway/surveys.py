@@ -19,7 +19,7 @@ SLOTS = ("mandeye_surveys.a.json", "mandeye_surveys.b.json")
 FOLDER = re.compile(r"^(continousScanning|stopScans)_\d+$")  # sic, as the controller writes it
 LAZ = re.compile(r"^lidar(\d+)\.laz$")
 DETAILS = ("name", "project", "team", "note")
-ONE_TIME = ("stopped_unexpectedly", "controller_restarted")
+ONE_TIME = ("stopped_unexpectedly", "points_thinned", "controller_restarted")
 SAVE_PROBLEMS_S = 10  # a loose cable must not make the stick busy with the list
 
 

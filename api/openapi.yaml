@@ -292,7 +292,8 @@ components:
         - storage_missing    # critical: the disk is not there or cannot be written
         - storage_low        # warning: less than 15 minutes left
         - storage_very_low   # critical: less than 5 minutes left
-        - storage_slow       # warning: saving takes too long, or points are thinned out
+        - storage_slow       # warning: saving takes too long
+        - points_thinned     # warning: only every n-th point is in the last file, because there were too many
         - under_voltage      # warning
         - throttled          # warning: the Pi has slowed itself down
         - hot                # warning

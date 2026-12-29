@@ -114,8 +114,21 @@ class Health(unittest.TestCase):
 
     def test_slow_disk(self):
         self.expect(Run().step(20, save_seconds=6.0), "storage_slow")
-        self.expect(Run().step(20, decimation=2), "storage_slow")
         self.expect(Run().step(20).step(2, buffer_points=1500000), "storage_slow")
+
+    def test_a_slow_save_is_not_told_again_in_the_next_recording(self):
+        r = Run().step(20).step(1, "saving", last_file="last", save_seconds=6.0)
+        self.expect(r, "storage_slow")
+        self.expect(r.step(5, "idle", last_file="last", save_seconds=6.0).step(3, last_file="last", save_seconds=6.0))
+
+    def test_points_thinned_out(self):
+        self.expect(Run().step(20, decimation=2), "points_thinned")
+        still = {"last_file": "still", "decimation": 3}
+        r = Run().step(5, "idle").step(35, "still_recording").step(2, "saving")
+        self.expect(r.step(2, "idle", **still), "points_thinned")  # the file is known only after the end
+        r.m.command_accepted()
+        self.expect(r.step(4, files=False, **still))
+        self.expect(Run().step(5, "idle", **still))  # from before this service was started
 
     def test_power_and_heat(self):
         self.expect(Run().step(2, "idle", under_voltage=True), "under_voltage")

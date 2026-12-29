@@ -44,6 +44,7 @@ export const ALERT_TEXT: Record<Alert['code'], { text: string; advice: string }>
   storage_low: { text: 'Disk almost full', advice: 'Less than 15 minutes left.' },
   storage_very_low: { text: 'Disk full soon', advice: 'Less than 5 minutes left.' },
   storage_slow: { text: 'USB stick too slow', advice: 'Points may get lost. Use a faster stick next time.' },
+  points_thinned: { text: 'Only a part of the points stored', advice: 'There were too many for one file. Usual after a still scan; in a recording the USB stick is too slow.' },
   under_voltage: { text: 'Low voltage', advice: 'Charge or change the battery.' },
   throttled: { text: 'Scanner slowed down', advice: 'It is too hot or short of power.' },
   hot: { text: 'Scanner hot', advice: 'Let it cool down.' },

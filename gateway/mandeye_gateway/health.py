@@ -12,6 +12,7 @@ MESSAGES = {
     "storage_low": ("warning", "Less than {storage_low_min:.0f} minutes of recording left."),
     "storage_very_low": ("critical", "Less than {storage_very_low_min:.0f} minutes of recording left."),
     "storage_slow": ("warning", "The disk is slow. Points may get lost."),
+    "points_thinned": ("warning", "Only a part of the points was stored in the last file."),
     "under_voltage": ("warning", "The scanner's supply voltage is too low."),
     "throttled": ("warning", "The scanner's computer has slowed itself down."),
     "hot": ("warning", "The scanner's computer is hot."),
@@ -62,6 +63,7 @@ class Monitor:
         self._last_file = None
         self._last_file_at = None
         self._file_in_recording = False
+        self._looked = False
         self._usual_points = None
         self._mb_per_s = None
 
@@ -154,11 +156,14 @@ class Monitor:
                 self._usual_points = s.last_file_points or self._usual_points
             self._file_in_recording = s.state == "recording" and self._last_file_at is not None
             self._last_file, self._last_file_at = s.last_file, now
+            if self._looked and (s.decimation or 1) > 1:  # the controller does so with more than 4 million points in one file
+                self._notice("points_thinned", now)
+        self._looked = self._looked or s.state != "offline"
         if s.state == "recording" and self._busy_since is not None and self._last_file_at is not None:
             if now - self._last_file_at >= self.limits.no_new_file_s:
                 active["no_new_file", None] = None
         if is_busy(s.state):
-            slow = (s.save_seconds or 0) >= self.limits.save_slow_s or (s.decimation or 1) > 1
+            slow = (s.save_seconds or 0) >= self.limits.save_slow_s and self._last_file_at > self._busy_since
             waiting = s.state == "recording" and s.buffer_points and self._usual_points and \
                 s.buffer_points > self.limits.buffer_factor * self._usual_points
             if slow or waiting:
