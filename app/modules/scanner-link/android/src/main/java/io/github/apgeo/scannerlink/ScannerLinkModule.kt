@@ -46,6 +46,8 @@ class ScannerLinkModule : Module() {
       }
     }
     Function("odometryBeforeStart") { open: Boolean -> Odometry.beforeStart(open) }
+    Function("odometryLoop") { what: Int -> Odometry.loop(what) }
+    AsyncFunction("odometryMoved") { places: String -> Odometry.moved(places) }
     Function("odometryDroppedRead") { Odometry.droppedRead() }
     Function("odometryEvents") { Odometry.events() }
     Function("odometryRecording") { survey: String -> Odometry.recording(survey) }

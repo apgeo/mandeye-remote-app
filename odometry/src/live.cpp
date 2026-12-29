@@ -6,7 +6,7 @@
 
 namespace live
 {
-Live::Live(const Settings& s) : settings_(s), odometry_(s), automatic_(s), checks_(s), rest_(s)
+Live::Live(const Settings& s) : settings_(s), odometry_(s), automatic_(s), checks_(s), rest_(s), loops_(s), keep_(s.all()["loops"]["on"])
 {
     write("MPX1\0\0\0\0", 8);
 }
@@ -58,11 +58,17 @@ void Live::calculate(const Chunk& chunk, double waiting)
         breaks_++;
 
     for (const Event& e : checks_.add(chunk, step_, odometry_, waiting))
+        event(e);
+    loops_.add(step_, static_cast<int>(breaks_), now_);
+    if (const auto gap = loops_.closed())
     {
-        const auto& how = settings_.all()["checks"][e.kind];
-        events_.push_back({ { "id", next_event_++ }, { "kind", e.kind }, { "phase", e.phase }, { "lidar_ns", e.t }, { "x", e.place.x() }, { "y", e.place.y() },
-                            { "z", e.place.z() }, { "value", e.value }, { "text", e.text }, { "show", how["show"] }, { "sound", how["sound"] },
-                            { "vibrate", how["vibrate"] }, { "notify", how["notify"] } });
+        event({ "loop", "begin", last_t_, pose_.translation(), *gap, message("loop", *gap) });
+        loop_until_ = now_ + settings_.check("loop", "clear_s");
+    }
+    else if (loop_until_ >= 0 && now_ >= loop_until_)
+    {
+        event({ "loop", "end", last_t_, pose_.translation(), 0, "" });
+        loop_until_ = -1;
     }
     show(step_);
 
@@ -72,6 +78,41 @@ void Live::calculate(const Chunk& chunk, double waiting)
         if (automatic_.add(now_, load_, waiting, heat_))
             odometry_.use(settings_.preset(automatic_.preset()));
     }
+}
+
+void Live::event(const Event& e)
+{
+    const auto& how = settings_.all()["checks"][e.kind];
+    const Eigen::Vector3d at = loops_.straight().at(now_) * e.place;
+    events_.push_back({ { "id", next_event_++ }, { "kind", e.kind }, { "phase", e.phase }, { "lidar_ns", e.t }, { "x", at.x() }, { "y", at.y() }, { "z", at.z() },
+                        { "value", e.value }, { "text", e.text }, { "show", how["show"] }, { "sound", how["sound"] }, { "vibrate", how["vibrate"] }, { "notify", how["notify"] } });
+}
+
+void Live::loop(Loop what)
+{
+    if (what == Loop::Check || what == Loop::Start)
+        loops_.check(what == Loop::Start);
+    else if (what == Loop::Straighten ? loops_.straighten() : loops_.undo())
+        again();
+}
+
+std::string Live::moved(const std::string& places) const
+{
+    nlohmann::json out = nlohmann::json::array();
+    for (const auto& p : nlohmann::json::parse(places))
+    {
+        const int64_t t = p.at(0).get<int64_t>();
+        double now = now_;
+        for (const Point& w : way_) // not sorted if the clock jumped
+        {
+            if (w.t > t)
+                break;
+            now = w.now;
+        }
+        const Eigen::Vector3d x = loops_.moved(now, { p.at(1).get<double>(), p.at(2).get<double>(), p.at(3).get<double>() });
+        out.push_back({ x.x(), x.y(), x.z() });
+    }
+    return out.dump();
 }
 
 void Live::scanner(int64_t t, const float place[3], const float turn[4], bool sound)
@@ -98,6 +139,40 @@ void Live::show(const Step& step)
             marked_ = at;
         }
     }
+    if (step.placed)
+        pose_ = step.poses.back();
+    const Point p = here_ = { now_, last_t_, status, breaks_, pose_.translation(), Eigen::Quaterniond(pose_.linear()), walked_ };
+    write(p);
+    if (keep_ && (way_.empty() || status != way_.back().status || (p.at - way_.back().at).norm() > 0.2))
+        way_.push_back(p);
+
+    const double grid = settings_.number("shown", "grid_m");
+    const size_t most = static_cast<size_t>(settings_.number("shown", "points_most"));
+    const Eigen::Isometry3f straight = loops_.straight().at(now_).cast<float>();
+    const auto place = static_cast<uint16_t>(std::min<size_t>(loops_.places().size(), 65535)); // the one that is growing
+    std::vector<int16_t> fresh;
+    for (size_t i = 0; i < step.seen.size() && shown_.size() < most; i++)
+    {
+        const Eigen::Vector3f &s = step.seen[i], x = straight * s;
+        uint64_t key = 0;
+        bool near_enough = true;
+        for (int k = 0; k < 3; k++)
+        {
+            near_enough &= std::abs(s[k]) < 320 && std::abs(x[k]) < 320; // what fits into 16 bits in cm
+            key = key << 21 | (static_cast<uint64_t>(static_cast<int64_t>(std::floor(s[k] / grid))) & 0x1FFFFF);
+        }
+        if (!near_enough || !shown_.insert(key).second)
+            continue;
+        const auto cm = [](float v) { return static_cast<int16_t>(std::lround(v * 100)); };
+        if (keep_)
+            points_.push_back({ { cm(s.x()), cm(s.y()), cm(s.z()) }, place });
+        fresh.insert(fresh.end(), { cm(x.x()), cm(x.y()), cm(x.z()), 255 });
+    }
+    points(fresh);
+}
+
+void Live::write(const Point& p)
+{
     static_assert(sizeof(float) == 4);
 #pragma pack(push, 1)
     struct
@@ -109,44 +184,51 @@ void Live::show(const Step& step)
         float v[8];
     } head;
 #pragma pack(pop)
-    head.t = static_cast<uint64_t>(last_t_);
-    head.status = status;
-    head.breaks = breaks_;
-    if (step.placed)
-        pose_ = step.poses.back();
-    const Eigen::Quaterniond q(pose_.linear());
-    const Eigen::Vector3d p = pose_.translation();
-    const double v[8] = { p.x(), p.y(), p.z(), q.x(), q.y(), q.z(), q.w(), walked_ };
+    head.t = static_cast<uint64_t>(p.t);
+    head.status = p.status;
+    head.breaks = p.breaks;
+    const Eigen::Isometry3d m = loops_.straight().at(p.now);
+    const Eigen::Quaterniond q = Eigen::Quaterniond(m.linear()) * p.turn;
+    const Eigen::Vector3d at = m * p.at;
+    const double v[8] = { at.x(), at.y(), at.z(), q.x(), q.y(), q.z(), q.w(), p.walked };
     for (int i = 0; i < 8; i++)
         head.v[i] = static_cast<float>(v[i]);
     write(&head, sizeof head);
+}
 
-    const double grid = settings_.number("shown", "grid_m");
-    const size_t most = static_cast<size_t>(settings_.number("shown", "points_most"));
-    std::vector<int16_t> points;
-    for (size_t i = 0; i < step.seen.size() && shown_.size() < most; i++)
+void Live::points(const std::vector<int16_t>& points)
+{
+    constexpr size_t MOST = 1'600'000; // 3 MB; the receiver takes at most 4 MB at once
+    for (size_t i = 0; i < points.size(); i += MOST)
     {
-        const Eigen::Vector3f& s = step.seen[i];
-        uint64_t key = 0;
-        bool near_enough = true;
-        for (int k = 0; k < 3; k++)
-        {
-            near_enough &= std::abs(s[k]) < 320; // what fits into 16 bits in cm
-            key = key << 21 | (static_cast<uint64_t>(static_cast<int64_t>(std::floor(s[k] / grid))) & 0x1FFFFF);
-        }
-        if (!near_enough || !shown_.insert(key).second)
-            continue;
-        for (int k = 0; k < 3; k++)
-            points.push_back(static_cast<int16_t>(std::lround(s[k] * 100)));
-        points.push_back(255);
-    }
-    if (!points.empty())
-    {
-        const uint32_t size = static_cast<uint32_t>(points.size() * 2);
+        const uint32_t size = static_cast<uint32_t>(std::min(MOST, points.size() - i) * 2);
         write("MPM1", 4);
         write(&size, 4);
-        write(points.data(), size);
+        write(points.data() + i, size);
     }
+}
+
+void Live::again()
+{
+    messages_.clear(); // what is left there comes with the rest
+    write("MPX1\0\0\0\0", 8);
+    std::vector<Eigen::Isometry3f> by;
+    for (const PlacePtr& p : loops_.places())
+        by.push_back(loops_.straight().at(p->now).cast<float>());
+    by.push_back(loops_.straight().at(now_).cast<float>());
+    std::vector<int16_t> all;
+    all.reserve(points_.size() * 4);
+    for (const Shown& p : points_)
+    {
+        const Eigen::Vector3f x = by[std::min<size_t>(p.place, by.size() - 1)] * (Eigen::Vector3f(p.at[0], p.at[1], p.at[2]) / 100) * 100;
+        if (x.cwiseAbs().maxCoeff() < 32000)
+            all.insert(all.end(), { static_cast<int16_t>(std::lround(x.x())), static_cast<int16_t>(std::lround(x.y())), static_cast<int16_t>(std::lround(x.z())), 255 });
+    }
+    points(all);
+    for (const Point& p : way_)
+        write(p);
+    if (chunks_)
+        write(here_);
 }
 
 std::vector<uint8_t> Live::take_messages()
@@ -169,6 +251,9 @@ std::string Live::numbers() const
                            { "hold", step_.hold }, { "repetitions", step_.repetitions }, { "speed_mps", step_.speed }, { "turn_dps", step_.turn },
                            { "map_cells", step_.map_cells }, { "placed", step_.placed ? 1 : 0 }, { "wide", step_.wide ? 1 : 0 },
                            { "breaks", breaks_ }, { "walked_m", walked_ }, { "rest_s", resting_ },
+                           { "loop",
+                             { { "closed", loops_.loops().size() }, { "gap_m", loops_.gap() }, { "straightened", loops_.versions() - 1 }, { "checking", loops_.checking() },
+                               { "said", loops_.said() }, { "changes", loops_.changes() } } },
                            { "tilt_deg", tilt == checks_.values().end() ? -1 : tilt->second } }
         .dump();
 }

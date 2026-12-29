@@ -17,6 +17,9 @@ class LidarClock {
     offset = minOf(offset, now - lidarMs)
   }
 
+  /** The lidar's time for one of the phone; null: not known yet. */
+  @Synchronized fun lidar(ms: Long): Long? = if (offset == Long.MAX_VALUE) null else ms - offset
+
   @Synchronized fun at(lidarMs: Long, now: Long) = if (offset == Long.MAX_VALUE) now else minOf(now, lidarMs + offset)
 }
 
@@ -136,6 +139,7 @@ object Values {
     val o = JSONObject(settings.toString())
     for (name in listOf("trial", "stream")) o.remove(name) // read when they are needed
     o.optJSONObject("rest")?.let { rest -> for (name in listOf("enough_s", "again_s", "hints")) rest.remove(name) } // for the app
+    o.optJSONObject("loops")?.remove("automatic")
     val checks = o.getJSONObject("checks")
     checks.remove("stopped") // see [Stopped]
     for (kind in checks.keys()) for (name in WAYS + "on") checks.getJSONObject(kind).remove(name)

@@ -200,6 +200,31 @@ class OdometryTest {
       "stopped": {"on": true, "min_s": 10, "show": true, "sound": true, "vibrate": true, "notify": true}}}""")
   private fun with(change: (JSONObject) -> Unit) = JSONObject(settings.toString()).also(change)
 
+  @Test fun `a straightened map takes the place of the old one`() {
+    val kept = Kept()
+    val mine = kept.clear()
+    val reader = kept.Reader()
+    kept.add(mine, message("MPX1"))
+    kept.add(mine, message("MPP1", 1))
+    assertEquals(listOf("MPX1", "MPP1"), listOf(reader.next(0)!!, reader.next(0)!!).map { Messages.kind(it) })
+    val then = kept.replace(mine, message("MPX1") + message("MPP1", 2))
+    kept.add(mine, message("MPP1", 3)) // of the old one
+    kept.add(then, message("MPP1", 4))
+    assertArrayEquals(message("MPX1") + message("MPP1", 2), reader.next(0))
+    assertArrayEquals(message("MPP1", 4), reader.next(0))
+    assertNull(reader.next(1))
+    assertEquals("ended meanwhile", mine, kept.replace(mine, message("MPX1")))
+  }
+
+  @Test fun `a time of the phone is found on the lidar's clock`() {
+    val clock = LidarClock()
+    assertNull(clock.lidar(5000))
+    clock.arrived(100, 5300)
+    clock.arrived(200, 5230) // the quickest
+    assertEquals(170L, clock.lidar(5200))
+    assertEquals(5200L, clock.at(170, 9000))
+  }
+
   @Test fun `only what the calculation uses begins a new map`() {
     val now = Values.calculation(settings)
     fun lost(o: JSONObject) = o.getJSONObject("checks").getJSONObject("lost")

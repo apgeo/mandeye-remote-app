@@ -31,6 +31,7 @@ object Odometry {
   private const val WAITING_BYTES = 32_000_000 // an app has 256 MB or so for everything
   private const val DAMAGED_MOST = 5 // messages in a row
   private const val STORE_MS = 60_000
+  private const val STRAIGHTEN = 2 // see Native.loop
 
   private lateinit var context: Context
   private var changes = "{}"
@@ -244,6 +245,25 @@ object Odometry {
     teller.quiet()
   }
 
+  /** What a person asks of the map that is growing, see [Native.loop]. Done beside the caller. */
+  fun loop(what: Int) {
+    run?.later { handle -> Native.loop(handle, what) }
+  }
+
+  /**
+   * Where marks are in the map after it was straightened.
+   * @param places JSON: [[time of the phone in ms, x, y, z], ...]  @return [[x, y, z], ...], or null: no map, or it cannot be asked now
+   */
+  fun moved(places: String): String? = run?.ask { handle, clock ->
+    val uptime = SystemClock.elapsedRealtime() - System.currentTimeMillis()
+    val all = JSONArray(places)
+    for (i in 0 until all.length()) {
+      val p = all.getJSONArray(i)
+      p.put(0, (clock.lidar(p.getLong(0) + uptime) ?: 0) * 1_000_000)
+    }
+    String(Native.moved(handle, all.toString().toByteArray()))
+  }
+
   private fun iso(ms: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
   private fun store() {
     stored = SystemClock.elapsedRealtime()
@@ -296,6 +316,20 @@ object Odometry {
     private val connections = java.util.Collections.synchronizedSet(HashSet<HttpURLConnection>())
     @Volatile private var running = true
     @Volatile private var mine = 0
+    private val tasks = java.util.concurrent.ConcurrentLinkedQueue<(Long) -> Unit>()
+    private var clock = LidarClock() // of the last chunk
+
+    /** Only the thread that calculates may touch the calculation. */
+    fun later(task: (Long) -> Unit) {
+      tasks += task
+      queue.wake()
+    }
+
+    fun ask(question: (Long, LidarClock) -> String): String? {
+      val answer = java.util.concurrent.CompletableFuture<String?>()
+      later { handle -> answer.complete(try { question(handle, clock) } catch (e: Throwable) { Log.e(TAG, "question", e); null }) }
+      return try { answer.get(3, java.util.concurrent.TimeUnit.SECONDS) } catch (_: java.util.concurrent.TimeoutException) { null }
+    }
 
     fun start() {
       begin()
@@ -402,6 +436,12 @@ object Odometry {
       queue.clear()
     }
 
+    private fun show(handle: Long): String {
+      val new = Native.messages(handle)
+      if (new.size >= 8 && Messages.kind(new) == "MPX1") mine = kept.replace(mine, new) else kept.add(mine, new)
+      return String(Native.numbers(handle)).also { numbers = it }
+    }
+
     /** One map, until it is no longer wanted. Whatever is thrown is for [calculate] to handle. */
     private fun oneMap() {
       val power = context.getSystemService(PowerManager::class.java)
@@ -414,6 +454,12 @@ object Odometry {
         kept.add(mine, Native.messages(handle))
         while (running) {
           val arrived = queue.take(1000)
+          var asked = false
+          while (true) {
+            (tasks.poll() ?: break)(handle)
+            asked = true
+          }
+          if (asked) show(handle)
           if (arrived == null) {
             if (wake.isHeld) wake.release() // nothing to do: LinkService keeps the phone awake during a recording
             continue
@@ -437,12 +483,16 @@ object Odometry {
           if (!running) return
           stopped.calculated()
           state = "live"
-          kept.add(mine, Native.messages(handle))
-          val text = String(Native.numbers(handle))
-          numbers = text
+          clock = arrived.clock
+          val text = show(handle)
           val at = arrived.measured(SystemClock.elapsedRealtime())
           val events = JSONArray(String(Native.events(handle)))
-          for (i in 0 until events.length()) tell(events.getJSONObject(i), at)
+          for (i in 0 until events.length()) {
+            val e = events.getJSONObject(i)
+            tell(e, at)
+            if (e.getString("kind") == "loop" && e.getString("phase") == "begin" && settings.optJSONObject("loops")?.optBoolean("automatic") == true &&
+              (JSONObject(text).optJSONObject("loop")?.optDouble("gap_m") ?: 0.0) > 0) later { Native.loop(it, STRAIGHTEN) }
+          }
           val n = JSONObject(text)
           follow.step(recordings.at(at), Follow.following(n), n.getDouble("walked_m"), n.getInt("breaks"))
           if (follow.changed && now - stored > STORE_MS) store() // so that a process ended by Android has lost little

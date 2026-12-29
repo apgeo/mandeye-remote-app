@@ -42,7 +42,7 @@ target_compile_options(hdmapping_core PRIVATE -w) # not our code
 target_link_libraries(hdmapping_core PUBLIC TBB::tbb Threads::Threads)
 
 add_library(mandeye_odometry STATIC
-  src/automatic.cpp src/cave.cpp src/checks.cpp src/chunk.cpp src/chunker.cpp src/live.cpp src/odometry.cpp src/rest.cpp src/settings.cpp src/trial.cpp)
+  src/automatic.cpp src/cave.cpp src/checks.cpp src/chunk.cpp src/chunker.cpp src/live.cpp src/loops.cpp src/odometry.cpp src/places.cpp src/rest.cpp src/settings.cpp src/straight.cpp src/trial.cpp)
 target_include_directories(mandeye_odometry PUBLIC src)
 target_compile_options(mandeye_odometry PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_libraries(mandeye_odometry PUBLIC hdmapping_core)
@@ -53,7 +53,7 @@ if(ANDROID)
   target_link_libraries(mandeyeodometry PRIVATE mandeye_odometry log)
   target_link_options(mandeyeodometry PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
 else()
-  add_executable(mandeye-odometry tool/main.cpp)
+  add_executable(mandeye-odometry tool/main.cpp tool/pairs.cpp)
   target_link_libraries(mandeye-odometry PRIVATE mandeye_odometry)
   add_executable(odometry-tests tests/tests.cpp)
   target_link_libraries(odometry-tests PRIVATE mandeye_odometry)

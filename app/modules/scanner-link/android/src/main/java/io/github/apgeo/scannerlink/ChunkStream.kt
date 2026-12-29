@@ -28,7 +28,7 @@ object Messages {
 private const val CHUNK_HEAD = 56
 
 /** A message that waits for its calculation. */
-class Arrived(val message: ByteArray, private val clock: LidarClock, private val lidarMs: Long) {
+class Arrived(val message: ByteArray, val clock: LidarClock, private val lidarMs: Long) {
   /** When it was measured, in time of the phone. */
   fun measured(now: Long) = clock.at(lidarMs, now)
 }
@@ -74,6 +74,9 @@ class Waiting(private val mostBytes: Int, private val most: () -> Int) {
     (this as Object).notifyAll()
     return a
   }
+
+  /** [take] returns, also without anything. */
+  @Synchronized fun wake() = (this as Object).notifyAll()
 
   @Synchronized fun clear() {
     all.clear()
@@ -126,6 +129,14 @@ class Kept {
     if (block.isEmpty() || to != number) return
     blocks += block
     (this as Object).notifyAll()
+  }
+
+  /** Like [add] for a block that contains everything so far anew. @return see [clear] */
+  @Synchronized fun replace(to: Int, block: ByteArray): Int {
+    if (to != number) return to
+    clear()
+    add(number, block)
+    return number
   }
 
   inner class Reader {

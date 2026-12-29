@@ -1,0 +1,105 @@
+// Notices that the scanner is back where it was before, from the surroundings, and tells how far the way is off. Passages look alike: a place
+// counts as found only if several signs agree and a second place, seen from elsewhere, says the same.
+#pragma once
+#include "straight.h"
+
+#include <future>
+
+namespace live
+{
+//! What one look at an earlier place gave.
+struct Look
+{
+    enum How
+    {
+        No,
+        Perhaps,
+        Sure
+    } how = No;
+    std::string why; // not
+};
+Look judge(const std::optional<Fit>& fit, const Settings& settings);
+
+class Loops
+{
+public:
+    explicit Loops(const Settings& settings);
+    ~Loops();
+
+    //! To be called with every step. The search runs beside it.
+    //! @param part grows when the way broke  @param now s of data so far
+    void add(const Step& step, int part, double now);
+    //! The same with a finished place, or null.
+    void add(PlacePtr place, double now);
+    //! Looks at once. @param start the scanner is where the way began; any distance is then possible
+    void check(bool start);
+    //! How far apart the visits are in the map as shown, in m, once for each closed loop worth telling.
+    std::optional<double> closed() { return std::exchange(closed_, std::nullopt); }
+
+    const Straight& straight() const { return versions_.back().second; }
+    //! m, that straightening would take away; 0: nothing to do
+    double gap() const { return gap_; }
+    bool straighten();
+    bool undo();
+    size_t versions() const { return versions_.size(); } // 1: as calculated
+    size_t changes() const { return shown_.size() - 1; } // how often the map was straightened, or that was undone
+    //! A place in the map as it was shown at that time, in the map as it is shown now.
+    Eigen::Vector3d moved(double now, const Eigen::Vector3d& place) const;
+
+    //! For the screen
+    bool checking() const { return check_ != Check::None; }
+    const std::string& said() const { return said_; }
+    const std::vector<PlacePtr>& places() const { return places_; }
+    const std::vector<Loop>& loops() const { return loops_; }
+    double searched_s() const { return searched_; } // of processor time
+
+private:
+    enum class Check
+    {
+        None,
+        Near,
+        Start
+    };
+    struct Candidate
+    {
+        int before;
+        Range range;
+    };
+    struct Hit
+    {
+        Loop loop;
+        Look look;
+        bool twice = false; // another part of the way says the same
+    };
+    struct Result
+    {
+        std::vector<Hit> hits; // the best first
+        std::string why;
+        double seconds = 0;
+    };
+    void begin(double now);
+    void take(Result&& result, double now);
+    void close(const Hit& hit);
+    double apart(const Loop& loop) const;
+    std::vector<Candidate> candidates(int now, bool wide) const;
+    static Result search(std::vector<PlacePtr> places, std::vector<Candidate> candidates, const Settings& settings, const std::atomic<bool>& stop);
+
+    const Settings settings_;
+    const bool on_, beside_; // beside_: in a thread of its own; without it the result does not depend on the time
+    const double least_, drift_, drift_share_, pause_, again_, agree_, offer_;
+    const size_t most_;
+    PlaceMaker maker_;
+    std::vector<PlacePtr> places_;
+    std::vector<Loop> loops_;
+    std::vector<Hit> perhaps_; // waiting for a second one
+    std::vector<std::pair<double, Straight>> versions_{ { -1, {} } }; // from when on
+    std::vector<std::pair<double, Straight>> shown_{ { -1, {} } }; // the same, with every change in order
+    std::future<Result> job_;
+    std::atomic<bool> stop_{ false };
+    Check check_ = Check::None;
+    double check_since_ = 0, next_ = 0, now_ = 0, searched_ = 0, gap_ = 0, told_at_ = -1e9, told_gap_ = 0, quiet_until_ = 0; // the last three: m of way
+    std::optional<double> closed_;
+    std::string said_;
+    bool fresh_ = false; // a place that was not looked at yet
+};
+} // namespace live

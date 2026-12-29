@@ -103,6 +103,16 @@ NATIVE(void, heat)(JNIEnv*, jobject, jlong handle, jint status)
     of<Live>(handle).heat(status);
 }
 
+NATIVE(void, loop)(JNIEnv* env, jobject, jlong handle, jint what)
+{
+    guarded(env, [&] { of<Live>(handle).loop(static_cast<Live::Loop>(what)); });
+}
+
+NATIVE(jbyteArray, moved)(JNIEnv* env, jobject, jlong handle, jbyteArray places)
+{
+    return guarded(env, [&] { return bytes(env, of<Live>(handle).moved(text(env, places))); });
+}
+
 NATIVE(jbyteArray, messages)(JNIEnv* env, jobject, jlong handle)
 {
     const auto m = of<Live>(handle).take_messages();

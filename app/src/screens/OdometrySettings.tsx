@@ -50,6 +50,9 @@ export function OdometrySettings() {
           <View style={[s.buttons, { flexWrap: 'wrap' }]}>
             {QUALITY.map(([q, name]) => <Button key={q} testID={`quality-${q}`} label={name} tone={all.quality === q ? 'active' : 'quiet'} onPress={() => put(['quality'], q)} />)}
           </View>
+          <Text style={s.dim}>When you come back to a place that was mapped before, the app says how far the map is off, and offers to straighten it.</Text>
+          <Button testID="loops-automatic" label={`Straighten the map by itself: ${all.loops.automatic ? 'on' : 'off'}`} tone={all.loops.automatic ? 'active' : 'quiet'}
+            onPress={() => put(['loops', 'automatic'], !all.loops.automatic)} />
           <Text style={s.dim}>Messages</Text>
           {(Object.keys(KINDS) as Kind[]).map((k) => {
             const c = all.checks[k];

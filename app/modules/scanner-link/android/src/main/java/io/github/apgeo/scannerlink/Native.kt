@@ -21,7 +21,11 @@ object Native {
   external fun add(handle: Long, message: ByteArray, waiting: Double)
   external fun scanner(handle: Long, message: ByteArray)
   external fun heat(handle: Long, status: Int)
-  /** As [MapMessage] reads them. */
+  /** @param what as `Live::Loop`: 0 look whether this place was mapped before, 1 the same for the start, 2 straighten, 3 undo that */
+  external fun loop(handle: Long, what: Int)
+  /** @param places JSON: [[ns of the lidar's clock, x, y, z], ...]  @return where they are now: [[x, y, z], ...] */
+  external fun moved(handle: Long, places: ByteArray): ByteArray
+  /** As [MapMessage] reads them. After straightening the whole map comes again, beginning with "MPX1". */
   external fun messages(handle: Long): ByteArray
   external fun events(handle: Long): ByteArray
   external fun numbers(handle: Long): ByteArray

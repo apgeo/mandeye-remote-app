@@ -6,6 +6,8 @@ type Native = {
   odometrySettings(): { changes: string; all: string };
   changeOdometry(changes: string): void;
   odometryBeforeStart(open: boolean): void;
+  odometryLoop(what: number): void;
+  odometryMoved(places: string): Promise<string | null>;
   odometryDroppedRead(): void;
   odometryEvents(): string;
   odometryRecording(survey: string): string | null;
@@ -31,6 +33,8 @@ export function odometry(): Odometry | null {
     },
     change: (changes) => n.changeOdometry(changes),
     beforeStart: (open) => n.odometryBeforeStart(open),
+    loop: (what) => n.odometryLoop(['check', 'start', 'straighten', 'undo'].indexOf(what)),
+    moved: async (places) => JSON.parse((await n.odometryMoved(JSON.stringify(places.map((p) => [Date.parse(p.time), ...p.place.slice(0, 3)])))) ?? 'null'),
     droppedRead: () => n.odometryDroppedRead(),
     events: () => JSON.parse(n.odometryEvents()),
     recording: (survey) => JSON.parse(n.odometryRecording(survey) ?? 'null'),
