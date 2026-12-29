@@ -103,11 +103,12 @@ struct Kept
     uint32_t walls;
 };
 #pragma pack(pop)
+constexpr char KIND[] = "MPL1"; // the digit grows when anything in here gets another meaning
 } // namespace
 
 std::vector<uint8_t> write_places(const std::vector<PlacePtr>& places)
 {
-    std::vector<uint8_t> out;
+    std::vector<uint8_t> out(KIND, KIND + 4);
     const auto put = [&](const void* p, size_t n) { out.insert(out.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
     const auto count = static_cast<uint32_t>(places.size());
     put(&count, 4);
@@ -129,10 +130,15 @@ std::vector<PlacePtr> read_places(const uint8_t* data, size_t size)
     {
         if (static_cast<size_t>(end - data) < n)
             throw std::runtime_error("damaged map");
-        std::memcpy(p, data, n);
+        if (n)
+            std::memcpy(p, data, n);
         data += n;
     };
+    char kind[4];
     uint32_t count;
+    get(kind, 4);
+    if (std::memcmp(kind, KIND, 4))
+        throw std::runtime_error("this map is of another version");
     get(&count, 4);
     std::vector<PlacePtr> out;
     for (uint32_t i = 0; i < count; i++)
@@ -145,7 +151,8 @@ std::vector<PlacePtr> read_places(const uint8_t* data, size_t size)
         p->now = k.now, p->walked = k.walked, p->part = k.part;
         p->pose.linear() = Eigen::Quaterniond(k.turn[3], k.turn[0], k.turn[1], k.turn[2]).normalized().toRotationMatrix();
         p->pose.translation() = Vector3d(k.at[0], k.at[1], k.at[2]);
-        if (!p->pose.matrix().allFinite() || !std::isfinite(p->walked))
+        const auto sound = [](double v, double most) { return std::abs(v) <= most; }; // not for NaN
+        if (!p->pose.matrix().allFinite() || !sound(p->pose.translation().norm(), 1e6) || !sound(p->walked, 1e7) || !sound(p->now, 1e9))
             throw std::runtime_error("damaged map");
         p->walls.resize(k.walls);
         get(p->walls.data(), k.walls * sizeof(Wall));
@@ -258,10 +265,10 @@ struct Guess
     Eigen::Isometry3f move;
 };
 
-Eigen::Isometry3f turned(float yaw, const Vector3f& by)
+Eigen::Isometry3f moved(const Eigen::Matrix3f& turn, const Vector3f& by)
 {
     Eigen::Isometry3f m = Eigen::Isometry3f::Identity();
-    m.linear() = Eigen::AngleAxisf(yaw, Vector3f::UnitZ()).toRotationMatrix();
+    m.linear() = turn;
     m.translation() = by;
     return m;
 }
@@ -287,7 +294,7 @@ std::vector<Guess> vote(const std::vector<Around::Seen>& now, const std::vector<
     for (int s = -steps; s <= (steps == 30 ? steps - 1 : steps) && !stop; s++)
     {
         const float yaw = static_cast<float>(range.yaw * M_PI / 180) + s * YAW;
-        const Eigen::Matrix3f r = Eigen::AngleAxisf(yaw, Vector3f::UnitZ()).toRotationMatrix();
+        const Eigen::Matrix3f r = Eigen::AngleAxisf(yaw, Vector3f::UnitZ()) * range.level.cast<float>();
         std::fill(votes.begin(), votes.end(), 0.f);
         for (const Around::Seen& a : now)
         {
@@ -318,7 +325,7 @@ std::vector<Guess> vote(const std::vector<Around::Seen>& now, const std::vector<
                     }
             if (best <= 0)
                 break;
-            all.push_back({ best, turned(yaw, middle + Vector3f(bx - side, by - side, bz - high) * GRID) });
+            all.push_back({ best, moved(r, middle + Vector3f(bx - side, by - side, bz - high) * GRID) });
             for (int z = bz - 1; z <= bz + 1; z++)
                 for (int y = std::max(0, by - 2); y <= std::min(nx - 1, by + 2); y++)
                     for (int x = std::max(0, bx - 2); x <= std::min(nx - 1, bx + 2); x++)
@@ -463,6 +470,7 @@ std::optional<Fit> fit(const Around& now, const Around& before, const Range& ran
     }
     out.move.linear() = Eigen::Quaterniond(best.linear().cast<double>()).normalized().toRotationMatrix();
     out.move.translation() = best.translation().cast<double>();
+    out.tilt = std::acos(std::clamp((out.move.linear() * range.level.transpose())(2, 2), -1.0, 1.0)) * 180 / M_PI;
     return out;
 }
 } // namespace live

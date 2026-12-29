@@ -104,7 +104,9 @@ struct Odometry::Inside
     Vector3d gyro_error = Vector3d::Zero(); // degrees per second
     Vector3d gyro_sum = Vector3d::Zero(), gyro_squares = Vector3d::Zero();
     int gyro_count = 0;
-    int64_t rest_since = 0; // ns
+    double rest_since = 0; // s
+    Affine3d rest_pose = Affine3d::Identity(); // at that time
+    bool rest_placed = false; // and it is known
     bool correct_gyro = true;
     std::vector<Motion> at_start; // until ready
     double began = 0;
@@ -274,7 +276,7 @@ struct Odometry::Inside
             return;
         ready = true;
         Vector3d error;
-        if (at_rest(error) && correct_gyro && (!again || (error - gyro_error).norm() < settings.number("calculation", "rest_dps")))
+        if (at_rest(error) && correct_gyro && !again) // later there is a way that must agree, see rest_again
         {
             gyro_error = error;
             FusionAhrsReset(&tilt);
@@ -325,18 +327,23 @@ struct Odometry::Inside
         tilt_begun = false;
     }
 
-    //! The error changes while the lidar warms up (seen: half a degree per second in a minute), so later rests are used too.
+    //! The error changes while the lidar warms up (seen: half a degree per second in a minute), so later rests are used too. To the gyroscope an even turn
+    //! looks like a rest. So the way must have stood still as well, and what little it turned is taken off. That also mends an error that was wrong.
     void rest_again(const Chunk& chunk)
     {
+        const bool placed = count > 0 && used_until == last_motion; // the way is known up to this chunk
         if (gyro_count == 0)
-            rest_since = chunk.motion.front().t;
+            rest_since = last_motion, rest_pose = last, rest_placed = placed;
+        const double known = last_motion - rest_since, lasted = chunk.motion.back().t * 1e-9 - rest_since;
         sum_up(chunk);
-        const double lasted = (chunk.motion.back().t - rest_since) * 1e-9;
         if (lasted >= 0 && lasted < 2)
             return;
+        const Affine3d moved = rest_pose.inverse() * last;
+        const Eigen::AngleAxisd by(moved.linear());
         Vector3d error;
-        if (at_rest(error) && correct_gyro && (error - gyro_error).norm() < settings.number("calculation", "rest_dps"))
-            gyro_error = error;
+        if (at_rest(error) && correct_gyro && rest_placed && placed && known > 0 && moved.translation().norm() < settings.number("rest", "creep_m") &&
+            by.angle() * DEGREES < settings.number("rest", "creep_deg"))
+            gyro_error = error - by.axis() * by.angle() * DEGREES / known;
     }
 
     void new_part()

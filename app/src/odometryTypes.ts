@@ -28,6 +28,7 @@ export type OdometryState = {
   available: boolean; where: Where; state: 'off' | 'connecting' | 'live' | 'silent' | 'unavailable' | 'failed';
   numbers: { preset?: string; reason?: string; load?: number; waiting_s?: number; matched?: number; walked_m?: number; breaks?: number; rest_s?: number; loop?: Loop };
   earlier: string | null; // the recording whose map the next one is to go on in
+  earlier_unread: boolean; // but that map cannot be used, so it is a new one
   recording_s: number | null; // since the start of the recording, null: none runs
   mapSince: number; open: OdometryEvent[];
   dropped: string[]; // settings that an update of the app no longer takes, until droppedRead()

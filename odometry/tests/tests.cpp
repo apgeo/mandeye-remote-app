@@ -63,6 +63,13 @@ void messages()
     auto bad = m;
     bad[52] = 0xFF; // number of points
     CHECK(error([&] { read_chunk(bad.data(), bad.size()); }) != "");
+    for (const float bad : { std::nanf(""), INFINITY })
+    {
+        Chunk spoiled = quiet(1'000'000'000, 1);
+        spoiled.motion[2].gyro[1] = bad;
+        const auto m = write_chunk(spoiled);
+        CHECK(error([&] { read_chunk(m.data(), m.size()); }) == "damaged chunk");
+    }
 }
 
 void thinning()
@@ -173,7 +180,9 @@ void settings()
     // values that would hang, silence everything or never stop talking
     for (const char* bad : { R"({"checks":{"walls":{"apart_most_m":1e6,"grid_m":0.02}}})", R"({"checks":{"walls":{"apart_most_m":5,"grid_m":0.02}}})",
                              R"({"calculation":{"settle_s":1e6}})", R"({"calculation":{"near_m":5,"far_m":5}})", R"({"checks":{"turn":{"repeat_s":0}}})",
-                             R"({"stream":{"waiting_most_s":600}})", R"({"checks":{"weak":{"min_s":1e6}}})", R"({"checks":{"weak":{"grace_s":1e6}}})" })
+                             R"({"stream":{"waiting_most_s":600}})", R"({"checks":{"weak":{"min_s":1e6}}})", R"({"checks":{"weak":{"grace_s":1e6}}})",
+                             R"({"loops":{"way_least_m":7}})", R"({"loops":{"place_every_m":20}})", R"({"loops":{"pause_m":0}})", R"({"loops":{"reach_m":100}})",
+                             R"({"loops":{"wall_m":0.1,"places_most":3000}})", R"({"shown":{"points_most":10000000}})" })
         CHECK(error([&] { Settings{ bad }; }).find(" must be ") != std::string::npos);
     CHECK(error([] { Settings(R"({"calculation":{"near_m":5,"far_m":5}})"); }) == "calculation.near_m: must be less than far_m, which is 5");
     CHECK(error([] { Settings(R"({"checks":{"walls":{"apart_most_m":3}}})"); }) == "");
@@ -528,6 +537,49 @@ void gyro_error()
     }
 }
 
+//! An even, slow turn is not the error of the gyroscope, and an error that is wrong all the same is mended at the next rest.
+void even_turns()
+{
+    Cave cave(0.1f);
+    const Settings s(R"({"quality":"balanced","calculation":{"time_limit_s":10}})");
+    struct Turn
+    {
+        double from, rising, most, until; // s, s, degrees per second, s
+    };
+    for (const Turn& turn : { Turn{ 6, 0.5, 2.5, 20 }, { 6, 12, 15, 24 }, { 0, 0, 5, 8 } })
+    {
+        Odometry map(s);
+        double angle = 0, wrong = 0, last = 0;
+        for (int i = 0; i < (turn.until + 7) * 10; i++)
+        {
+            Chunk c = cave.chunk(i % 30); // at rest
+            const double t = i * 0.1 + 0.05, rate = t < turn.from || t > turn.until ? 0 : turn.rising ? std::min(1.0, (t - turn.from) / turn.rising) * turn.most : turn.most;
+            angle += rate * M_PI / 180 * 0.1;
+            const Eigen::Matrix3f back = Eigen::AngleAxisf(static_cast<float>(-angle), Eigen::Vector3f::UnitZ()).toRotationMatrix();
+            for (Motion& m : c.motion)
+            {
+                m.t += (i - i % 30) * 100'000'000ll;
+                m.gyro[2] += static_cast<float>(rate * M_PI / 180);
+                Eigen::Map<Eigen::Vector3f> force(m.force.data());
+                force = back * force;
+            }
+            for (Point& p : c.points)
+            {
+                const Eigen::Vector3f at = back * Eigen::Vector3f(p.x, p.y, p.z);
+                p.x = at.x(), p.y = at.y(), p.z = at.z();
+            }
+            const Step step = map.add(c);
+            last = step.turn;
+            if (turn.from > 0 && t > turn.from)
+                wrong = std::max(wrong, std::abs(step.turn - rate));
+        }
+        CHECK(wrong < 1);
+        CHECK(last < 0.6);
+        if (std::getenv("SHOW"))
+            std::printf("even turn up to %.1f degrees per second: told wrong by at most %.2f, at rest again %.2f\n", turn.most, wrong, last);
+    }
+}
+
 //! Nobody knows how the scanner was turned during a pause. The map that begins after it must be level all the same, while walking.
 void levelling()
 {
@@ -673,6 +725,26 @@ void coming_back()
         const auto back = read_places(kept.data(), kept.size());
         CHECK(back.size() == places.size() && back[5]->walls.size() == places[5]->walls.size() && (back[5]->walls[7].at() - places[5]->walls[7].at()).norm() < 1e-6f);
         CHECK(error([&] { read_places(kept.data(), kept.size() - 1); }) != "" && error([&] { read_places(kept.data(), 3); }) != "");
+        auto other = kept;
+        other[3]++;
+        CHECK(error([&] { read_places(other.data(), other.size()); }) == "this map is of another version");
+        for (const double far : { 2e6, -1e30, std::nan("") })
+            for (const int at : { 1, 2, 4 }) // metres walked, x, z
+            {
+                other = kept;
+                std::memcpy(other.data() + 8 + 8 * at, &far, 8);
+                CHECK((at == 1 && far == 2e6) || error([&] { read_places(other.data(), other.size()); }) == "damaged map");
+            }
+        // straightened again and again: only the last few can be undone, then it is as calculated
+        for (int k = 0; k < 9; k++)
+            CHECK(loops.straighten());
+        CHECK(loops.versions() == 6);
+        const Eigen::Vector3d here = loops.moved(now + 11, mark);
+        int undone = 0;
+        while (loops.undo())
+            undone++;
+        CHECK(undone == 5 && loops.straight().nothing());
+        CHECK((loops.moved(now - 1, mark) - mark).norm() < 1e-9 && (here - mark).norm() < 1e-9);
     }
     Cave open(0.1, true);
     open.prepare(80, 4, progress, stop);
@@ -688,6 +760,23 @@ void coming_back()
     none.check(true);
     none.add(nullptr, 81);
     CHECK(none.loops().empty() && none.said().size() > 10);
+}
+
+//! The same places in a map that has another opinion of what is up.
+std::vector<PlacePtr> tilted(const std::vector<PlacePtr>& places, double degrees, const Eigen::Vector3d& by = Eigen::Vector3d::Zero())
+{
+    const Eigen::Matrix3d r = Eigen::AngleAxisd(degrees * M_PI / 180, Eigen::Vector3d(0.6, -0.8, 0)).toRotationMatrix();
+    std::vector<PlacePtr> out;
+    for (const PlacePtr& p : places)
+    {
+        auto q = std::make_shared<Place>(*p);
+        q->pose.linear() = r * p->pose.linear();
+        q->pose.translation() = r * p->pose.translation() + by;
+        for (Wall& w : q->walls)
+            w = Wall(r.cast<float>() * w.at(), r.cast<float>() * w.normal());
+        out.push_back(q);
+    }
+    return out;
 }
 
 //! A new way that begins somewhere in an earlier map goes on in that map. In another cave it does not, and a mistake is taken back.
@@ -728,6 +817,28 @@ void earlier_map()
         other.add(p, p->now);
     CHECK(!other.remade() && other.earlier() == Loops::Earlier::Not && other.straight().nothing());
 
+    // each map finds out by itself what is up, so the two may differ
+    for (const double tilt : { 1.5, 4.0 })
+    {
+        const auto leaning = tilted(again, tilt);
+        Loops also(s);
+        also.earlier(old);
+        for (const PlacePtr& p : leaning)
+            also.add(p, p->now);
+        CHECK(also.earlier() == Loops::Earlier::Found);
+        double most = 0;
+        for (size_t j = 0; j < leaning.size(); j++)
+            most = std::max(most, (also.straight().at(leaning[j]->now) * leaning[j]->pose.translation() - truth[j]).norm());
+        CHECK(most < 0.1);
+        Loops never(s);
+        never.earlier(old);
+        for (const PlacePtr& p : tilted(elsewhere, tilt))
+            never.add(p, p->now);
+        CHECK(never.earlier() == Loops::Earlier::Not);
+        if (std::getenv("SHOW"))
+            std::printf("earlier map, tilted by %.1f degrees: off by at most %.2f m\n", tilt, most);
+    }
+
     // recognised, and then it goes on quite differently
     Loops mistaken(s);
     mistaken.earlier(old);
@@ -742,6 +853,23 @@ void earlier_map()
         mistaken.add(p, p->now);
     }
     CHECK(mistaken.earlier() == Loops::Earlier::Not && mistaken.remade() && mistaken.straight().nothing());
+
+    // recognised, and then the way slips to the side: what speaks against the earlier map is no loop with it
+    const auto aside = tilted(again, 0, { 2, 1, 0 });
+    for (size_t later = 0; later < 6; later++)
+    {
+        Loops slipped(s);
+        slipped.earlier(old);
+        for (k = 0; k < again.size() && !slipped.remade(); k++)
+            slipped.add(again[k], again[k]->now);
+        for (const size_t end = k + later; k < end; k++)
+            slipped.add(again[k], again[k]->now);
+        for (; k < aside.size() && slipped.earlier() == Loops::Earlier::Found; k++)
+            slipped.closed(), slipped.add(aside[k], aside[k]->now);
+        CHECK(slipped.earlier() == Loops::Earlier::Not && slipped.remade());
+        CHECK(!slipped.closed() && slipped.loops().empty() && slipped.gap() == 0 && !slipped.straighten());
+        CHECK(slipped.said().find("The earlier map does not fit after all") == 0);
+    }
 }
 
 //! What the views make of the messages, as tiles.ts and MapTiles.kt of the app do: they thin by themselves what they have.
@@ -1037,6 +1165,7 @@ int main()
     large_map();
     scanner_messages();
     gyro_error();
+    even_turns();
     levelling();
     larger_cells();
     other_grid();

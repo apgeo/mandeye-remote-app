@@ -44,6 +44,7 @@ object Odometry {
   private lateinit var maps: EarlierMaps
   /** The recording in whose map the next one is to go on. */
   @Volatile private var earlier: String? = null
+  @Volatile private var unread = false // the map of that one: so it became a new map
   private var recorded: Pair<String, String?>? = null // the recording that runs, with its name
   private var ready = false
 
@@ -265,6 +266,7 @@ object Odometry {
   @Synchronized fun continueMap(survey: String?) {
     if (recordingRuns || earlier == survey) return
     earlier = survey
+    unread = false
     restart()
   }
 
@@ -299,7 +301,7 @@ object Odometry {
 
   fun state(): String = JSONObject().put("available", Native.available).put("where", settings.optString("where", "scanner"))
     .put("state", state).put("numbers", JSONObject(numbers)).put("mapSince", mapSince).put("dropped", dropped)
-    .put("earlier", earlier ?: JSONObject.NULL)
+    .put("earlier", earlier ?: JSONObject.NULL).put("earlier_unread", earlier != null && unread)
     .put("recording_s", recordings.at(SystemClock.elapsedRealtime())?.second ?: JSONObject.NULL)
     .put("open", synchronized(open) { JSONArray(open.values.toList()) }).toString()
 
@@ -499,13 +501,7 @@ object Odometry {
       try {
         handle = Native.create(ran.toByteArray())
         kept.add(mine, Native.messages(handle))
-        earlier?.let { maps.read(it) }?.let { map -> // without it, or if it is damaged: a map as always
-          try {
-            Native.earlier(handle, map)
-          } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "earlier map: ${e.message}")
-          }
-        }
+        unread = earlier != null && !maps.give(earlier) { Native.earlier(handle, it) } // then it is a map as always
         while (running) {
           val arrived = queue.take(1000)
           var asked = false

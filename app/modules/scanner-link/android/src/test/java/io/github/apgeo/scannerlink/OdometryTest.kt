@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.DataInputStream
@@ -278,6 +279,21 @@ class OdometryTest {
     assertNull(maps.read("x"))
     save("a/4", 1000, bytes = 1)
     assertEquals("too large", "[]", maps.list())
+    // one that fails leaves nothing behind, nor what a phone without power left
+    File(folder, "old.map.new").writeBytes(ByteArray(9))
+    File(folder, java.net.URLEncoder.encode("a/5", "UTF-8") + ".map/in the way").mkdirs()
+    assertThrows(IOException::class.java) { maps.save(JSONObject().put("survey", "a/5"), ByteArray(9), 10, 1000) }
+    assertEquals(emptyList<String>(), folder.list()!!.filter { it.endsWith(".new") })
+    // whatever is wrong with the earlier map, a new one can begin
+    save("a/6", 1000)
+    var taken = 0
+    assertTrue(maps.give("a/6") { taken = it.size })
+    assertEquals(1000, taken)
+    assertFalse(maps.give("a/7") { taken = -1 })
+    assertFalse(maps.give("x") { taken = -1 })
+    assertFalse(maps.give("a/6") { throw IllegalArgumentException("this map is of another version") })
+    assertFalse(maps.give("a/6") { throw OutOfMemoryError() })
+    assertEquals(1000, taken)
     folder.deleteRecursively()
   }
 

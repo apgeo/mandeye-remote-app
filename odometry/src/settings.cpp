@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace live
@@ -37,7 +38,7 @@ const char* const DEFAULTS = R"({
     "on": true, "beside": true, "automatic": false,
     "place_every_m": 1, "wall_m": 0.25, "reach_m": 15, "places_most": 3000,
     "way_least_m": 20, "drift_m": 1.5, "drift_share": 0.05, "agree_m": 0.25, "pause_m": 5, "again_m": 30, "offer_m": 0.1,
-    "earlier_give_up_m": 20, "earlier_confirm_m": 15,
+    "earlier_give_up_m": 20, "earlier_confirm_m": 15, "earlier_tilt_deg": 5, "undo_most": 5,
     "error_m": 0.01, "error_up_m": 0.01, "error_deg": 0.1,
     "sure_share": 0.35, "sure_through": 0.25, "sure_second": 0.55, "sure_tilt_deg": 1, "sure_off_m": 0.025, "sure_hold": 0.05, "sure_own_off": 1.4, "sure_own_share": 0.7,
     "perhaps_share": 0.28, "perhaps_through": 0.3, "perhaps_second": 0.8, "perhaps_tilt_deg": 1.5, "perhaps_off_m": 0.03, "perhaps_hold": 0.03, "perhaps_own_off": 1.8, "perhaps_own_share": 0.6
@@ -100,11 +101,11 @@ const Limits LIMITS[] = {
     { "within_s", 0.3, 10 }, { "spread_dps", 0.1, 100 }, { "shake_g", 0.001, 1 }, { "creep_m", 0.005, 1 }, { "creep_deg", 0.1, 45 }, { "enough_s", 0.5, 60 }, { "again_s", 1, 120 },
     // loops
     { "place_every_m", 0.2, 20 }, { "wall_m", 0.1, 2 }, { "reach_m", 3, 100 }, { "places_most", 50, 20000 }, { "way_least_m", 5, 1000 }, { "drift_m", 0.2, 10 }, { "drift_share", 0, 0.5 },
-    { "agree_m", 0.02, 2 }, { "pause_m", 0, 1000 }, { "again_m", 0, 10000 }, { "offer_m", 0, 10 }, { "earlier_give_up_m", 2, 1000 }, { "earlier_confirm_m", 0, 1000 }, { "error_m", 1e-4, 1 }, { "error_up_m", 1e-4, 1 }, { "error_deg", 1e-4, 10 },
+    { "agree_m", 0.02, 2 }, { "pause_m", 1, 1000 }, { "again_m", 0, 10000 }, { "offer_m", 0, 10 }, { "earlier_give_up_m", 2, 1000 }, { "earlier_confirm_m", 0, 1000 }, { "earlier_tilt_deg", 0.1, 45 }, { "undo_most", 1, 100 }, { "error_m", 1e-4, 1 }, { "error_up_m", 1e-4, 1 }, { "error_deg", 1e-4, 10 },
     { "sure_share", 0, 1 }, { "sure_through", 0, 1 }, { "sure_second", 0, 1 }, { "sure_tilt_deg", 0.1, 90 }, { "sure_off_m", 0.001, 0.08 }, { "sure_hold", 0, 0.34 }, { "sure_own_off", 0.5, 100 }, { "sure_own_share", 0, 2 },
     { "perhaps_share", 0, 1 }, { "perhaps_through", 0, 1 }, { "perhaps_second", 0, 1 }, { "perhaps_tilt_deg", 0.1, 90 }, { "perhaps_off_m", 0.001, 0.08 }, { "perhaps_hold", 0, 0.34 }, { "perhaps_own_off", 0.5, 100 }, { "perhaps_own_share", 0, 2 },
     // stream, shown
-    { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 100000000 }, { "earlier_grid_m", 0.05, 5 }, { "keep", 0, 1000 }, { "megabytes", 1, 10000 },
+    { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 8000000 }, { "earlier_grid_m", 0.05, 5 }, { "keep", 0, 1000 }, { "megabytes", 1, 10000 },
     // checks
     { "min_s", 0, 60 }, { "clear_s", 0, 60 }, { "repeat_s", 5, 3600 }, { "speed_mps", 0.5, 50 }, { "matched_share", 0, 1 }, { "off_wall_m", 0.01, 2 },
     { "grace_s", 0, 60 }, { "grace_m", 0, 20 }, { "hold", 0, 0.34 }, { "turn_dps", 10, 5000 }, { "near_share", 0, 1 }, { "empty_share", 0, 1 }, { "gap_s", 0.02, 60 },
@@ -196,6 +197,16 @@ Settings::Settings(const std::string& text) : all_(nlohmann::json::parse(DEFAULT
     const nlohmann::json& walls = all_["checks"]["walls"];
     if (walls["apart_most_m"].get<double>() > 50 * walls["grid_m"].get<double>()) // that many places are looked at for every point
         wrong("checks.walls.apart_most_m", "must be at most 50 times grid_m, which is " + walls["grid_m"].dump());
+    // Nothing may be compared with itself, and the places must fit into the memory of a phone: each has up to about (reach / wall)^2 walls of 9 bytes.
+    const nlohmann::json& loops = all_["loops"];
+    const auto number_of = [&](const char* name) { return loops[name].get<double>(); };
+    if (number_of("way_least_m") < 8 * number_of("place_every_m"))
+        wrong("loops.way_least_m", "must be at least 8 times place_every_m, which is " + loops["place_every_m"].dump());
+    const double walls_each = std::pow(number_of("reach_m") / number_of("wall_m"), 2);
+    if (walls_each > 40000)
+        wrong("loops.wall_m", "must be at least a 200th of reach_m, which is " + loops["reach_m"].dump());
+    if (walls_each * number_of("places_most") > 4e7)
+        wrong("loops.places_most", "must be at most " + std::to_string(static_cast<int>(4e7 / walls_each)) + " with this reach_m and wall_m");
     one_of(all_["where"], "where", { "phone", "scanner", "both" });
     std::vector<std::string> names = presets();
     one_of(all_["automatic"]["start"], "automatic.start", names);

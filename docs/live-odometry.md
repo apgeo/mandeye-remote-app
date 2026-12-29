@@ -48,9 +48,12 @@ for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream`, `tri
 - `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps,
   `level_s` for finding the way up again after a longer one.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
-- `loops`: finding old places again and straightening, see [Coming back](#coming-back-to-an-old-place).
+- `loops`: finding old places again and straightening, see [Coming back](#coming-back-to-an-old-place). `undo_most` (5): how many times straightening can be undone. `earlier_tilt_deg` (5):
+  how far an earlier map may lean against the new one, see [Going on](#going-on-in-an-earlier-map).
 - `maps`: maps kept for later, see [Going on](#going-on-in-an-earlier-map).
 - `rest`: when the scanner counts as still, see [Standing still](#standing-still).
+- Together: `reach_m` at most 200 times `wall_m`, and `(reach_m / wall_m)² · places_most` at most 40 million; `way_least_m` at least 8 times `place_every_m`; `shown.points_most` at most 8 million.
+  Anything else is refused, with the reason.
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
 How far the limits can be trusted: [Limits checked with real recordings](#limits-checked-with-real-recordings). By default only "tracking lost", "map tilted", "phone stopped", gaps and
@@ -141,10 +144,15 @@ When a recording ends and all of its data is calculated, the phone keeps its map
 compressed (`EarlierMaps.kt`, folder `odometry-maps` of the app). `maps.keep` (10) and `maps.megabytes` (100) limit it, the oldest goes first; 0 keeps none. If Android ends the app during a
 recording, there is no map of it. `odometry()?.forgetMap(survey)` deletes one.
 
-"Go on in an earlier map" above the Start button chooses one for the next recording. While walking, the surroundings are compared with the twelve places of it that look most alike (distances,
+The file is written beside the old one, put on the disk and only then renamed, so a full disk or a crash leaves the map before it. It begins with its version; a map of another version, a damaged one
+or one too large for the phone's memory is not used. Then the app says before and during the recording that this becomes a new map.
+
+"Go on in an earlier map (on trial)" above the Start button chooses one for the next recording. While walking, the surroundings are compared with the twelve places of it that look most alike (distances,
 heights and directions of the walls, however the scanner is turned), with its beginning and with its end, by the same signs as for a loop, and again two parts of the way must say the same; a
-second spot that fits nearly as well counts against it. Until then the new map grows as always. Then the app says "Recognised", and the new way and map move into the old one, whose walls the view
-gets as points of their own kind. For `loops.earlier_confirm_m` (15 m) more every look can count against it; when it does not fit after all, the new map stands alone again. After
+second spot that fits nearly as well counts against it. Each map found out by itself what is up, by 0.5 to 0.9 degrees, so the two may lean against each other by up to `loops.earlier_tilt_deg`
+(5). All looks must agree on that lean to `perhaps_tilt_deg`, and above `sure_tilt_deg` (1) three must say the same instead of two, two of them surely, because what only looks alike leans in any way. The new
+map is turned by the whole lean. Loops within one map keep their narrow limits. Until then the new map grows as always. Then the app says "Recognised", and the new way and map move into the old one, whose walls the view
+gets as points of their own kind. For `loops.earlier_confirm_m` (15 m) more every look can count against it; when it does not fit after all, the new map stands alone again, and nothing more is compared with the old one. After
 `loops.earlier_give_up_m` (20 m) without success it stays a new map, and the app says so. The recording is the same in every case. A loop with the old map later on is told and straightened like
 any other; the old map itself stays as it is.
 
@@ -152,13 +160,18 @@ any other; the old map itself stays as it is.
 
 | | | recognised | wrong | after |
 |---|---|---|---|---|
-| R2, R3 (narrow) | 66 beginnings, 26 at an old place | 39 | 0 | 5 to 6 m |
-| R4 (wide, its walls repeat) | 102 beginnings, 19 at an old place | 17 | 0 | 11 to 12 m |
-| R1 (short, few walls) | 8 beginnings, 1 at an old place | 1, another taken back | 0 | 5 m |
-| another recording as the earlier map (tried with looser limits than now) | 102 beginnings | 0 | 0 | |
+| R2, R3 (narrow) | 66 beginnings, 27 at an old place | 40 | 0 | 5 to 6 m |
+| R4 (wide, its walls repeat) | 102 beginnings, 19 at an old place | 8, with a slightly different map of it 17 | 0 | 11 to 12 m |
+| R1 (short, few walls) | 9 beginnings, 2 at an old place | 2, another taken back | 0 | 6 m |
+| another recording, or the invented ring, as the earlier map | 176 beginnings | 0 | 0 | |
+| the invented ring, walked again on eight other days, elsewhere in the passage (`make_replay.py ring --visit`) | 40 beginnings | 40 | 0 | 4 m |
+| the same, tilted by 1, 2 and 4 degrees | 120 beginnings | 120 | 0 | 4 to 6 m, 7 m |
 
-What was recognised lay at most 7 cm off. Without comparing with the lidar's own exactness (`own_off`, `own_share`) 19 of 33 in R4 were wrong. The limits were chosen with these same recordings, so other caves with walls
-that repeat may still surprise. The first and second visit were always of the same day and the same hand; two visits on different days have not been tried.
+What was recognised lay at most 14 cm off, in the ring 4 cm. Without comparing with the lidar's own exactness (`own_off`, `own_share`) 19 of 33 in R4 were wrong; with the wide limit for the lean, but without asking for
+more when a map leans, 3 of 11. The limits were chosen with these same recordings, so other caves with walls that repeat may still surprise. Real recordings of one cave from two different days have not been
+tried, so in the app this is on trial.
+
+The numbers change a little with each change of the calculation. Where the earlier map itself is bent, it can be refused or put in the wrong place: with a map of R2 that was bent by 4 degrees, 4 to 6 of 34 were more than 1 m off.
 
 For the view: in `MPM1` and `MPM2` the last byte of a point is 1 for the earlier map and 0 otherwise. All of it comes with the `MPX1` that follows the recognition.
 
@@ -227,12 +240,17 @@ What was left: R1 63 %, R2 64 %, R3 and R4 100 % of the time, R5 nothing. For R5
 | | balanced | | | 8.3 / 12, 8.4 / 12° | | 3.7, 3.6 | 181 MB | 1, 4 |
 | | fast | | | 9.5 / 14, 4.3 / 15° | | 4.6, 4.4 | 176 MB | 5, 23 |
 
+**R1 hangs on trifles**, and so does R2 a little: when the length of the rests used for the gyroscope changes by a tenth of a second, the tilt at 90 % lies between 2 and 5° in R1 balanced, 2 and 14° in R1 fast, and once in
+nine times at 4 instead of 1.2° in R2 balanced. A single better or worse number there means nothing.
+
 "Before" for R1 precise and fast is with the first point below already mended.
 
 What was changed, the most effective first:
 
 1. **Gyroscope.** In R2 and R3 it shows 9 and 12 degrees per second while the scanner stands still (the points prove that it does), falling by half a degree per second in a minute.
    The correction at the start took this for turning. Now the spread tells rest, errors up to `gyro_error_most_dps` are taken out, and every later rest of 2 s is used.
+   An even turn looks to the gyroscope like a rest. So a later rest counts only if the calculated way stood still, too (`rest.creep_m`, `rest.creep_deg`), and the little it turned is taken off.
+   Then it counts however far it is from the value before, which mends a wrong one. In the first seconds there is no way yet: whoever turns evenly there is taken for resting until the first real rest.
 2. **Near cells** 0.15, 0.2, 0.2 m for precise, balanced, fast instead of 0.2, 0.3, 0.3. The invented cave agrees: 0.7, 1.2, 1.7 cm off instead of 1.3, 3.2, 3.7. It costs time:
    up to 20 % there, a quarter to a third in the wide rooms of R4. Phones must be measured again with the speed trial.
 3. **Beginning at rest.** The map now takes the first 2 s in, although nothing moves. Before, "poor view" or "lost" was told for up to a minute while standing at the start.

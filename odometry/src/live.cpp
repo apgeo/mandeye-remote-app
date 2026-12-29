@@ -125,7 +125,6 @@ std::string Live::moved(const std::string& places) const
 void Live::earlier(const uint8_t* data, size_t size)
 {
     const std::vector<PlacePtr> places = read_places(data, size);
-    loops_.earlier(places);
     ankerl::unordered_dense::set<uint64_t> seen;
     std::vector<Eigen::Vector3i> points;
     const double grid = settings_.number("shown", "earlier_grid_m");
@@ -139,6 +138,8 @@ void Live::earlier(const uint8_t* data, size_t size)
             if (at.cwiseAbs().maxCoeff() < 1e7 && seen.insert(key).second)
                 points.push_back((at * 100).array().round().cast<int>());
         }
+    // from here on nothing can fail for want of memory but what is small
+    loops_.earlier(places);
     shown_.earlier(std::move(points));
 }
 

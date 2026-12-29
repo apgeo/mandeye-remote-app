@@ -3,7 +3,6 @@ package io.github.apgeo.scannerlink
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -21,12 +20,21 @@ class EarlierMaps(private val folder: File) {
   @Synchronized fun save(about: JSONObject, map: ByteArray, keep: Int, bytes: Long) {
     folder.mkdirs()
     val target = file(about.getString("survey"))
-    val new = File(target.path + ".new") // a phone can run out of power while writing
-    DataOutputStream(new.outputStream().buffered()).use { out ->
-      out.writeUTF(about.toString())
-      out.write(ByteArrayOutputStream().also { b -> GZIPOutputStream(b).use { it.write(map) } }.toByteArray())
+    // A phone can run out of power while writing, so the old one stays until the new one is complete.
+    folder.listFiles { f -> f.name.endsWith(NEW) }?.forEach { it.delete() }
+    val new = File(folder, target.name + NEW)
+    try {
+      new.outputStream().use { onDisk ->
+        val out = DataOutputStream(onDisk.buffered())
+        out.writeUTF(about.toString())
+        GZIPOutputStream(out).apply { write(map) }.finish()
+        out.flush()
+        onDisk.fd.sync() // or the name could be there without the content
+      }
+      if (!new.renameTo(target)) throw IOException("The map cannot be kept")
+    } finally {
+      new.delete() // still there only if something went wrong
     }
-    if (!new.renameTo(target)) throw IOException("The map cannot be kept")
     var sum = 0L
     files().forEachIndexed { i, f ->
       sum += f.length()
@@ -45,6 +53,15 @@ class EarlierMaps(private val folder: File) {
     return all.toString()
   }
 
+  /** @param take throws if it cannot use the map  @return false: there is none, it is damaged or of another version, or too large for this phone */
+  fun give(survey: String, take: (ByteArray) -> Unit): Boolean = try {
+    read(survey)?.let(take) != null
+  } catch (_: RuntimeException) {
+    false
+  } catch (_: OutOfMemoryError) { // a new map needs much less
+    false
+  }
+
   /** null: there is none, or it is damaged */
   @Synchronized fun read(survey: String): ByteArray? = try {
     DataInputStream(file(survey).inputStream().buffered()).use {
@@ -56,4 +73,6 @@ class EarlierMaps(private val folder: File) {
   }
 
   @Synchronized fun forget(survey: String) = file(survey).delete()
+
+  private companion object { const val NEW = ".new" }
 }
