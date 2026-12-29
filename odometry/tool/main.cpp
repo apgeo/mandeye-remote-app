@@ -1,0 +1,320 @@
+// The live odometry on a PC. Prints speed and errors, never coordinates.
+//
+//   mandeye-odometry play FILE.replay [--truth FILE.csv] [--from S] [--way FILE]
+//       a recording made for simulator/livox_sim.py; the true path is found beside it by itself.
+//       --way writes the calculated path (t x y z qx qy qz qw) for other tools: with a real recording this is private
+//   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
+//   mandeye-odometry faults                  causes every fault and shows what is reported, and after how long
+//   mandeye-odometry settings                all settings with their defaults
+//
+// For all: --settings FILE.json, and --set group.name=value as often as needed, for example
+//   --set quality=precise --set presets.precise.repetitions=50
+#include "chunker.h"
+#include "trial.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <sys/resource.h>
+
+using namespace live;
+
+namespace
+{
+struct Arguments
+{
+    std::string command, file;
+    std::map<std::string, std::string> options;
+    nlohmann::json settings = nlohmann::json::object();
+};
+
+Arguments read(int n, char** v)
+{
+    Arguments a;
+    for (int i = 1; i < n; i++)
+    {
+        const std::string s = v[i];
+        if (s.rfind("--", 0))
+        {
+            (a.command.empty() ? a.command : a.file) = s;
+            continue;
+        }
+        if (i + 1 == n)
+            throw std::runtime_error(s + " needs a value");
+        const std::string value = v[++i];
+        if (s == "--settings")
+        {
+            std::ifstream f(value);
+            a.settings.merge_patch(nlohmann::json::parse(f));
+        }
+        else if (s == "--set")
+        {
+            const size_t eq = value.find('=');
+            if (eq == std::string::npos)
+                throw std::runtime_error("--set needs name=value");
+            nlohmann::json v = nlohmann::json::parse(value.substr(eq + 1), nullptr, false);
+            if (v.is_discarded())
+                v = value.substr(eq + 1);
+            std::string path = "/" + value.substr(0, eq);
+            std::replace(path.begin(), path.end(), '.', '/');
+            nlohmann::json change = nlohmann::json::object();
+            change[nlohmann::json::json_pointer(path)] = v;
+            a.settings.merge_patch(change);
+        }
+        else
+            a.options[s.substr(2)] = value;
+    }
+    return a;
+}
+
+double number(const Arguments& a, const char* name, double otherwise)
+{
+    const auto it = a.options.find(name);
+    return it == a.options.end() ? otherwise : std::stod(it->second);
+}
+
+void print(const std::string& name, const nlohmann::json& n)
+{
+    if (n["chunks"] == 0)
+        return (void)std::printf("%-10s nothing was calculated\n", name.c_str());
+    std::printf("%-10s %5d chunks  median %5.1f  95%% %5.1f  worst %6.1f ms  %5.1f times real time (%.1f by processor time)", name.c_str(),
+                n["chunks"].get<int>(), n["ms"]["median"].get<double>(), n["ms"]["p95"].get<double>(), n["ms"]["worst"].get<double>(),
+                n["faster"].get<double>(), n["faster_cpu"].get<double>());
+    if (n.contains("error_m"))
+        std::printf("  off by %.1f cm, at most %.1f", n["error_m"]["mean"].get<double>() * 100, n["error_m"]["most"].get<double>() * 100);
+    std::printf("  lost %d  unsettled %d  matched %.2f", n["lost"].get<int>(), n["unsettled"].get<int>(), n["matched"].get<double>());
+    if (n.contains("map_cells"))
+        std::printf("  map %d cells", n["map_cells"].get<int>());
+    std::printf("\n");
+}
+
+void memory()
+{
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    std::printf("memory at most %ld MB\n", u.ru_maxrss / 1024);
+}
+
+using Way = std::vector<std::pair<double, Eigen::Vector3d>>;
+
+Way read_truth(const std::string& name)
+{
+    Way way;
+    std::ifstream f(name);
+    for (std::string line; std::getline(f, line);)
+    {
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream s(line);
+        double t, x, y, z;
+        if (s >> t >> x >> y >> z)
+            way.emplace_back(t, Eigen::Vector3d(x, y, z));
+    }
+    return way;
+}
+
+int play(const Arguments& a)
+{
+    const Settings settings(a.settings.dump());
+    Live live(settings);
+    Record record;
+    Way truth = read_truth(a.options.count("truth") ? a.options.at("truth") : a.file.substr(0, a.file.rfind('.')) + ".truth.csv");
+    std::ofstream way;
+    if (a.options.count("way"))
+        way.open(a.options.at("way"));
+    way.precision(9);
+    way << std::fixed;
+    const auto at = [&](double t, Eigen::Vector3d& p)
+    {
+        const auto b = std::lower_bound(truth.begin(), truth.end(), t, [](const auto& e, double v) { return e.first < v; });
+        if (b == truth.begin() || b == truth.end())
+            return false;
+        const auto e = std::prev(b);
+        const double part = (t - e->first) / (b->first - e->first);
+        p = e->second * (1 - part) + b->second * part;
+        return true;
+    };
+    constexpr int64_t START = 1'000'000'000;
+    std::map<std::string, int> events;
+    Chunker chunker(static_cast<int>(settings.number("calculation", "samples_per_chunk")), static_cast<float>(settings.finest_thinning()),
+                    [&](Chunk&& c)
+                    {
+                        const std::vector<uint8_t> message = write_chunk(c); // the way every chunk takes to the phone
+                        live.add(message.data(), message.size(), 0);
+                        live.take_messages();
+                        const Step& s = live.last();
+                        record.add(s, 0, nullptr);
+                        for (size_t k = 0; k < s.poses.size(); k++)
+                        {
+                            Eigen::Vector3d p;
+                            const double t = (s.times[k] - START) * 1e-9;
+                            if (k % 10 == 0 && at(t, p))
+                                record.add_truth(s.poses[k].translation(), p);
+                            if (way.is_open())
+                            {
+                                const Eigen::Vector3d x = s.poses[k].translation();
+                                const Eigen::Quaterniond q(s.poses[k].linear());
+                                way << t << ' ' << x.x() << ' ' << x.y() << ' ' << x.z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w() << '\n';
+                            }
+                        }
+                        for (const auto& e : nlohmann::json::parse(live.take_events()))
+                            if (e["phase"] == "begin")
+                                events[e["kind"]]++;
+                    });
+    std::ifstream f(a.file, std::ios::binary);
+    if (!f)
+        throw std::runtime_error("cannot read " + a.file);
+    const double from = number(a, "from", 0);
+#pragma pack(push, 1)
+    struct
+    {
+        uint64_t t;
+        uint8_t kind;
+        uint16_t size;
+    } head;
+    struct
+    {
+        int32_t x, y, z;
+        uint8_t bright, tag;
+    } p;
+#pragma pack(pop)
+    std::vector<char> body;
+    while (f.read(reinterpret_cast<char*>(&head), sizeof head))
+    {
+        body.resize(head.size);
+        if (!f.read(body.data(), head.size))
+            break;
+        const int64_t t = static_cast<int64_t>(head.t) + START;
+        if (head.t * 1e-9 < from)
+            continue;
+        if (head.kind == 0 && head.size >= 24)
+        {
+            Motion m{ t };
+            std::memcpy(m.gyro.data(), body.data(), 12);
+            std::memcpy(m.force.data(), body.data() + 12, 12);
+            chunker.add(m);
+        }
+        else if (head.kind == 1)
+            for (size_t i = 0; i < head.size / sizeof p; i++)
+            {
+                std::memcpy(&p, body.data() + i * sizeof p, sizeof p);
+                // 96 points in a packet; the simulator and make_replay.py assume 100,000 per second
+                chunker.add(RawPoint{ t + static_cast<int64_t>(i) * 10'000, p.x * 0.001f, p.y * 0.001f, p.z * 0.001f, static_cast<uint8_t>(p.bright >> 3) });
+            }
+    }
+    nlohmann::json n = record.numbers();
+    n["map_cells"] = live.last().map_cells;
+    print(settings.text("quality"), n);
+    for (const auto& [kind, count] : events)
+        std::printf("  reported: %s, %d times\n", kind.c_str(), count);
+    memory();
+    return 0;
+}
+
+int speed(const Arguments& a)
+{
+    Trial trial(a.settings.dump());
+    const Settings settings(a.settings.dump());
+    trial.prepare(static_cast<int>(number(a, "jobs", 8)));
+    for (const std::string& preset : Settings::presets())
+        print(preset, nlohmann::json::parse(trial.race(preset, Cave::BEGIN + Cave::LAP)));
+    const double seconds = number(a, "minutes", 0.5) * 60, slice = settings.number("trial", "slice_s");
+    for (double done = 0; done < seconds; done += slice)
+        trial.pace(settings.text("quality"), std::min(slice, seconds - done), 0);
+    const auto n = nlohmann::json::parse(trial.total());
+    if (n["chunks"] != 0)
+    {
+        print("real speed", n);
+        std::printf("  behind %d times, at most %.1f s; changes of preset: %s\n", n["behind_events"].get<int>(), n["behind_most_s"].get<double>(),
+                    n["changes"].dump().c_str());
+    }
+    memory();
+    return 0;
+}
+
+int faults(const Arguments& a)
+{
+    struct Case
+    {
+        const char* name;
+        Fault fault;
+        bool straight;
+        double seconds;
+        const char* expected;
+    };
+    const Case cases[] = {
+        { "none, ring", {}, false, 200, "" },
+        { "none, straight", {}, true, 80, "" },
+        { "smooth tube", { Fault::Smooth, 0, 0 }, true, 80, "direction" }, // begins when the scanner enters it
+        { "fast turn", { Fault::Turn, 30, 1.6 }, false, 60, "turn" },
+        { "covered 4 s", { Fault::Cover, 30, 4 }, false, 60, "covered" },
+        { "no echo 4 s", { Fault::Blind, 30, 4 }, false, 60, "covered" },
+        { "gap 1 s", { Fault::Gap, 30, 1 }, false, 60, "gap" },
+        { "gap 5 s", { Fault::Gap, 30, 5 }, false, 60, "lost" },
+        { "clock", { Fault::Clock, 30, 0 }, false, 60, "clock" },
+        { "drift 25 cm", { Fault::Shift, 90, 0 }, false, 180, "walls" },
+    };
+    int missing = 0;
+    for (const Case& c : cases)
+    {
+        const Settings settings(a.settings.dump());
+        Cave cave(settings.finest_thinning(), c.straight, c.fault);
+        std::atomic<float> progress{ 0 };
+        const std::atomic<bool> stop{ false };
+        cave.prepare(c.seconds, 8, progress, stop);
+        Live live(settings);
+        Record record;
+        std::string said;
+        bool found = !*c.expected;
+        for (int64_t i = 0; i < c.seconds * 10; i++)
+        {
+            const double t = i * 0.1;
+            if (c.fault.kind == Fault::Gap && t >= c.fault.begin && t < c.fault.begin + c.fault.length)
+                continue;
+            live.add(cave.chunk(i), 0);
+            live.take_messages();
+            record.add(live.last(), c.fault.kind == Fault::Clock && t >= c.fault.begin ? 4600 : 1000, &cave);
+            for (const auto& e : nlohmann::json::parse(live.take_events()))
+                if (e["phase"] == "begin")
+                {
+                    char text[80];
+                    std::snprintf(text, sizeof text, "  %s at %.1f s (%.2f)", e["kind"].get<std::string>().c_str(), t + 0.1, e["value"].get<double>());
+                    said += text;
+                    found |= e["kind"] == c.expected;
+                }
+        }
+        const bool wrong = !found || (!*c.expected && !said.empty());
+        missing += wrong;
+        std::printf("%s %-14s caused at %.0f s:%s\n     ", wrong ? "FAIL" : "ok  ", c.name, c.fault.begin, said.empty() ? "  nothing reported" : said.c_str());
+        print("", record.numbers());
+        std::fflush(stdout);
+    }
+    return missing ? 1 : 0;
+}
+} // namespace
+
+int main(int n, char** v)
+{
+    std::cout.setstate(std::ios::failbit); // HDMapping writes there; this program uses printf
+    try
+    {
+        const Arguments a = read(n, v);
+        if (a.command == "play" && !a.file.empty())
+            return play(a);
+        if (a.command == "speed")
+            return speed(a);
+        if (a.command == "faults")
+            return faults(a);
+        if (a.command == "settings")
+            return std::printf("%s\n", Settings(a.settings.dump()).all().dump(2).c_str()) < 0;
+        std::fprintf(stderr, "usage: mandeye-odometry play FILE.replay | speed | faults | settings   (see the top of tool/main.cpp)\n");
+        return 2;
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+}

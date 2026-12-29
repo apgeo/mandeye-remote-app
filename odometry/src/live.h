@@ -1,0 +1,51 @@
+// Everything between the scanner's chunks and the phone's screen: calculation, map to show, checks, choice of preset.
+#pragma once
+#include "automatic.h"
+#include "checks.h"
+
+namespace live
+{
+class Live
+{
+public:
+    explicit Live(const Settings& settings);
+
+    //! One message of /v1/chunks: "MLC1", or "MLG1" for chunks that the scanner no longer has. Throws std::runtime_error.
+    //! @param waiting seconds of data that have arrived and are not calculated yet
+    void add(const uint8_t* message, size_t size, double waiting);
+    void add(const Chunk& chunk, double waiting);
+    //! The scanner's own position, for the comparison: the content of its "MPP1" message.
+    void scanner(int64_t t, const float place[3], const float turn[4], bool sound);
+    void heat(int status) { heat_ = status; }
+
+    //! What is new for the screen, in the format of gateway/mandeye_gateway/track.py: MPX1, MPP1, MPM1.
+    std::vector<uint8_t> take_messages();
+    //! JSON: a list of events, see checks.h
+    std::string take_events();
+    //! JSON: preset, speed and quality of the last chunk
+    std::string numbers() const;
+
+    const Step& last() const { return step_; }
+    const std::string& preset() const { return automatic_.preset(); }
+
+private:
+    void write(const void* data, size_t size);
+    void show(const Step& step);
+
+    const Settings settings_;
+    Odometry odometry_;
+    Automatic automatic_;
+    Checks checks_;
+    Step step_;
+    std::vector<uint8_t> messages_;
+    nlohmann::json events_ = nlohmann::json::array();
+    ankerl::unordered_dense::set<uint64_t> shown_;
+    Eigen::Vector3d marked_ = Eigen::Vector3d::Zero();
+    Eigen::Isometry3d pose_ = Eigen::Isometry3d::Identity();
+    double walked_ = 0, now_ = 0, waiting_ = 0, load_ = 0, lost_until_ = -1;
+    uint32_t breaks_ = 0, run_ = 0, next_ = 0;
+    uint64_t chunks_ = 0;
+    int heat_ = 0, next_event_ = 1;
+    int64_t last_t_ = 0;
+};
+} // namespace live
