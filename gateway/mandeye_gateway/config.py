@@ -30,6 +30,13 @@ class Notes:
 
 
 @dataclass
+class Chunks:
+    keep_s: float = 120.0
+    keep_mb: float = 64.0
+    linger_s: float = 300.0
+
+
+@dataclass
 class Config:
     token: str = ""
     listen_address: str = "10.55.0.1"
@@ -44,6 +51,7 @@ class Config:
     temperature_file: str = "/sys/class/thermal/thermal_zone0/temp"
     limits: Limits = field(default_factory=Limits)
     notes: Notes = field(default_factory=Notes)
+    chunks: Chunks = field(default_factory=Chunks)
 
 
 def _build(cls, values, where):
@@ -59,6 +67,7 @@ def load(path) -> Config:
         values = tomllib.load(f)
     values["limits"] = _build(Limits, values.get("limits", {}), "[limits]")
     values["notes"] = _build(Notes, values.get("notes", {}), "[notes]")
+    values["chunks"] = _build(Chunks, values.get("chunks", {}), "[chunks]")
     config = _build(Config, values, str(path))
     if len(config.token) < 16:
         raise ValueError("token is missing or shorter than 16 characters")

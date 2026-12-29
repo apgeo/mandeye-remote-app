@@ -1,7 +1,8 @@
 // The live odometry on a PC. Prints speed and errors, never coordinates.
 //
 //   mandeye-odometry play FILE.replay [--truth FILE.csv] [--from S] [--way FILE]
-//       a recording made for simulator/livox_sim.py; the true path is found beside it by itself.
+//       a recording made for simulator/livox_sim.py; the true path is found beside it by itself. Also a stream saved from
+//       the scanner's /v1/chunks.
 //       --way writes the calculated path (t x y z qx qy qz qw) for other tools: with a real recording this is private
 //       --numbers FILE.csv writes what every check measured in every chunk, for finding good limits; no coordinates
 //   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
@@ -180,15 +181,13 @@ int play(const Arguments& a)
     constexpr int64_t START = 1'000'000'000;
     Table table(option(a, "numbers"));
     std::map<std::string, int> events;
-    Chunker chunker(static_cast<int>(settings.number("calculation", "samples_per_chunk")), static_cast<float>(settings.finest_thinning()),
-                    [&](Chunk&& c)
+    const auto calculate = [&](const std::vector<uint8_t>& message, int64_t end)
                     {
-                        const std::vector<uint8_t> message = write_chunk(c); // the way every chunk takes to the phone
                         live.add(message.data(), message.size(), 0);
                         live.take_messages();
                         const Step& s = live.last();
                         record.add(s, 0, nullptr);
-                        table.add((c.motion.back().t - START) * 1e-9, live);
+                        table.add((end - START) * 1e-9, live);
                         for (size_t k = 0; k < s.poses.size(); k++)
                         {
                             Eigen::Vector3d p;
@@ -205,7 +204,9 @@ int play(const Arguments& a)
                         for (const auto& e : nlohmann::json::parse(live.take_events()))
                             if (e["phase"] == "begin")
                                 events[e["kind"]]++;
-                    });
+                    };
+    Chunker chunker(static_cast<int>(settings.number("calculation", "samples_per_chunk")), static_cast<float>(settings.finest_thinning()),
+                    [&](Chunk&& c) { calculate(write_chunk(c), c.motion.back().t); }); // through the message that the phone gets
     std::ifstream f(a.file, std::ios::binary);
     if (!f)
         throw std::runtime_error("cannot read " + a.file);
@@ -224,7 +225,24 @@ int play(const Arguments& a)
     } p;
 #pragma pack(pop)
     std::vector<char> body;
-    while (f.read(reinterpret_cast<char*>(&head), sizeof head))
+    char kind[4] = {};
+    f.read(kind, 4);
+    f.seekg(0);
+    if (!std::memcmp(kind, "MLC1", 4) || !std::memcmp(kind, "MLG1", 4))
+    {
+        std::vector<uint8_t> message(8);
+        while (f.read(reinterpret_cast<char*>(message.data()), 8))
+        {
+            uint32_t size;
+            std::memcpy(&size, message.data() + 4, 4);
+            message.resize(8 + std::min<size_t>(size, 10'000'000));
+            if (!f.read(reinterpret_cast<char*>(message.data() + 8), message.size() - 8))
+                break;
+            calculate(message, message[2] == 'C' ? read_chunk(message.data(), message.size()).motion.back().t : 0);
+            message.resize(8);
+        }
+    }
+    else while (f.read(reinterpret_cast<char*>(&head), sizeof head))
     {
         body.resize(head.size);
         if (!f.read(body.data(), head.size))
@@ -299,6 +317,8 @@ int faults(const Arguments& a)
         { "clock", { Fault::Clock, 30, 0 }, false, 60, "clock" },
         { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "walls" },
         { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "walls" },
+        { "drift 80 cm", { Fault::Shift, 90, 0.8 }, false, 180, "walls" },
+        { "drift 120 cm", { Fault::Shift, 90, 1.2 }, false, 180, "walls" },
     };
     int missing = 0;
     for (const Case& c : cases)

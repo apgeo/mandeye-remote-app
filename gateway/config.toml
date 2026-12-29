@@ -33,3 +33,8 @@ folder = "notes"                            # on the stick
 formats = ["txt", "csv"]                    # txt: everything, to read; csv: the marks, for other programs; [] for none
 max_marks = 2000                            # per survey
 max_problems = 200
+
+[chunks]                                    # points and motion data for a phone that calculates the way itself
+keep_s = 120.0                              # how long a WiFi gap may last without losing data
+keep_mb = 64.0                              # at most; the live view may use 400 MB together with the calculation on the scanner
+linger_s = 300.0                            # how long to go on collecting when no phone listens
