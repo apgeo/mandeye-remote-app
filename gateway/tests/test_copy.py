@@ -6,12 +6,15 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 import aiohttp
 from aiohttp import web
+from yarl import URL
 
 from mandeye_gateway.config import Config
 from mandeye_gateway.demo import DemoService
+from mandeye_gateway.sample import Sample
 from mandeye_gateway.server import build, listen
 from schema import check
 
@@ -46,7 +49,7 @@ class Copy(unittest.IsolatedAsyncioTestCase):
         await self.runner.cleanup()
 
     async def get(self, path, **headers):
-        async with self.http.get(self.url + path, headers=headers) as r:
+        async with self.http.get(URL(self.url + path, encoded=True), headers=headers) as r:  # as it is, not made shorter
             return r.status, await r.read()
 
     async def post(self, path, **body):
@@ -106,6 +109,45 @@ class Copy(unittest.IsolatedAsyncioTestCase):
         self.service.config.copies.allowed = False
         self.assertEqual((await self.get(self.files + "/continousScanning_0007/imu0000.csv"))[0], 409)
         self.assertEqual(self.service.info()["can"], ["power-off"])
+
+    async def test_no_way_out_of_the_stick(self):
+        outside = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (outside / "lidar0000.laz").write_bytes(b"not of the stick")
+        os.symlink(outside, self.root / "continousScanning_0008")
+        survey = {"id": "s", "notes_files": ["../x", "continousScanning_0008/lidar0000.laz"],
+                  "segments": [{"folder": "continousScanning_0008", "first": 0, "last": 5}, {"folder": str(outside), "first": 0, "last": 5}]}
+        self.service.tracker.store.surveys.append(survey)
+        self.assertEqual(await self.service.files("s"), {})
+        self.service._listed = ("s", {"continousScanning_0008/lidar0000.laz": 16})
+        self.assertIsNone(await self.service.open_file("s", "continousScanning_0008/lidar0000.laz"))
+
+    async def test_not_while_a_recording_may_go_on_unseen(self):
+        path = self.files + "/continousScanning_0007/imu0000.csv"
+        self.assertEqual((await self.post("/v1/recording/start"))[0], "accepted")
+        real = self.service.controller.read
+
+        async def silent():
+            return Sample()
+
+        self.service.controller.read = silent
+        await self.service.tick()
+        self.assertEqual((self.service.sample.state, (await self.get(path))[0]), ("offline", 409))
+        self.service.controller.read = real
+        await self.service.tick()
+        self.assertEqual((await self.post("/v1/recording/stop"))[0], "accepted")
+        await asyncio.sleep(3)
+        self.assertEqual((await self.get(path))[0], 200)
+
+    async def test_a_button_pressed_while_everything_is_written(self):
+        def slow(_):
+            self.service.controller._go("recording")
+            return True
+
+        with unittest.mock.patch("mandeye_gateway.system.flush", slow):
+            for anyway in (False, True):
+                self.assertEqual(await self.post("/v1/power/off", anyway=anyway), ("rejected", "not_idle"))
+                self.service.controller._go("idle")
+        self.assertFalse(self.switch.exists())
 
     async def test_switching_off(self):
         check("Info", self.service.info())

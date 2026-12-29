@@ -9,7 +9,7 @@ from . import API_VERSION, __version__, system
 from .health import Monitor
 from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
-from .surveys import Store, Tracker
+from .surveys import Store, Tracker, inside
 
 log = logging.getLogger("mandeye_gateway")
 TICK_S = 1.0
@@ -232,6 +232,9 @@ class Service:
                     saved = False
                 if not saved and not anyway:
                     return self._result("not_saved", "The USB stick did not confirm that everything is written.")
+                await self.tick()  # that took a while, and the scanner has buttons of its own
+                if is_busy(self.sample.state):
+                    return self._result("not_idle", "A recording was started meanwhile. Stop first.")
             if not await asyncio.to_thread(system.power_off, self.config.power_off_file):
                 return self._result("no_reaction", "The scanner did not react to the command.")
             log.info("switching off, asked by the app")
@@ -244,7 +247,7 @@ class Service:
         """@return why no file may be sent now, or None. Asked again and again while one is being sent"""
         if not self.config.copies.allowed:
             return "not_allowed", "Copying is switched off on this scanner."
-        if not self.config.copies.while_recording and (is_busy(self.sample.state) or self.sample.state == "starting"):
+        if not self.config.copies.while_recording and (is_busy(self.sample.state) or self.sample.state == "starting" or self.tracker.active):  # silent while recording: it may still go on
             return "recording", "Files are copied only while nothing is being recorded."
         return None
 
@@ -263,6 +266,8 @@ class Service:
             return None
 
         def look():
+            if not inside(self.config.recordings, path):
+                return None
             try:
                 f = open(os.open(os.path.join(self.config.recordings, path), os.O_RDONLY | os.O_NOFOLLOW), "rb", buffering=0)
             except OSError:

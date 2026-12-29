@@ -118,7 +118,7 @@ app_switches_off)
   mandeye-remote poweroff off; ask '{"anyway": true}' | grep -q '"reason": "no_reaction"' || fail "not refused after poweroff off"
   sh $setup --interface wlan0 --country RO > /tmp/out 2>&1 || { tail /tmp/out; fail "another installation"; }
   ! systemctl is-active --quiet mandeye-poweroff.path || fail "another installation allowed it again"
-  mandeye-remote poweroff on; gateway || fail "gateway does not answer"
+  mandeye-remote poweroff on; systemctl restart mandeye-gateway; gateway || fail "gateway does not answer" # its folder in /run is made anew
   ask '{"anyway": true}' | grep -q '"result": "accepted"' || fail "not switched off"
   ok "refused while the state is not known, then accepted";;
 uninstall) mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }; sed 's/^/    /' /tmp/un;;

@@ -386,10 +386,12 @@ class Tracker:
             return None
         found = {}
         for s in survey["segments"]:
-            if s["last"] is not None:
+            if s["last"] is not None and inside(self.store.root, s["folder"]):
                 found.update({f"{s['folder']}/{name}": length for n, name, length in sorted(_sizes(os.path.join(self.store.root, s["folder"])))
                               if s["first"] <= n <= s["last"]})
         for path in survey["notes_files"]:
+            if not inside(self.store.root, path):
+                continue
             try:
                 found[path] = os.stat(os.path.join(self.store.root, path)).st_size
             except OSError:
@@ -406,6 +408,12 @@ class Tracker:
 
 def _parse(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def inside(root, path):
+    """Is it really there? Names come from a file on the stick, and a link could lead anywhere on the computer."""
+    root = os.path.realpath(root)
+    return not os.path.isabs(path) and os.path.realpath(os.path.join(root, path)) == os.path.join(root, path)
 
 
 def _sizes(folder):
