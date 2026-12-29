@@ -125,5 +125,14 @@ class OdometryTest {
     val text = TrialReport.text(o.put("ended", "Finished"))
     for (part in listOf("Test T1, Android 16", "fast: 3.2 times faster", "median 20.0, 95 % 40.0, worst 60.0 ms", "3.1 cm on average, at most 8.0 cm",
       "behind: 1 times, at most 3.5 s", "at most moderate", "at most 31.5 °C", "at most 210 MB", "Finished")) assertTrue("$part in\n$text", text.contains(part))
+    val more = o.put("chamber", result("balanced").put("points", 17000)).put("slices", JSONArray().put(slice(15.0, 0).put("screen", false).put("saver", true).put("charging", true)))
+    val new = TrialReport.text(more)
+    for (part in listOf("17000 points per chunk", "off  on  yes  balanced", "°C, charging")) assertTrue("$part in\n$new", new.contains(part))
+  }
+
+  @Test fun `a report without a single result can still be written`() {
+    val nothing = { JSONObject().put("preset", "fast").put("faster", 0).put("ms", JSONObject.NULL).put("cpu_ms", JSONObject.NULL) }
+    val text = TrialReport.text(JSONObject().put("races", JSONArray().put(nothing())).put("slices", JSONArray().put(nothing().put("at_s", 15))).put("total", nothing()))
+    assertTrue(text, text.contains("fast: – times") && text.contains("median –, 95 % –, worst – ms") && text.contains("0.3  –  –  –"))
   }
 }

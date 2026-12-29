@@ -83,6 +83,10 @@ The app's Gradle build compiles the same sources with CMake 3.22.1 and the NDK o
 ## Speed trial
 
 Settings, "Speed trial of this phone". It makes an invented cave on the phone, calculates it with each preset without pauses, then at the pace of a recording for 30 minutes, also with the
-phone locked. The report has times per chunk, how often it fell behind, heat, battery, memory and the error against the known way. Nothing leaves the phone unless you share it.
+phone locked. The report has times per chunk, how often it fell behind, heat, battery, memory, whether screen, battery saver and charger were on, and the error against the known way.
+Nothing leaves the phone unless you share it.
+
+The cave is a narrow passage with 100,000 points per second, of which thinning to 10 cm leaves 40 %. The "large chamber" has 200,000 per second, and 90 % are left: the hard
+case, for 20 seconds. Its time is taken off the 30 minutes. Below 1 times real time there means that the phone falls behind in large chambers and catches up afterwards.
 
 "Balanced" should be at least twice as fast as real time for 30 minutes without the phone getting hot. Then "Phone" is a sensible setting.

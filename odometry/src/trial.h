@@ -36,6 +36,8 @@ public:
 
     //! One preset without pauses, for `seconds` of the cave.
     std::string race(const std::string& preset, double seconds);
+    //! The same in a large chamber, which it makes first. "points": how many of a chunk are left after thinning.
+    std::string chamber(const std::string& preset, double seconds, int threads);
 
     //! As in the cave: one chunk every tenth of a second, for `seconds`; goes on where the last call ended.
     //! @param heat thermal status of Android
@@ -43,6 +45,8 @@ public:
     std::string total() const; // of all pace() calls
 
 private:
+    std::string race(const Cave& cave, const std::string& preset, double seconds) const;
+
     const Settings settings_;
     Cave cave_;
     std::atomic<float> progress_{ 0 };

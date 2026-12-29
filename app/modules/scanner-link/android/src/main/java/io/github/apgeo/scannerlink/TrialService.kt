@@ -44,7 +44,17 @@ class TrialService : Service() {
     if (worker == null) {
       val changes = intent?.getStringExtra(CHANGES) ?: "{}"
       wake.acquire(12 * 3600 * 1000L)
-      worker = Thread({ run(changes) }, "speed-trial").also { it.start() }
+      worker = Thread({
+        try {
+          run(changes)
+        } catch (e: Throwable) {
+          Log.e(TAG, "report", e)
+        } finally {
+          progress = null
+          ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+          stopSelf()
+        }
+      }, "speed-trial").also { it.start() }
     }
     return START_NOT_STICKY // a trial that was cut short is worth nothing
   }
@@ -66,29 +76,15 @@ class TrialService : Service() {
     try {
       val all = JSONObject(String(Native.settings(changes.toByteArray())))
       val trial = all.getJSONObject("trial")
-      val total = trial.getDouble("minutes") * 60
+      val minutes = trial.getDouble("minutes") * 60 // in s
       val slice = trial.getDouble("slice_s")
       val race = trial.getDouble("race_s")
       val paced = trial.getString("paced")
       handle = Native.trialCreate(changes.toByteArray())
       synchronized(lock) { stop = { Native.trialStop(handle) } }
+      val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
       val begin = SystemClock.elapsedRealtime()
-      val watch = Thread {
-        try {
-          while (true) {
-            say("Making the cave", Native.trialProgress(handle))
-            Thread.sleep(500)
-          }
-        } catch (_: InterruptedException) {
-          // made
-        }
-      }.also { it.start() }
-      try {
-        Native.trialPrepare(handle, Runtime.getRuntime().availableProcessors().coerceIn(1, 8))
-      } finally {
-        watch.interrupt()
-        watch.join()
-      }
+      making("Making the cave", handle) { Native.trialPrepare(handle, threads) }
       report.put("prepareS", (SystemClock.elapsedRealtime() - begin) / 1000.0)
       val races = JSONArray()
       report.put("races", races)
@@ -98,6 +94,15 @@ class TrialService : Service() {
         races.put(JSONObject(String(Native.trialRace(handle, preset.toByteArray(), race))))
         keep(report)
       }
+      val chamber = SystemClock.elapsedRealtime()
+      if (!stopping && race > 0) {
+        making("Preset $paced in a large chamber", handle) {
+          val r = JSONObject(String(Native.trialChamber(handle, paced.toByteArray(), CHAMBER_S, threads)))
+          if (!stopping) report.put("chamber", r)
+        }
+        keep(report)
+      }
+      val total = maxOf(minutes / 2, minutes - (SystemClock.elapsedRealtime() - chamber) / 1000.0) // so that the whole takes no longer
       val slices = JSONArray()
       report.put("paced", paced).put("slices", slices)
       var done = 0.0
@@ -105,15 +110,16 @@ class TrialService : Service() {
         say("As in a recording: minute ${(done / 60).toInt()} of ${(total / 60).toInt()}", (done / total).toFloat())
         val r = JSONObject(String(Native.trialPace(handle, paced.toByteArray(), minOf(slice, total - done), maxOf(0, heat()))))
         if (stopping) break
-        val (_, level, warm) = battery()
-        slices.put(r.put("heat", heat()).put("battery", level).put("batteryC", warm).put("memoryMb", Debug.getPss() / 1024.0))
+        val (charging, level, warm) = battery()
+        slices.put(r.put("heat", heat()).put("battery", level).put("batteryC", warm).put("memoryMb", Debug.getPss() / 1024.0)
+          .put("charging", charging).put("screen", power.isInteractive).put("saver", power.isPowerSaveMode))
         report.put("total", JSONObject(String(Native.trialTotal(handle))))
         keep(report)
         done += slice
       }
       report.put("ended", if (stopping) "Stopped before the end" else "Finished")
-    } catch (e: Exception) {
-      Log.e("SpeedTrial", "failed", e)
+    } catch (e: Throwable) { // also no memory: it must not end the app, which may be watching a recording
+      Log.e(TAG, "failed", e)
       report.put("ended", "Failed: ${e.message}")
     } finally {
       synchronized(lock) {
@@ -123,12 +129,41 @@ class TrialService : Service() {
       keep(report)
       progress = null
       Link.listener?.invoke("onTrial", state(this))
-      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-      stopSelf()
     }
   }
 
-  private fun keep(report: JSONObject) = file(this).writeText(TrialReport.text(JSONObject(report.toString())))
+  /** A full phone must not keep the trial from going on and from ending properly. */
+  private fun keep(report: JSONObject) {
+    try {
+      val text = TrialReport.text(JSONObject(report.toString()))
+      latest = text
+      file(this).writeText(text)
+    } catch (e: Exception) {
+      Log.w(TAG, "report: $e")
+    }
+  }
+
+  /** Does something that [Native.trialProgress] knows about, and shows how far it is. */
+  private fun making(text: String, handle: Long, work: () -> Unit) {
+    val watch = Thread {
+      try {
+        while (true) {
+          say(text, Native.trialProgress(handle))
+          Thread.sleep(500)
+        }
+      } catch (_: InterruptedException) {
+        // made
+      } catch (e: Exception) {
+        Log.w(TAG, "progress: $e")
+      }
+    }.also { it.start() }
+    try {
+      work()
+    } finally {
+      watch.interrupt()
+      watch.join()
+    }
+  }
 
   private fun heat() = if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else -1
 
@@ -160,6 +195,9 @@ class TrialService : Service() {
     private val PRESETS = listOf("precise", "balanced", "fast")
     private const val CHANNEL = "trial"
     private const val ID = 4
+    private const val TAG = "SpeedTrial"
+    private const val CHAMBER_S = 20.0 // of data
+    @Volatile private var latest: String? = null // the report, also when it could not be written
     private val lock = Any()
     private var stop: (() -> Unit)? = null
     @Volatile private var stopping = false
@@ -175,7 +213,11 @@ class TrialService : Service() {
     /** JSON: running, step, part from 0 to 1, report */
     fun state(c: Context): String {
       val p = progress
-      val report = file(c).takeIf { it.exists() }?.readText() ?: ""
+      val report = latest ?: try {
+        file(c).takeIf { it.exists() }?.readText()
+      } catch (_: java.io.IOException) {
+        null
+      } ?: ""
       return JSONObject().put("available", Native.available).put("running", p != null).put("step", p?.first ?: "").put("part", (p?.second ?: 0f).toDouble())
         .put("report", report).toString()
     }

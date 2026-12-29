@@ -28,11 +28,16 @@ struct Fault
 class Cave
 {
 public:
-    static constexpr double RATE = 200, POINTS = 100'000; // per second
+    static constexpr double RATE = 200, POINTS = 100'000, POINTS_MOST = 200'000; // per second
     static constexpr double BEGIN = 9, LAP = 90; // s: rest and first steps, then every round is the same
 
     //! @param straight the open passage of simulator/make_replay.py instead of the ring
-    explicit Cave(double thin, bool straight = false, Fault fault = {}) : thin_(static_cast<float>(thin)), straight_(straight), fault_(fault) {}
+    //! @param chamber the same way through one large room, with POINTS_MOST. Its walls are so far away that thinning leaves nearly all points, a
+    //! passage less than half: the hard case for the speed
+    explicit Cave(double thin, bool straight = false, Fault fault = {}, bool chamber = false)
+        : thin_(static_cast<float>(thin)), straight_(straight), chamber_(chamber), fault_(fault)
+    {
+    }
 
     //! The chunk that begins at 0.1 s * index. For the ring any index is allowed; what repeats is not calculated again.
     Chunk chunk(int64_t index) const;
@@ -48,7 +53,7 @@ private:
     double rise(double b) const;
 
     float thin_;
-    bool straight_;
+    bool straight_, chamber_;
     Fault fault_;
     std::vector<Chunk> ready_;
 };

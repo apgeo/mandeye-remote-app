@@ -149,6 +149,11 @@ NATIVE(jbyteArray, trialRace)(JNIEnv* env, jobject, jlong handle, jbyteArray pre
     return guarded(env, [&] { return bytes(env, of<Trial>(handle).race(text(env, preset), seconds)); });
 }
 
+NATIVE(jbyteArray, trialChamber)(JNIEnv* env, jobject, jlong handle, jbyteArray preset, jdouble seconds, jint threads)
+{
+    return guarded(env, [&] { return bytes(env, of<Trial>(handle).chamber(text(env, preset), seconds, threads)); });
+}
+
 NATIVE(jbyteArray, trialPace)(JNIEnv* env, jobject, jlong handle, jbyteArray preset, jdouble seconds, jint heat)
 {
     return guarded(env, [&] { return bytes(env, of<Trial>(handle).pace(text(env, preset), seconds, heat)); });

@@ -99,21 +99,38 @@ void Trial::prepare(int threads)
 
 std::string Trial::race(const std::string& preset, double seconds)
 {
+    return race(cave_, preset, seconds);
+}
+
+std::string Trial::chamber(const std::string& preset, double seconds, int threads)
+{
+    // Not kept: with so many points it needs a lot of memory.
+    Cave cave(Settings(with_quality(settings_.all(), preset)).finest_thinning(), false, {}, true);
+    progress_ = 0;
+    cave.prepare(seconds, threads, progress_, stop_);
+    return race(cave, preset, seconds);
+}
+
+std::string Trial::race(const Cave& cave, const std::string& preset, double seconds) const
+{
     const Settings s(with_quality(settings_.all(), preset));
     Live live(s);
     Record record;
+    size_t points = 0, chunks = 0;
     const auto thinning = static_cast<float>(s.finest_thinning());
     for (int64_t i = 0; i < seconds * 10 && !stop_; i++)
     {
-        Chunk c = cave_.chunk(i);
+        Chunk c = cave.chunk(i);
         if (thinning > c.thin * 1.01) // the scanner's work, therefore not timed
             thin(c.points, thinning), c.thin = thinning;
+        points += c.points.size(), chunks++;
         live.add(c, 0);
         live.take_messages();
-        record.add(live.last(), 1000, &cave_);
+        record.add(live.last(), 1000, &cave);
     }
     nlohmann::json out = record.numbers();
     out["preset"] = preset;
+    out["points"] = points / std::max<size_t>(1, chunks);
     out["map_cells"] = live.last().map_cells;
     return out.dump();
 }

@@ -32,6 +32,8 @@ object Native {
   external fun trialProgress(handle: Long): Float
   external fun trialStop(handle: Long)
   external fun trialRace(handle: Long, preset: ByteArray, seconds: Double): ByteArray
+  /** As [trialRace], with many points that thinning cannot make fewer. Makes the chamber first, see [trialProgress]. */
+  external fun trialChamber(handle: Long, preset: ByteArray, seconds: Double, threads: Int): ByteArray
   external fun trialPace(handle: Long, preset: ByteArray, seconds: Double, heat: Int): ByteArray
   external fun trialTotal(handle: Long): ByteArray
 }
