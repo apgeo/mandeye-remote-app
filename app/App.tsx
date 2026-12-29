@@ -17,7 +17,7 @@ import { SurveysScreen } from './src/screens/SurveysScreen.tsx';
 import { color, TONE } from './src/ui.tsx';
 import { useBook } from './src/useBook.ts';
 import { readScanners, renamed, sameScanner, withScanner } from './src/scanners.ts';
-import { criticalLine, type Info } from './src/view.ts';
+import { criticalLine, isBusy, type Info } from './src/view.ts';
 import { readWorkflow } from './src/workflow.ts';
 
 const TABS = ['Scanner', 'View', 'Surveys', 'Settings'] as const;
@@ -60,7 +60,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [book, link, now.link, current, mode?.kind]);
   const leaving = useRef<Connection | null>(null); // the scanner in use, while it is recording
-  leaving.current = recording && mode?.kind === 'scanner' ? mode.connection : null;
+  leaving.current = isBusy(now.status) && mode?.kind === 'scanner' ? mode.connection : null;
 
   const askNotifications = useCallback(async () => {
     if (Platform.OS === 'android' && Platform.Version >= 33) await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
@@ -193,7 +193,7 @@ export default function App() {
               canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={(at) => { if (link === used.current) setOffAt(at); }} />}
             {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
             {tab === 'Settings' && mode && (
-              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} busy={!!recording} asked={asked} onAsk={setAsked} onRename={onRename}
+              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} busy={isBusy(now.status)} asked={asked} onAsk={setAsked} onRename={onRename}
                 onRemove={(c) => keepScanners(known.current.filter((x) => !sameScanner(x, c)))} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
                 workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />

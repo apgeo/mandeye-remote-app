@@ -89,6 +89,9 @@ export function offView(seconds: number, link: LinkState, waitS: number): View |
     hint: sure ? 'It is silent. You can cut the power when its lights are out.' : left > 0 ? `Do not cut the power yet. ${left} s` : 'Do not cut the power yet, it still answers.' };
 }
 
+/** Whether alerts of this scanner matter now. In its first seconds a recording has no details yet; an error may have come in the middle of one. */
+export const isBusy = (status: Status | null): boolean => !!status && (!!status.recording || !['idle', 'starting', 'offline', 'lidar_error', 'storage_error'].includes(status.state));
+
 /** For the tabs that do not list the alerts: the critical ones in one line. */
 export function criticalLine(link: LinkState, status: Status | null): string | null {
   if (link !== 'online' || !status) return null;

@@ -564,9 +564,11 @@ def two_scanners(s):
         tap("use-scanner")
         wait("Blue is recording", 5)
         tap("stay")
+        wait("Blue is recording", 5, gone=True)  # everything moves up
         adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url={first}&token={TOKEN}&name=scanner' {APP}")
         wait("Blue is recording", 10)  # a code from outside the app asks as well
         tap("stay")
+        wait("Blue is recording", 5, gone=True)  # everything moves up
         tap("use-scanner")
         tap("leave")
         wait("Ready", 30)

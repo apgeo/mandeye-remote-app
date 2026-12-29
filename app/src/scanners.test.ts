@@ -4,7 +4,7 @@ import { calls } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { type CopyState, copyText, copyTitle } from './copyTypes.ts';
 import { readScanners, renamed, sameScanner, withScanner } from './scanners.ts';
-import { offView, type Survey } from './view.ts';
+import { isBusy, offView, type Status, type Survey } from './view.ts';
 import { readWorkflow } from './workflow.ts';
 
 const scanner = (ssid: string | null, more: Partial<Connection> = {}): Connection => ({ url: 'http://10.55.0.1:8080', token: `token of ${ssid}`, ssid, password: 'p', name: 'mandeye', ...more });
@@ -64,4 +64,12 @@ test('texts of a copy', () => {
   const survey = { id: 'abc', name: 'Hall', started_at: new Date(2026, 0, 5, 8, 7).toISOString() } as Survey;
   assert.equal(copyTitle(survey), 'Hall 2026-01-05 0807');
   assert.equal(copyTitle({ ...survey, name: null, started_at: null }), 'Unnamed abc');
+});
+
+test('leaving a scanner asks from the first moment of a recording, before its details are known', () => {
+  const status = (state: Status['state'], recording: object | null = null) => ({ state, recording }) as unknown as Status;
+  for (const state of ['recording', 'saving', 'still_countdown', 'still_recording'] as const) assert.ok(isBusy(status(state)), state);
+  assert.ok(isBusy(status('storage_error', {})) && isBusy(status('offline', {})));
+  for (const state of ['idle', 'starting', 'offline', 'lidar_error'] as const) assert.ok(!isBusy(status(state)), state);
+  assert.ok(!isBusy(null));
 });
