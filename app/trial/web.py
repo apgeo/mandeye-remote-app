@@ -32,7 +32,7 @@ class WebScanner(Scanner):
         port = two_ports()
         if replay := os.environ.get("REPLAY"):
             env = {"REPLAY": replay, **env}
-        super().__init__(f"{BROWSER}-{name}", ctl, DISK_MB=900, GATEWAY_PORT=port, LIVE_PORT=port + 1, **env)
+        super().__init__(f"{BROWSER}-{name}", ctl, DISK_MB=2500, GATEWAY_PORT=port, LIVE_PORT=port + 1, **env)
         self.url = f"http://127.0.0.1:{port}"
         self.page = f"http://{HOST}:{port}/"
         self.live = port + 1
