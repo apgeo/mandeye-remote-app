@@ -60,6 +60,26 @@ private:
     Way ours_, theirs_;
 };
 
+//! Compares the way's up with gravity. The acceleration tells that without any map: averaged over some seconds, steps and swaying
+//! cancel out, and what remains of starting and stopping is about a degree.
+class Tilt
+{
+public:
+    explicit Tilt(const Settings& settings) : window_(settings.check("tilt", "window_s")) {}
+    //! @return degrees; negative while too little is known
+    double add(const Chunk& chunk, const Step& step, double now);
+    void clear() { sums_.clear(); }
+
+private:
+    struct Sum
+    {
+        double t, seconds;
+        Eigen::Vector3d force; // in the map, times seconds
+    };
+    double window_;
+    std::deque<Sum> sums_;
+};
+
 class Checks
 {
 public:
@@ -89,6 +109,7 @@ private:
     std::map<std::string, double> values_;
     Walls walls_;
     Methods methods_;
+    Tilt tilt_;
     double now_ = 0; // s of data so far; the lidar's clock may jump
     int64_t last_t_ = 0;
     double gone_ = 0, pointless_ = 0; // s

@@ -108,8 +108,10 @@ struct Odometry::Inside
     bool correct_gyro = true;
     std::vector<Motion> at_start; // until ready
     double began = 0;
+    bool again = false; // that was so before, and a time without data followed
     bool wide = false; // see look_around
     double other_for = 0; // s, for so long the points have said the opposite
+    double load = 0; // time needed divided by time covered, over the last second or so
     bool ready = false; // the time of rest at the beginning is over
 
     WorkerData before, before2; // the last two chunks
@@ -117,6 +119,7 @@ struct Odometry::Inside
     bool first_map = false; // the points of the part's first chunk are waiting in p.initial_points
     Eigen::Matrix3d tilt_before = Eigen::Matrix3d::Identity(); // at the end of the last chunk that was used
     double used_until = 0;
+    double hole_at = -1; // s, the last time without data that was bridged
     double turned = 0; // rad about z, from the tilt filter's frame to the map
     Affine3d last = Affine3d::Identity();
     bool been_somewhere = false;
@@ -131,7 +134,7 @@ struct Odometry::Inside
         Vector3d from;
     };
     // One point of every small cube of the map around the scanner, for making the map again with another grid. With the last
-    // few seconds alone, a change of preset would forget the older walls, and the way would drift like a new one.
+    // few seconds alone, a change of preset or of the size of the room would forget the older walls, and the way would drift like a new one.
     std::deque<Seen> recent;
     ankerl::unordered_dense::set<uint64_t> recent_cells;
     size_t recent_count = 0;
@@ -178,9 +181,11 @@ struct Odometry::Inside
     }
 
     //! In a large room the walls are so far away that hardly two points are thinned to one, and the time for a chunk would grow fourfold.
+    //! The larger cells make the way less exact, and as many points can be easy or hard. So they are used only where the time is really short.
     void look_around(size_t points, double seconds)
     {
-        const bool other = wide ? points < 0.7 * preset.wide_points : points > 1.3 * preset.wide_points;
+        const bool other = wide ? points < 0.75 * preset.wide_from
+                                : points > static_cast<size_t>(preset.wide_from) && load >= settings.number("calculation", "wide_load");
         other_for = other ? other_for + seconds : 0;
         if (!other || (count > 0 && other_for < settings.number("calculation", wide ? "narrow_after_s" : "wide_after_s")))
             return;
@@ -252,16 +257,24 @@ struct Odometry::Inside
     //! At the beginning the scanner should be at rest. The way up is found once more without the error of the gyroscope.
     void rest(const Chunk& chunk)
     {
+        const double hole = at_start.empty() ? 0 : (chunk.motion.front().t - at_start.back().t) * 1e-9;
+        if (hole < 0 || hole > settings.number("calculation", "bridge_s")) // what was before it does not count
+        {
+            at_start.clear();
+            gyro_sum = gyro_squares = Vector3d::Zero();
+            gyro_count = 0;
+            began = 0;
+        }
         sum_up(chunk);
         at_start.insert(at_start.end(), chunk.motion.begin(), chunk.motion.end());
         const double now = chunk.motion.back().t * 1e-9;
         if (began == 0)
             began = chunk.motion.front().t * 1e-9;
-        if (now - began < settings.number("calculation", "settle_s") - 1e-3 && now >= began)
+        if (now - began < settings.number("calculation", again ? "level_s" : "settle_s") - 1e-3 && now >= began)
             return;
         ready = true;
         Vector3d error;
-        if (at_rest(error) && correct_gyro)
+        if (at_rest(error) && correct_gyro && (!again || (error - gyro_error).norm() < settings.number("calculation", "rest_dps")))
         {
             gyro_error = error;
             FusionAhrsReset(&tilt);
@@ -269,7 +282,47 @@ struct Odometry::Inside
             for (const Motion& m : at_start)
                 turn(m);
         }
+        if (again)
+            level();
         at_start = {};
+    }
+
+    //! The way up from the mean acceleration while the scanner moves. Steps cancel out better than in the filter, which needs many seconds.
+    void level()
+    {
+        const double first = at_start.front().t * 1e-9, half = std::max(1e-3, (at_start.back().t * 1e-9 - first) / 2);
+        Eigen::Matrix3d r = Eigen::Matrix3d::Identity(); // to the first sample
+        Vector3d up = Vector3d::Zero();
+        double before_this = first;
+        for (const Motion& m : at_start)
+        {
+            const double now = m.t * 1e-9;
+            const Vector3d turning = (Vector3d(m.gyro[0], m.gyro[1], m.gyro[2]) - gyro_error / DEGREES) * std::max(0.0, now - before_this);
+            r *= Eigen::AngleAxisd(turning.norm(), turning.norm() > 0 ? turning.normalized() : Vector3d::UnitZ()).toRotationMatrix();
+            up += std::max(0.0, 1 - std::abs(now - first - half) / half) * (r * Vector3d(m.force[0], m.force[1], m.force[2]));
+            before_this = now;
+        }
+        if (!(up.norm() > 0) || !up.allFinite())
+            return;
+        const Eigen::Quaternionf q = Eigen::Quaterniond::FromTwoVectors(r.transpose() * up, Vector3d::UnitZ()).cast<float>();
+        tilt.quaternion = { { q.w(), q.x(), q.y(), q.z() } };
+        tilt.initialising = false;
+        tilt.rampedGain = tilt.settings.gain;
+        tilt_begun = true;
+        last_motion = before_this;
+    }
+
+    //! Nobody knows how the scanner was turned while no data came. A map that began now would be tilted, so the way up is found anew.
+    void level_again()
+    {
+        ready = false;
+        again = true;
+        began = 0;
+        at_start.clear();
+        gyro_sum = gyro_squares = Vector3d::Zero();
+        gyro_count = 0;
+        FusionAhrsReset(&tilt);
+        tilt_begun = false;
     }
 
     //! The error changes while the lidar warms up (seen: half a degree per second in a minute), so later rests are used too.
@@ -317,8 +370,6 @@ struct Odometry::Inside
 
     void remember(const std::vector<Point3Di>& points, const Vector3d& from)
     {
-        if (!settings.is_automatic()) // the grid never changes then
-            return;
         Seen s{ {}, from };
         for (const Point3Di& q : points)
             if (const Eigen::Vector3f p = q.point.cast<float>(); recent_cells.insert(recent_cell(p)).second)
@@ -400,6 +451,8 @@ struct Odometry::Inside
         out.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall_begin).count();
         out.cpu_ms = (cpu_seconds() - cpu_begin) * 1000;
         out.map_cells = p.buckets_indoor.size() + p.buckets_outdoor.size();
+        if (out.placed)
+            load += 0.2 * (out.wall_ms * 1e6 / std::max<int64_t>(1'000'000, chunk.motion.back().t - chunk.motion.front().t) - load);
         return out;
     }
 
@@ -422,6 +475,7 @@ struct Odometry::Inside
         {
             const bool had_part = count > 0;
             new_part();
+            level_again();
             used_until = 0;
             if (had_part)
                 out.state = State::Lost;
@@ -512,6 +566,8 @@ struct Odometry::Inside
             // Continue where the last chunk ended. HDMapping does this for a gap too, as if there had been none.
             const double gap = begin - used_until;
             WorkerData from = before, from2 = before2;
+            if (gap > c("bridge_s"))
+                hole_at = begin;
             if (gap > 2.5 * usual)
             {
                 Vector3d move = Vector3d::Zero();
@@ -564,6 +620,9 @@ struct Odometry::Inside
         if (!sound)
         {
             new_part();
+            if (hole_at >= 0 && end >= hole_at && end - hole_at < 10) // the way up may still be wrong
+                level_again();
+            hole_at = -1;
             used_until = 0;
             out.state = State::Lost;
             return out;

@@ -127,10 +127,10 @@ void holes()
     const Settings s;
     Cave cave(0.1f, true);
     std::atomic<float> progress{ 0 };
-    cave.prepare(24, 4, progress, std::atomic<bool>{ false });
+    cave.prepare(27, 4, progress, std::atomic<bool>{ false });
     Live live(s);
     std::string said;
-    for (int i = 0; i < 238; i++)
+    for (int i = 0; i < 268; i++)
     {
         if (i >= 200 && i < 218)
             continue;
@@ -148,7 +148,8 @@ void holes()
         for (const auto& e : nlohmann::json::parse(live.take_events()))
             if (e["phase"] == "begin")
                 said += e["kind"].get<std::string>() + " ";
-        CHECK(i < 32 || i == 199 || i == 218 || nlohmann::json::parse(live.numbers())["placed"] == 1);
+        CHECK(i < 32 || i == 199 || (i >= 218 && i < 239) || // the way up is found again first
+              nlohmann::json::parse(live.numbers())["placed"] == 1);
     }
     CHECK(said == "gap ");
     CHECK(nlohmann::json::parse(live.numbers())["breaks"] == 1); // not bridged as if nothing had been
@@ -317,6 +318,86 @@ void poor_view()
     CHECK(run(20, 0.1, 0.7) == "weak:begin " && checks.poor());
 }
 
+//! A way that tilts against gravity is told, walking is not.
+void tilting()
+{
+    const Settings s;
+    Odometry map(s);
+    Checks checks(s);
+    int64_t t = 1'000'000'000;
+    uint32_t n = 0;
+    // walks 4 s and stands 4 s in turn, with steps of 0.4 g and a scanner that sways and looks to all sides
+    const auto run = [&](int chunks, double tilted, State state = State::Following)
+    {
+        std::string said;
+        for (int i = 0; i < chunks; i++, n++)
+        {
+            Chunk c = quiet(t, n);
+            Step step;
+            step.state = state, step.placed = state != State::Lost, step.hold = 0.3, step.matched = 1;
+            for (size_t k = 0; k < c.motion.size(); k++, t += 5'000'000)
+            {
+                const double now = t * 1e-9, within = std::fmod(now, 8);
+                const double speed_up = within < 0.7 ? 0.2 : within >= 4 && within < 4.7 ? -0.2 : 0; // g; to 1.4 m/s and back
+                const double step_up = within < 4 ? 0.4 * std::sin(2 * M_PI * 1.8 * now) : 0;
+                const Eigen::Vector3d force(speed_up, 0.5 * step_up, 1 + step_up);
+                const Eigen::Matrix3d r = (Eigen::AngleAxisd(now / 3, Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(0.6 * std::sin(now), Eigen::Vector3d::UnitX())).toRotationMatrix();
+                const Eigen::Vector3d felt = r.transpose() * force;
+                for (int a = 0; a < 3; a++)
+                    c.motion[k].force[a] = static_cast<float>(felt[a]);
+                Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+                pose.linear() = Eigen::AngleAxisd(tilted * M_PI / 180, Eigen::Vector3d::UnitY()).toRotationMatrix() * r;
+                step.times.push_back(t), step.poses.push_back(pose);
+            }
+            if (!step.placed)
+                step.times.clear(), step.poses.clear();
+            for (const Event& e : checks.add(c, step, map, 0))
+                if (e.kind == "tilt")
+                    said += e.phase + " ";
+        }
+        return said;
+    };
+    CHECK(run(600, 0) == "");
+    CHECK(checks.values().at("tilt") >= 0);
+    CHECK(run(110, 6) == "begin ");
+    CHECK(checks.values().at("tilt") > 4 && checks.values().at("tilt") < 8);
+    CHECK(run(110, 0) == "end ");
+    CHECK(run(110, 6) == "begin ");
+    CHECK(run(1, 6, State::Lost) == ""); // a new part is level again, and what was before says nothing about it
+    CHECK(run(60, 0) == "end ");
+    CHECK(run(200, 0) == "");
+}
+
+//! Also with a fixed preset the cells change where a large room begins. The map must survive that.
+void larger_cells()
+{
+    const Settings s(R"({"quality":"balanced","presets":{"balanced":{"wide_from":2500,"wide_points":2500}},"calculation":{"wide_load":0}})");
+    Cave cave(0.1f);
+    std::atomic<float> progress{ 0 };
+    cave.prepare(25, 4, progress, std::atomic<bool>{ false });
+    Odometry map(s);
+    double least = 1;
+    int changes = 0;
+    bool wide = false;
+    for (int i = 0; i < 250; i++)
+    {
+        Chunk c = cave.chunk(i);
+        if (i < 200) // few points at first
+            for (size_t k = 0; k < c.points.size(); k++)
+                if (k * 1800 / c.points.size() != (k + 1) * 1800 / c.points.size())
+                    c.points[k * 1800 / c.points.size()] = c.points[k];
+        if (i < 200)
+            c.points.resize(std::min<size_t>(c.points.size(), 1800));
+        const Step step = map.add(c);
+        changes += step.wide != wide;
+        wide = step.wide;
+        if (i >= 200)
+            least = std::min(least, step.placed ? step.matched : 0);
+    }
+    CHECK(wide && changes == 1);
+    CHECK(least > 0.8);
+}
+
 void two_methods()
 {
     Methods m{ Settings() };
@@ -399,6 +480,36 @@ void gyro_error()
     }
 }
 
+//! Nobody knows how the scanner was turned during a pause. The map that begins after it must be level all the same, while walking.
+void levelling()
+{
+    Cave cave(0.1f);
+    std::atomic<float> progress{ 0 };
+    cave.prepare(50, 4, progress, std::atomic<bool>{ false });
+    const Settings s(R"({"quality":"balanced"})");
+    for (const auto& [pause, again] : { std::pair{ 10, 0 }, { 50, 0 }, { 120, 0 }, { 50, 20 } }) // chunks; the second one soon after
+    {
+        Odometry map(s);
+        double tilted = 0;
+        int placed = 0;
+        for (int i = 0; i < 500; i++)
+        {
+            if ((i >= 300 && i < 300 + pause) || (i >= 310 + pause && i < 310 + pause + again))
+                continue;
+            const Step step = map.add(cave.chunk(i));
+            if (!step.placed || i < 300)
+                continue;
+            placed++;
+            const Eigen::Vector3d up = step.poses.back().linear().row(2), up_truth = cave.truth(cave.chunk(i).motion.back().t * 1e-9 - 1000).linear().row(2);
+            tilted = std::max(tilted, std::acos(std::min(1.0, up.dot(up_truth))) * 180 / M_PI);
+        }
+        CHECK(placed > 50);
+        CHECK(tilted < 2);
+        if (std::getenv("SHOW"))
+            std::printf("pause of %d s, another of %d s: tilted by at most %.2f degrees afterwards\n", pause / 10, again / 10, tilted);
+    }
+}
+
 void other_grid()
 {
     const Settings s;
@@ -417,7 +528,8 @@ void other_grid()
 }
 } // namespace
 
-//! A large room is noticed, a passage is not taken for one, and in both the way stays right.
+//! A large room is noticed, a passage is not taken for one, and in both the way stays right. Without "wide_load", so that it does not depend
+//! on what else this machine does.
 void large_room()
 {
     for (const bool chamber : { true, false })
@@ -426,7 +538,7 @@ void large_room()
         std::atomic<float> progress{ 0 };
         const std::atomic<bool> stop{ false };
         cave.prepare(14, 4, progress, stop);
-        Live live(Settings(R"({ "quality": "fast", "calculation": { "time_limit_s": 10 } })"));
+        Live live(Settings(R"({ "quality": "fast", "calculation": { "time_limit_s": 10, "wide_load": 0 } })"));
         int wide = 0, placed = 0, lost = 0;
         double off = 0;
         Eigen::Isometry3d start = Eigen::Isometry3d::Identity();
@@ -449,6 +561,14 @@ void large_room()
         CHECK(chamber ? wide == placed : wide == 0);
         CHECK(off < 0.3);
     }
+    {
+        Cave cave(0.2, false, {}, true);
+        Odometry easy(Settings(R"({ "quality": "fast", "calculation": { "wide_load": 5 } })")); // it keeps up, so the cells stay small
+        bool wide = false;
+        for (int i = 0; i < 45; i++)
+            wide |= easy.add(cave.chunk(i)).wide;
+        CHECK(!wide);
+    }
     std::vector<Point> points = Cave(0.2, false, {}, true).chunk(0).points;
     CHECK(points.size() > 10000);
     thin_to(points, 0.2f, 3000);
@@ -466,9 +586,12 @@ int main()
     warnings();
     losing();
     poor_view();
+    tilting();
     two_methods();
     scanner_messages();
     gyro_error();
+    levelling();
+    larger_cells();
     other_grid();
     large_room();
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);

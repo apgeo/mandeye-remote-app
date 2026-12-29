@@ -246,6 +246,7 @@ class OdometryTest {
     val at = java.util.Calendar.getInstance().apply { set(2026, 0, 5, 14, 5, 30) }.timeInMillis
     assertEquals("Tracking was lost at 14:05, following again.", afterwards("lost", "Tracking lost. Go back", at, true))
     assertEquals("Tracking was lost at 14:05.", afterwards("lost", "", at, false)) // the recording ended
+    assertEquals("The map was tilted at 14:05.", afterwards("tilt", "Map tilted by 5 degrees.", at, false))
     assertEquals("At 14:05: Gap in the data. It is over.", afterwards("gap", "Gap in the data.", at, true))
   }
 

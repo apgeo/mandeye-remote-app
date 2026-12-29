@@ -167,7 +167,27 @@ double Methods::apart(double& allowed) const
     return (a - b).norm();
 }
 
-Checks::Checks(const Settings& s) : settings_(s), walls_(s), methods_(s)
+double Tilt::add(const Chunk& chunk, const Step& step, double now)
+{
+    if (chunk.motion.size() < 2 || step.poses.size() != chunk.motion.size())
+        return -1;
+    Sum sum{ now, (chunk.motion.back().t - chunk.motion.front().t) * 1e-9, Eigen::Vector3d::Zero() };
+    for (size_t i = 0; i < step.poses.size(); i++)
+        sum.force += step.poses[i].linear() * Eigen::Vector3d(chunk.motion[i].force[0], chunk.motion[i].force[1], chunk.motion[i].force[2]);
+    sum.force *= sum.seconds / step.poses.size();
+    sums_.push_back(sum);
+    while (now - sums_.front().t >= window_)
+        sums_.pop_front();
+    double seconds = 0;
+    Eigen::Vector3d force = Eigen::Vector3d::Zero();
+    for (const Sum& s : sums_)
+        seconds += s.seconds, force += s.force;
+    if (seconds < 0.75 * window_ || !(force.norm() > 0.5 * seconds)) // g; less is no gravity but a broken sensor
+        return -1;
+    return std::acos(std::clamp(force.z() / force.norm(), -1.0, 1.0)) * 180 / M_PI;
+}
+
+Checks::Checks(const Settings& s) : settings_(s), walls_(s), methods_(s), tilt_(s)
 {
     for (const auto& [kind, v] : s.all()["checks"].items())
         watches_[kind] = { v["min_s"], v["clear_s"], v["repeat_s"], v["on"] };
@@ -270,6 +290,7 @@ std::vector<Event> Checks::add(const Chunk& chunk, const Step& step, const Odome
         lost_ = true;
         walls_.clear();
         methods_.broken();
+        tilt_.clear();
     }
     else if (step.placed)
         lost_ = false;
@@ -300,6 +321,9 @@ std::vector<Event> Checks::add(const Chunk& chunk, const Step& step, const Odome
     const double apart = fine ? walls_.add(step, map, now_) : -1;
     watch("walls", apart > v("walls", "apart_m"), apart, step, out);
 
+    const double tilted = fine ? tilt_.add(chunk, step, now_) : -1;
+    watch("tilt", tilted > v("tilt", "tilt_deg"), tilted, step, out);
+
     if (fine)
         methods_.ours(step.times.back(), step.poses.back());
     double allowed = 0;
@@ -311,7 +335,7 @@ std::vector<Event> Checks::add(const Chunk& chunk, const Step& step, const Odome
 
 std::string message(const std::string& kind, double value)
 {
-    char text[120];
+    char text[160];
     const auto with = [&](const char* format, double number)
     {
         std::snprintf(text, sizeof text, format, number);
@@ -333,6 +357,8 @@ std::string message(const std::string& kind, double value)
         return "The lidar's clock has jumped.";
     if (kind == "walls")
         return with("Walls do not fit: drift about %.0f cm.", value * 100);
+    if (kind == "tilt")
+        return with("Map tilted by %.0f degrees. Stand still for a moment. If it stays, begin a new map. The recording is not affected.", value);
     if (kind == "methods")
         return with("Position uncertain: the two calculations differ by %.1f m.", value);
     if (kind == "behind")

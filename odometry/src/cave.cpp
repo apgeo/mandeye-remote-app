@@ -52,6 +52,13 @@ double Cave::rise(double b) const
     return fault_.kind == Fault::Shift ? fault_.length * smoothly((b - 0.5) / 5) : 0;
 }
 
+//! Where gravity comes from. For Tilt it turns slowly, and the walls and the turning do not.
+Eigen::Vector3d Cave::up(double t) const
+{
+    const double a = fault_.kind == Fault::Tilt ? fault_.length * M_PI / 180 * smoothly((t - fault_.begin) / 5) : 0;
+    return { std::sin(a), 0, std::cos(a) };
+}
+
 double Cave::clearance(const Eigen::Vector3d& p, double about) const
 {
     if (chamber_)
@@ -142,7 +149,7 @@ Chunk Cave::make(int64_t index) const
     {
         const double t = (first_sample + i) / RATE, h = 1e-3;
         const Eigen::Isometry3d before = truth(t - h), here = truth(t), after = truth(t + h);
-        const Eigen::Vector3d push = (after.translation() - 2 * here.translation() + before.translation()) / (h * h) + Eigen::Vector3d(0, 0, G);
+        const Eigen::Vector3d push = (after.translation() - 2 * here.translation() + before.translation()) / (h * h) + G * up(t);
         const Eigen::Vector3d force = here.linear().transpose() * push / G;
         const Eigen::AngleAxisd turn(Eigen::Matrix3d(here.linear().transpose() * after.linear()));
         const Eigen::Vector3d gyro = turn.axis() * turn.angle() / h;

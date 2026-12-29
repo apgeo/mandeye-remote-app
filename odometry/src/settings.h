@@ -12,7 +12,8 @@ struct Preset
     int repetitions;
     double good_enough;
     // The same for a large room, where thinning leaves nearly all points: fewer of them, and larger cells, or a cell would have too few.
-    int wide_points;
+    // Such a room begins where a chunk has more than wide_from points after thinning and the calculation cannot keep up, and ends with a quarter less points.
+    int wide_from, wide_points;
     double wide_near_m, wide_far_m;
 };
 

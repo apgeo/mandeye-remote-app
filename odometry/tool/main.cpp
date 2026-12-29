@@ -122,14 +122,14 @@ public:
         const Step& s = live.last();
         if (!begun_)
         {
-            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed";
+            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed,wide";
             for (const auto& [kind, v] : live.checks().values())
                 file_ << ",check_" << kind;
             file_ << "\n";
             begun_ = true;
         }
         file_ << t << ',' << (s.state == State::Lost ? 2 : s.placed) << ',' << s.wall_ms << ',' << s.repetitions << ',' << s.settled << ',' << s.out_of_time << ','
-              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed;
+              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed << ',' << s.wide;
         for (const auto& [kind, v] : live.checks().values())
             file_ << ',' << v;
         file_ << "\n";
@@ -398,6 +398,8 @@ int faults(const Arguments& a)
         { "gap 12 s", { Fault::Gap, 30, 12 }, false, 60, "gap" },
         { "clock", { Fault::Clock, 30, 3600 }, false, 60, "clock" },
         { "clock back", { Fault::Clock, 30, -600 }, false, 60, "clock" },
+        { "tilt 2 degrees", { Fault::Tilt, 30, 2 }, false, 60, "" },
+        { "tilt 6 degrees", { Fault::Tilt, 30, 6 }, false, 60, "tilt" },
         // a small drift is mostly corrected by the old walls, so it need not be reported
         { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "any" },
         { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "any" },

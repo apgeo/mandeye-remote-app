@@ -1,7 +1,7 @@
 /** What the calculation on the phone tells, and pure helpers around its settings. */
 export type Where = 'scanner' | 'phone' | 'both';
 export type Quality = 'automatic' | 'fast' | 'balanced' | 'precise';
-export type Kind = 'lost' | 'weak' | 'direction' | 'turn' | 'covered' | 'gap' | 'stopped' | 'clock' | 'walls' | 'methods' | 'behind';
+export type Kind = 'lost' | 'weak' | 'direction' | 'turn' | 'covered' | 'gap' | 'stopped' | 'clock' | 'walls' | 'tilt' | 'methods' | 'behind';
 
 export type OdometryEvent = {
   id: number; kind: Kind; phase: 'begin' | 'repeat' | 'end';
@@ -46,7 +46,7 @@ export interface Odometry {
 export const KINDS: Record<Kind, { name: string; bad?: boolean }> = {
   lost: { name: 'Tracking lost', bad: true }, weak: { name: 'Poor view' }, direction: { name: 'Smooth passage' }, turn: { name: 'Turned too fast' },
   covered: { name: 'Lidar covered' }, gap: { name: 'Gap in the data', bad: true }, stopped: { name: 'Phone stopped calculating', bad: true }, clock: { name: "Lidar's clock jumped", bad: true },
-  walls: { name: 'Double walls' }, methods: { name: 'Phone and scanner disagree' }, behind: { name: 'Phone too slow' },
+  walls: { name: 'Double walls' }, tilt: { name: 'Map tilted', bad: true }, methods: { name: 'Phone and scanner disagree' }, behind: { name: 'Phone too slow' },
 };
 
 /** The changes with one more value, such as set('{}', ['checks', 'lost', 'sound'], false). */

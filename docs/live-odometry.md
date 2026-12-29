@@ -42,28 +42,36 @@ unknown names and values outside their limits are refused with a message. After 
 defaults, and the app names them. A new map begins only when the calculation itself changes (`where`, `quality`, `presets`, `automatic`, `calculation`, `shown`, limits of checks), not
 for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream` and `trial`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
 
-- `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough. `wide_points`, `wide_near_m`, `wide_far_m`: the same for a
-  large room, see below.
+- `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough. `wide_from`, `wide_points`,
+  `wide_near_m`, `wide_far_m`: the same for a large room, see below.
 - `automatic`: when to step down (behind, load, heat) and up again. A step up that fails doubles the wait for the next one.
-- `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps.
+- `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps,
+  `level_s` for finding the way up again after a longer one.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
-How far the limits can be trusted: [Limits checked with real recordings](#limits-checked-with-real-recordings). By default only "tracking lost", "phone stopped", gaps and
+How far the limits can be trusted: [Limits checked with real recordings](#limits-checked-with-real-recordings). By default only "tracking lost", "map tilted", "phone stopped", gaps and
 clock jumps vibrate and show a notification. When the problem is over, the notification stays and says so ("Tracking was lost at 14:05, following again"), until it is opened
 or dismissed.
 
 ### Large rooms
 
-Where the walls are 20 m away, thinning leaves nearly all of the lidar's points, and a step takes ten times as long as in a passage. When more than 1.3 times `wide_points`
-are left for `calculation.wide_after_s`, the calculation therefore takes at most `wide_points` and larger map cells; with less than 0.7 times for `narrow_after_s` it goes back.
-Both belong together: few points in small cells match nothing, and large cells in a passage make the way ten times less exact. Measured on a busy PC, invented chamber
-24 m from the middle to the walls:
+Where the walls are 20 m away, thinning leaves nearly all of the lidar's points, and a step takes ten times as long as in a passage. When a chunk has more than `wide_from` points
+after thinning **and** the calculation needs more than `calculation.wide_load` of the time there is (0.9), both for `calculation.wide_after_s`, it takes at most `wide_points` and
+larger map cells; with less than 0.75 times `wide_from` for `narrow_after_s` it goes back. Few points and large cells belong together: few points in small cells match nothing, and
+large cells in a passage make the way ten times less exact. Points alone do not tell the two apart: with 7,000 to 9,000 of them the wide rooms of R4 (see below) run at 1.9 times
+real time, an invented chamber at 0.6 to 1.1.
 
-| | speed before | speed now | way off by, on average |
-|---|---|---|---|
-| `balanced` | 0.4 × real time | 1.1 × | 1.5 cm (0.8 before) |
-| `fast` | not measured | 2.7 × | 5.6 cm |
+Invented chamber, 24 m from the middle to the walls, 200,000 points per second, busy PC, including the first second in which the room is noticed:
+
+| | always small cells | now | way off, small cells | now |
+|---|---|---|---|---|
+| `balanced` | 0.3 x real time | 1.0 x | 0.7 cm | 1.8 cm |
+| `fast` | 0.4 x | 2.4 x | 0.6 cm | 8.0 cm |
+| `precise` | 0.2 x | 0.4 x | 0.6 cm | 1.2 cm |
+
+`precise` does not keep up there; "automatic" then steps down. In the wide rooms of R4 no preset switches, so the way is the same as without all this. A phone that is several times slower may
+switch there. That was tried by leaving out the condition on the time: `balanced` then used large cells for 5 % of R4, and the way was as good (2.2 / 4.3 cm instead of 2.1 / 4.1).
 
 ## Events
 
@@ -77,10 +85,11 @@ the worst since it began:
 | `direction` | smooth passage, nothing holds the way lengthwise | hold in the worst direction, 0 to 1 |
 | `turn` | turned too fast | degrees per second |
 | `covered` | most points very near, or no echo | share of points |
-| `gap` | points or motion data missing, also after a pause of any length. If the map begins anew after it, the text says so and `lost` is not told as well | s |
+| `gap` | points or motion data missing, also after a pause of any length. If the map begins anew after it, 2 s later, the text says so and `lost` is not told as well | s |
 | `stopped` | a recording runs, but nothing is calculated although the link is there: failure, no data. Told by `Odometry.kt`, not by the calculation; without a place (`x`, `y`, `z` are null) | s |
 | `clock` | the lidar's clock went back, or more than 10 minutes forward, or the scanner says that it was set | s |
 | `walls` | walls seen again lie beside the old ones | m |
+| `tilt` | the way's up differs from gravity, averaged over 8 s (`window_s`), by more than `tilt_deg` for 2 s: from about there on the map is wrong | degrees |
 | `methods` | phone and scanner disagree about the last 15 s ("Both") | m |
 | `behind` | the phone cannot keep up | s |
 
@@ -103,21 +112,21 @@ What was left: R1 63 %, R2 64 %, R3 and R4 100 % of the time, R5 nothing. For R5
 
 | | Preset | apart, median / 90 % | before | tilted, median / 90 % | before | times real time | memory | lost |
 |---|---|---|---|---|---|---|---|---|
-| R1 | precise | 9 / 29 cm | 25 / 60 | 0.8 / 2.2° | 3.8 / 4.9 | 9.0 | 53 MB | 0 |
-| | balanced | 28 / 35 cm | 111 / 240 | 0.9 / 1.7° | 3.5 / 5.6 | 10.8 | 46 MB | 0 |
-| | fast | 116 / 342 cm | 130 / 267 | 1.7 / 2.6° | 3.5 / 6.3 | 13.3 | 46 MB | 0 |
-| R2 | precise | 1.7 / 4.4 cm | 3.7 / 64 | 0.7 / 1.1° | 3.7 / 6.7 | 2.9 | 122 MB | 0 |
-| | balanced | 2.0 / 6.6 cm | 11 / 185 | 0.7 / 1.2° | 14.3 / 16.4 | 4.5 | 82 MB | 0 |
-| | fast | 2.6 / 12 cm | 12 / 343 | 1.0 / 13.6° | 12.7 / 14.9 | 5.5 | 100 MB | 2 |
-| R3 | precise | 1.1 / 2.3 cm | 5.5 / 32 | 0.5 / 0.9° | 8.6 / 16.4 | 2.9 | 125 MB | 0 |
-| | balanced | 1.5 / 3.3 cm | 12 / 112 | 0.5 / 0.8° | 11.6 / 22.0 | 4.2 | 89 MB | 0 |
-| | fast | 1.7 / 3.7 cm | 12 / 168 | 0.5 / 0.9° | 9.4 / 18.9 | 5.7 | 90 MB | 0 |
-| R4 | precise | 1.7 / 3.5 cm | 2.1 / 5.2 | 0.9 / 1.5° | 0.7 / 1.4 | 1.7 | 118 MB | 0 |
-| | balanced | 2.1 / 4.1 cm | 2.4 / 4.9 | 0.7 / 1.4° | 0.8 / 1.4 | 2.5 | 80 MB | 0 |
-| | fast | 2.0 / 3.8 cm | 2.4 / 4.8 | 0.7 / 1.4° | 0.8 / 1.4 | 3.5 | 82 MB | 0 |
-| R5a, R5b | precise | | | 6.7 / 13, 5.5 / 19° | | 2.7, 2.6 | 201 MB | 6, 10 |
-| | balanced | | | 10 / 13, 11 / 17° | | 3.5, 3.4 | 220 MB | 1, 0 |
-| | fast | | | 7.0 / 9.6, 5.5 / 15° | | 4.3, 4.4 | 142 MB | 4, 24 |
+| R1 | precise | 9 / 29 cm | 25 / 60 | 0.8 / 2.2° | 3.8 / 4.9 | 9.0 | 66 MB | 0 |
+| | balanced | 28 / 35 cm | 111 / 240 | 0.9 / 1.7° | 3.5 / 5.6 | 10.8 | 71 MB | 0 |
+| | fast | 116 / 342 cm | 130 / 267 | 1.7 / 2.6° | 3.5 / 6.3 | 13.3 | 68 MB | 0 |
+| R2 | precise | 1.7 / 4.4 cm | 3.7 / 64 | 0.7 / 1.1° | 3.7 / 6.7 | 2.9 | 159 MB | 0 |
+| | balanced | 2.0 / 6.6 cm | 11 / 185 | 0.7 / 1.2° | 14.3 / 16.4 | 4.5 | 119 MB | 0 |
+| | fast | 2.6 / 12 cm | 12 / 343 | 1.0 / 13.6° | 12.7 / 14.9 | 5.5 | 147 MB | 2 |
+| R3 | precise | 1.1 / 2.3 cm | 5.5 / 32 | 0.5 / 0.9° | 8.6 / 16.4 | 2.9 | 158 MB | 0 |
+| | balanced | 1.5 / 3.3 cm | 12 / 112 | 0.5 / 0.8° | 11.6 / 22.0 | 4.2 | 132 MB | 0 |
+| | fast | 1.7 / 3.7 cm | 12 / 168 | 0.5 / 0.9° | 9.4 / 18.9 | 5.7 | 126 MB | 0 |
+| R4 | precise | 1.7 / 3.5 cm | 2.1 / 5.2 | 0.9 / 1.5° | 0.7 / 1.4 | 1.7 | 154 MB | 0 |
+| | balanced | 2.1 / 4.1 cm | 2.4 / 4.9 | 0.7 / 1.4° | 0.8 / 1.4 | 2.5 | 127 MB | 0 |
+| | fast | 2.0 / 3.8 cm | 2.4 / 4.8 | 0.7 / 1.4° | 0.8 / 1.4 | 3.5 | 122 MB | 0 |
+| R5a, R5b | precise | | | 8.4 / 13, 5.6 / 18° | | 2.7, 2.7 | 199 MB | 6, 12 |
+| | balanced | | | 8.3 / 12, 8.4 / 12° | | 3.7, 3.6 | 181 MB | 1, 4 |
+| | fast | | | 9.5 / 14, 4.3 / 15° | | 4.6, 4.4 | 176 MB | 5, 23 |
 
 "Before" for R1 precise and fast is with the first point below already mended.
 
@@ -131,6 +140,8 @@ What was changed, the most effective first:
    It is now told only after the first `grace_m`.
 4. `weak.off_wall_m` 0.03 instead of 0.12, which was never reached. Where the way was right, 99 % of the values were below 0.02 in R2 to R4.
 5. Missing points count as a gap also when the motion data goes on. Before, 1 s without points was told as "lost" or not at all.
+6. **After a pause** of more than `new_part_after_s` the way up is found again during `level_s`, before the new map begins. Before, the map kept the way up from before the pause and was tilted
+   for good: by up to 9 to 15° in R2 to R4 with pauses of 1 to 12 s put in, now by at most 3.3°.
 
 What the warnings are worth, R1 to R4 with all three presets, 84 minutes. "Wrong" means that a piece of 3 m differs by more than 5 %, or a tilt of more than 4 degrees:
 
@@ -141,17 +152,20 @@ What the warnings are worth, R1 to R4 with all three presets, 84 minutes. "Wrong
 | `lost` | 2 | 0 | 0 |
 | `walls` | 1 | 0 | 4 |
 | `turn` | 0 | 0 | 6 |
+| `tilt` | 5 | 0 | 0 |
 | `direction`, `gap`, `clock` | 0 | 0 | 0 |
 
 - **A warning can be believed.** None came where the way agreed with the reference. With the cells of before, `walls` was right in 14 cases and wrong in one.
-- **Silence proves little.** Of 9 stretches where a piece of 3 m was off by more than 10 %, 4 were told. Errors of 5 to 10 % leave no trace in any value. In R5 the way was
-  tilted by more than 4 degrees in 59 to 86 % of the time, and something was told in 45 to 64 %.
+- **Silence proves little.** Of 9 stretches where a piece of 3 m was off by more than 10 %, 4 were told. Errors of 5 to 10 % leave no trace in any value.
 - Not separable by any limit tried: `matched_share` above 0.35 and `hold` above 0.045 bring false warnings before they find more. `turn_dps` 90 instead of 120: 3 of 27 false. These stay as they were.
-- **Not used yet: the way up.** The acceleration tells it without any map. More than 3 degrees between it and the way for 2 s was never wrong in R1 to R4, and it
-  shows the failures in R5 and in R2 (fast) for as long as they last. A check for it would be worth more than any other limit.
+- **`tilt` finds what the others miss.** Where the way was tilted by more than 4 degrees, it was told for 94 to 99 % of the time in R5 and R2 (fast); before there was this check, something was
+  told in 45 to 64 %. All 20 such times of 3 s or more were told. Such a tilt lasts for minutes: it ends by itself only when it is small. It says nothing about drift that stays level, as in R1.
+  Limits of 2.5 degrees bring false warnings (4 of 11), 3.5 or 4 find nothing better; averages over 5 or 12 s do the same as 8. The judge is the acceleration too, but over other
+  times; in R1 the comparison calculation confirms the tilt (2 to 4.5 degrees) as well.
 
 Faults put into R2, R3 and R4 (`play --fault`): gaps of 1 to 12 s, missing points or motion data, and clock jumps are told with the first chunk after them, or 0.3 to 0.4 s after the points stop; covered or
 blind after 1.6 s; nine of ten points missing after 1.6 s; turning 200 degrees per second faster after 0.4 s. All were told. Covering is told as `covered` and as `lost`.
+In the invented cave a tilt of 6 degrees is told, one of 2 degrees is not.
 
 Not known: other lidars and carriers, vegetation and open country, smooth passages (none was recorded; `direction` was only seen in R5), "Both", and speed and heat on a phone.
 

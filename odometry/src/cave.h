@@ -21,6 +21,7 @@ struct Fault
         Clock, // the lidar's clock is set
         Blind, // hardly any echo
         Shift, // the second round lies `length` metres higher than the first, as if the way had drifted
+        Tilt, // gravity turns by `length` degrees within 5 s, as a way that tilts would show it
     } kind = None;
     double begin = 0, length = 0; // s
 };
@@ -51,6 +52,7 @@ private:
     double clearance(const Eigen::Vector3d& p, double about) const;
     double distance(const Eigen::Vector3d& from, const Eigen::Vector3d& ray, double about) const;
     double rise(double b) const;
+    Eigen::Vector3d up(double t) const;
 
     float thin_;
     bool straight_, chamber_;

@@ -14,11 +14,11 @@ const char* const DEFAULTS = R"({
   "quality": "automatic",
   "presets": {
     "precise":  { "thin_m": 0.10, "grid_near_m": 0.15, "grid_far_m": 0.5, "repetitions": 30, "good_enough": 1e-5,
-                  "wide_points": 10000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
+                  "wide_from": 7800, "wide_points": 10000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
     "balanced": { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4,
-                  "wide_points": 6000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
+                  "wide_from": 7800, "wide_points": 6000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
     "fast":     { "thin_m": 0.20, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4,
-                  "wide_points": 3000, "wide_near_m": 1.0, "wide_far_m": 2.0 }
+                  "wide_from": 5000, "wide_points": 3000, "wide_near_m": 1.0, "wide_far_m": 2.0 }
   },
   "automatic": {
     "start": "balanced", "best": "precise",
@@ -27,9 +27,9 @@ const char* const DEFAULTS = R"({
   },
   "calculation": {
     "threads": 1, "time_limit_s": 0.25, "samples_per_chunk": 20, "points_least": 100, "near_m": 0.3, "far_m": 70,
-    "settle_s": 3, "rest_dps": 3, "gyro_error_most_dps": 20, "correct_gyro": true,
+    "settle_s": 3, "level_s": 2, "rest_dps": 3, "gyro_error_most_dps": 20, "correct_gyro": true,
     "map_radius_m": 40, "map_cells_most": 400000, "map_clean_every_m": 5, "recent_points": 1000000, "recent_grid_m": 0.05,
-    "wide_after_s": 1, "narrow_after_s": 2, "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
+    "wide_load": 0.9, "wide_after_s": 0.5, "narrow_after_s": 2, "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
     "move_sigma_m": 0.0005, "turn_sigma_deg": 0.01, "damping": 10, "tilt_gain": 0.5
   },
   "stream": { "retry_s": 1.5, "silent_s": 6, "waiting_most_s": 130, "linger_s": 120 },
@@ -54,6 +54,8 @@ const char* const DEFAULTS = R"({
     "walls":     { "on": true, "apart_m": 0.1, "apart_most_m": 1.5, "grid_m": 0.2, "not_seen_for_s": 30, "window_s": 6, "votes_least": 60,
                    "cells_most": 300000,
                    "min_s": 1, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": false, "notify": false },
+    "tilt":      { "on": true, "tilt_deg": 3, "window_s": 8,
+                   "min_s": 2, "clear_s": 2, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
     "methods":   { "on": true, "window_s": 15, "apart_m": 0.4, "apart_share": 0.05,
                    "min_s": 2, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": false, "notify": false },
     "behind":    { "on": true, "behind_s": 20,
@@ -73,13 +75,13 @@ const Limits LIMITS[] = {
     { "version", 1, 1 },
     // presets
     { "thin_m", 0.01, 1 }, { "grid_near_m", 0.05, 2 }, { "grid_far_m", 0.1, 5 }, { "repetitions", 1, 1000 }, { "good_enough", 1e-12, 1 },
-    { "wide_points", 1000, 1000000 }, { "wide_near_m", 0.05, 5 }, { "wide_far_m", 0.1, 10 }, { "wide_after_s", 0, 3600 }, { "narrow_after_s", 0, 3600 },
+    { "wide_from", 0, 1000000 }, { "wide_points", 1000, 1000000 }, { "wide_near_m", 0.05, 5 }, { "wide_far_m", 0.1, 10 }, { "wide_load", 0, 5 }, { "wide_after_s", 0, 3600 }, { "narrow_after_s", 0, 3600 },
     // automatic
     { "load_down", 0.05, 5 }, { "load_up", 0.01, 5 }, { "wait_down_s", 0.5, 600 }, { "wait_up_s", 1, 3600 }, { "wait_up_most_s", 1, 36000 },
     { "heat_down", 1, 7 }, { "heat_up", 0, 6 },
     // calculation
     { "threads", 1, 16 }, { "time_limit_s", 0.01, 10 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 5000 }, { "near_m", 0, 10 }, { "far_m", 1, 130 },
-    { "settle_s", 0, 60 }, { "rest_dps", 0, 100 }, { "gyro_error_most_dps", 0, 200 }, { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 },
+    { "settle_s", 0, 60 }, { "level_s", 0, 60 }, { "rest_dps", 0, 100 }, { "gyro_error_most_dps", 0, 200 }, { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 },
     { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 }, { "bridge_s", 0.05, 5 }, { "new_part_after_s", 0.1, 10 },
     { "new_part_unmatched_s", 0.1, 60 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 }, { "tilt_gain", 0, 10 },
     // stream, shown
@@ -88,7 +90,7 @@ const Limits LIMITS[] = {
     { "min_s", 0, 60 }, { "clear_s", 0, 60 }, { "repeat_s", 5, 3600 }, { "speed_mps", 0.5, 50 }, { "matched_share", 0, 1 }, { "off_wall_m", 0.01, 2 },
     { "grace_s", 0, 60 }, { "grace_m", 0, 20 }, { "hold", 0, 0.34 }, { "turn_dps", 10, 5000 }, { "near_share", 0, 1 }, { "empty_share", 0, 1 }, { "gap_s", 0.02, 60 },
     { "missed_packets", 1, 65535 }, { "jump_s", 5, 1e9 }, { "apart_m", 0.02, 100 }, { "apart_most_m", 0.1, 10 }, { "not_seen_for_s", 5, 600 },
-    { "window_s", 1, 300 }, { "votes_least", 5, 10000 }, { "cells_most", 1000, 2000000 }, { "apart_share", 0, 1 }, { "behind_s", 0.5, 600 },
+    { "window_s", 1, 300 }, { "votes_least", 5, 10000 }, { "cells_most", 1000, 2000000 }, { "apart_share", 0, 1 }, { "tilt_deg", 0.5, 90 }, { "behind_s", 0.5, 600 },
     // trial
     { "minutes", 0, 600 }, { "race_s", 0, 600 }, { "slice_s", 1, 60 },
 };
@@ -188,7 +190,7 @@ Preset Settings::preset(const std::string& name) const
 {
     const auto& p = all_.at("presets").at(name);
     return { p.at("thin_m"), p.at("grid_near_m"), p.at("grid_far_m"), static_cast<int>(p.at("repetitions").get<double>()), p.at("good_enough"),
-             static_cast<int>(p.at("wide_points").get<double>()), p.at("wide_near_m"), p.at("wide_far_m") };
+             static_cast<int>(p.at("wide_from").get<double>()), static_cast<int>(p.at("wide_points").get<double>()), p.at("wide_near_m"), p.at("wide_far_m") };
 }
 
 double Settings::finest_thinning() const

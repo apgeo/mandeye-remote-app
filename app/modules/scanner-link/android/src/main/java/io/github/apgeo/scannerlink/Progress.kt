@@ -199,6 +199,7 @@ fun afterwards(kind: String, text: String, began: Long, goesOn: Boolean): String
   val at = SimpleDateFormat("HH:mm", Locale.US).format(Date(began))
   return when (kind) {
     "lost" -> "Tracking was lost at $at" + if (goesOn) ", following again." else "."
+    "tilt" -> "The map was tilted at $at" + if (goesOn) ", now it is level again. What was mapped meanwhile may be wrong." else "."
     "stopped" -> "The phone stopped calculating the way at $at" + if (goesOn) ", it goes on again." else "."
     else -> "At $at: $text" + if (goesOn) " It is over." else ""
   }
