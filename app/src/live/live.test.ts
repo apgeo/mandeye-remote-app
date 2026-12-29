@@ -184,5 +184,5 @@ test('messages of large maps: number, points far from the origin, thinning', () 
     assert.deepEqual([begin.map, begin.points, points.count, points.place, thin.step], [0x80000001, 7, 1, [40000, -20000, 0], 2]);
     assert.equal(new Int16Array(points.points.buffer, points.points.byteOffset)[0], -7);
   }
-  for (const bad of [message('MPX2'), message('MPS1', Buffer.alloc(8)), message('MPM2', Buffer.alloc(8)), message('MPM2', Buffer.alloc(16))]) assert.throws(() => [...mapReader().push(bad)], /Wrong size/);
+  for (const bad of [message('MPX2'), message('MPS1', Buffer.alloc(8)), message('MPS1', Buffer.from([32, 0, 0, 0])), message('MPM2', Buffer.alloc(8)), message('MPM2', Buffer.alloc(16))]) assert.throws(() => [...mapReader().push(bad)], /Wrong (size|step)/);
 });

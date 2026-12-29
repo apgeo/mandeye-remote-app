@@ -157,6 +157,10 @@ class MapTilesTest {
     for (i in 0..5000) way.add(i.toFloat(), 0f, 0f, i / 100f)
     assertTrue("${way.steps}", way.steps in 41..100)
     assertEquals(20f, way.walkedTo(2000f, 300f, 50f)!!, 1f)
+    val back = Way(10_000) // in and out again, a little nearer to the wall on the way back
+    for (i in 0..20_000 step 10) back.add(i.toFloat(), 0f, 0f, i / 100f)
+    for (i in 20_000 downTo 0 step 10) back.add(i.toFloat(), 15f, 0f, 400 - i / 100f)
+    assertEquals(50f, back.walkedTo(5000f, 200f, 0f)!!, 0.2f)
     way.clear()
     assertNull(way.walkedTo(0f, 0f, 0f))
     way.add(0f, 0f, 0f, 0f)

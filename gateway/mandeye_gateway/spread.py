@@ -21,3 +21,9 @@ def thin(message, step):
     place = np.frombuffer(message, "<i4", 3, 8) if head == 20 else 0
     points = points[rank(points[:, :3] + place) < 256 >> step]
     return message[:4] + struct.pack("<I", head - 8 + 8 * len(points)) + message[8:head] + points.tobytes()
+
+
+def thin_all(messages, step):
+    """One after the other in the same list, so that the old and the new map are not both in memory"""
+    for i, message in enumerate(messages):
+        messages[i] = thin(message, step)

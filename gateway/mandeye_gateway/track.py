@@ -62,7 +62,7 @@ class Tracker:
         self.marked = np.zeros(3)
         self.shown = np.zeros(256, int)  # by rank
         self.step = 0
-        self.seen = np.zeros(1 << 25, bool)  # 32 MB; a few points in a hundred are wrongly taken as already shown
+        self.seen = np.zeros(1 << 25, np.uint8)  # 0 or rank + 1; 32 MB; a few points in a hundred are wrongly taken as already shown
         self.lost_until = 0
         self.fresh()
         write(b"MPX1" + struct.pack("<I", 0))
@@ -134,9 +134,9 @@ class Tracker:
         cell = cm >> CELL_BITS
         key = (cell[:, 0] * 73856093 ^ cell[:, 1] * 19349669 ^ cell[:, 2] * 83492791) & (len(self.seen) - 1)
         key, first = np.unique(key, return_index=True)
-        new = ~self.seen[key]
-        self.seen[key[new]] = True
+        new = self.seen[key] == 0
         cm, ranks = cm[first[new]], ranks[first[new]]
+        self.seen[key[new]] = np.minimum(ranks, 254) + 1
         self.shown += np.bincount(ranks, minlength=256)
         near = (np.abs(cm) < REACH).all(axis=1)
         self.send(b"MPM1", b"", cm[near])
@@ -146,6 +146,8 @@ class Tracker:
             self.send(b"MPM2", struct.pack("<3i", *place), far[(places == place).all(axis=1)] - place)
         while self.shown[:256 >> self.step].sum() > self.most and self.step < 8:
             self.step += 1
+            for part in np.split(self.seen, 32):  # their places in the table are free again
+                part[part > 256 >> self.step] = 0
             self.write(b"MPS1" + struct.pack("<II", 4, self.step))
 
     def send(self, kind, place, cm):

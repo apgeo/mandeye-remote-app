@@ -134,6 +134,10 @@ test('the way has room for any length, and tells the metres walked', () => {
   for (let i = 0; i <= 5000; i++) way.add(i, 0, 0, i / 100);
   assert.ok(way.steps > 40 && way.steps <= 100, `${way.steps}`);
   assert.ok(Math.abs(way.walkedTo([2000, 300, 50])! - 20) < 1, `${way.walkedTo([2000, 300, 50])}`);
+  const back = new Way(10_000); // in and out again, a little nearer to the wall on the way back
+  for (let i = 0; i <= 20_000; i += 10) back.add(i, 0, 0, i / 100);
+  for (let i = 20_000; i >= 0; i -= 10) back.add(i, 15, 0, 400 - i / 100);
+  assert.ok(Math.abs(back.walkedTo([5000, 200, 0])! - 50) < 0.2, `${back.walkedTo([5000, 200, 0])}`);
   way.clear();
   assert.equal(way.walkedTo([0, 0, 0]), null);
   way.add(0, 0, 0, 0);

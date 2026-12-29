@@ -76,7 +76,11 @@ export const mapReader = () => new MessageReader<MapMessage>(8,
     if (kind === 'MPM1') return { kind: 'points', count: body.length / POINT_BYTES, points: body };
     const b = new DataView(body.buffer);
     if (kind === 'MPX2') return { kind: 'new', map: b.getUint32(0, true), points: b.getUint32(4, true) };
-    if (kind === 'MPS1') return { kind: 'thin', step: b.getUint32(0, true) };
+    if (kind === 'MPS1') {
+      const step = b.getUint32(0, true);
+      if (step > 8) throw new Error(`Wrong step: ${step}`);
+      return { kind: 'thin', step };
+    }
     if (kind === 'MPM2') return { kind: 'points', count: (body.length - 12) / POINT_BYTES, points: body.subarray(12), place: [0, 4, 8].map((i) => b.getInt32(i, true)) };
     const [px, py, pz, x, y, z, w, walked] = Array.from({ length: 8 }, (_unused, i) => b.getFloat32(16 + 4 * i, true));
     return {

@@ -1,6 +1,7 @@
 import asyncio
 import struct
 import sys
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -104,6 +105,14 @@ class Trajectory(unittest.TestCase):
         per_100_m = np.histogram(points[:, 0], 9, (0, 90_000))[0]
         self.assertLess(per_100_m.max(), 1.3 * per_100_m.min(), per_100_m)
 
+    def test_points_given_up_leave_room_for_new_ones(self):
+        """What the map no longer has must not hide other places of the same number in the table"""
+        self.tracker = Tracker(self.out.append, most=20_000)
+        for part in np.array_split(np.random.default_rng(2).uniform((0, 0, 0), (900, 2, 2), (300_000, 3)), 60):
+            self.tracker.show(part)
+        self.assertGreater(self.tracker.step, 1)
+        self.assertLess(np.count_nonzero(self.tracker.seen), 20_000)
+
     def test_quaternion_is_that_of_the_matrix(self):
         for axis, angle in (((1, 0, 0), 0.4), ((0, 0, 1), -2.9), ((0.6, 0, 0.8), 1.7)):
             k = np.cross(np.eye(3), np.array(axis))
@@ -141,8 +150,7 @@ class Trajectory(unittest.TestCase):
                 await asyncio.sleep(0.02)
             m.remove(first)
             await m.add(second, False)
-            self.assertEqual(second.qsize(), 1)
-            data, got = second.get_nowait(), []
+            data, got = b"".join(second.get_nowait() for _ in range(second.qsize())), []
             while data:
                 size = 8 + struct.unpack_from("<I", data, 4)[0]
                 got.append(data[:size])
@@ -201,6 +209,58 @@ class Trajectory(unittest.TestCase):
             await m.end()
 
         asyncio.run(asyncio.wait_for(main(), 20))
+
+    def test_a_large_map_is_not_copied_for_every_phone_nor_when_it_is_thinned(self):
+        async def main():
+            m = live.Map()
+            m.command = (sys.executable, "-c", "import time;time.sleep(9)")
+            await m.add(live.Backlog(), False, True)
+            rng = np.random.default_rng(3)
+            for _ in range(80):  # 32 MB
+                points = np.zeros((50_000, 4), "<i2")
+                points[:, :3] = rng.integers(-30000, 30000, (50_000, 3))
+                m.points.append(b"MPM1" + struct.pack("<I", 400_000) + points.tobytes())
+            del points
+            tracemalloc.start()
+            phones = [live.Backlog() for _ in range(3)]
+            for phone in phones:
+                await m.add(phone, False, True)
+            opened = tracemalloc.get_traced_memory()[1]
+            tracemalloc.reset_peak()
+            del phones, phone
+            for other in [q for q in m.watchers]:
+                m.remove(other)
+            m.child.kill()
+            reader = asyncio.StreamReader()
+            reader.feed_data(b"MPS1" + struct.pack("<II", 4, 1))
+            reader.feed_eof()
+            await m.read(mock.Mock(stdout=reader))
+            thinned = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            size = sum(map(len, m.points))
+            self.assertTrue(15e6 < size < 17e6, size)
+            self.assertLess(opened, 2e6)
+            self.assertLess(thinned, size + 8e6)
+            await m.end()
+
+        with self.assertLogs(level="WARNING"):
+            asyncio.run(asyncio.wait_for(main(), 20))
+
+    def test_what_is_new_while_the_map_is_loaded_does_not_cut_the_phone_off(self):
+        """Only what a phone has not fetched since then counts, and by its size"""
+        queue = live.Backlog()
+        for _ in range(10):
+            queue.put_nowait(bytes(8_000_000))
+        queue.settle()
+        for _ in range(9000):  # a quarter of an hour
+            queue.put_nowait(bytes(56))
+        self.assertFalse(queue.too_long())
+        for _ in range(10):
+            queue.get_nowait()
+        self.assertFalse(queue.too_long())
+        while not queue.too_long():
+            queue.put_nowait(bytes(1_000_000))
+        self.assertLess(queue.qsize(), 9100)
 
     def test_slow_phone_gets_all_of_a_large_map(self):
         """The time limit is for a piece: the whole map takes several times as long here."""

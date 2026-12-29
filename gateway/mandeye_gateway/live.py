@@ -44,6 +44,7 @@ FRAME_S = 0.05
 RATES = (1_000, 200_000)
 KEEP_S = 7200  # the phone may be in a pocket for a long time
 PIECE, PIECE_S = 1 << 18, 10  # bytes written at once and the time for them, because a large map may take a minute
+LARGE, BEHIND = 100_000, 24_000_000  # bytes: messages of points that are not joined any more; how far a phone may be behind
 
 
 def _filter():
@@ -197,13 +198,45 @@ class Live:
 
 
 def joined(messages):
-    """The same points in as few messages as possible"""
+    """The same points in fewer messages. Large ones stay as they are: together they may be 32 MB, too much to have twice."""
     bodies = {}
     for m in messages:
+        if len(m) >= LARGE:
+            continue
         head = 8 if m[:4] == b"MPM1" else 20
         bodies.setdefault((m[:4], m[8:head]), []).append(m[head:])
-    return [kind + struct.pack("<I", len(place) + len(part)) + place + part for (kind, place), found in bodies.items()
-            for body in [b"".join(found)] for i in range(0, len(body), 400_000) if (part := body[i:i + 400_000])]
+    return [m for m in messages if len(m) >= LARGE] + [
+        kind + struct.pack("<I", len(place) + len(part)) + place + part for (kind, place), found in bodies.items()
+        for body in [b"".join(found)] for i in range(0, len(body), 400_000) if (part := body[i:i + 400_000])]
+
+
+class Backlog(asyncio.Queue):
+    """What a phone has still to fetch. Nothing may be left out, so one that falls too far behind is cut off and starts again."""
+
+    def __init__(self):
+        super().__init__()
+        self.bytes = self.first = 0
+
+    def put_nowait(self, message):
+        self.bytes += size(message)
+        super().put_nowait(message)
+
+    def get_nowait(self):
+        message = super().get_nowait()
+        self.bytes -= size(message)
+        self.first = max(0, self.first - size(message))
+        return message
+
+    def settle(self):
+        """What is in it now, the map so far, does not count: a slow WiFi may need minutes for it."""
+        self.first = self.bytes
+
+    def too_long(self):
+        return self.bytes - self.first > BEHIND
+
+
+def size(message):
+    return len(message or b"") + 100
 
 
 class Map:
@@ -241,7 +274,8 @@ class Map:
         else:
             points = [m for m in self.points if m[:4] == b"MPM1"]
             begin = b"MPX1" + bytes(4)
-        queue.put_nowait(b"".join((begin, *self.path, *points, self.pose)))  # in one piece, however long the way was
+        for message in (begin + b"".join(self.path), *points, self.pose):  # the points are the same for every phone, not a copy
+            queue.put_nowait(message)
         self.watchers[queue] = large
 
     def remove(self, queue):
@@ -260,9 +294,8 @@ class Map:
                         self.points = joined(self.points)
                         self.join_at = len(self.points) + 600
                 elif head[:4] == b"MPS1":
-                    from .spread import thin  # needs numpy
-                    self.points = await asyncio.to_thread(lambda old, step: joined([thin(m, step) for m in old]), self.points, message[8])
-                    self.join_at = len(self.points) + 600
+                    from .spread import thin_all  # needs numpy
+                    await asyncio.to_thread(thin_all, self.points, message[8])
                     self.step = message
                 elif head[:4] == b"MPP1":
                     if not self.path or abs(struct.unpack_from("<Q", message, 8)[0] - struct.unpack_from("<Q", self.path[-1], 8)[0]) >= 1_000_000_000:
@@ -343,11 +376,12 @@ def build(live, token, limits=configuration.Chunks(), most=configuration.Map.poi
     async def follow(request):
         response = web.StreamResponse(headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
         await response.prepare(request)
-        queue = asyncio.Queue()  # nothing may be left out here; a phone that is too slow is cut off and starts again
+        queue = Backlog()
         streams.add(asyncio.current_task())
         try:
             await tracked.add(queue, request.query.get("new") == "1", request.query.get("large") == "1")
-            while (message := await queue.get()) is not None and queue.qsize() < 5000:
+            queue.settle()
+            while (message := await queue.get()) is not None and not queue.too_long():
                 for i in range(0, len(message), PIECE):
                     await asyncio.wait_for(response.write(message[i:i + PIECE]), PIECE_S)
         except (ConnectionError, asyncio.TimeoutError):

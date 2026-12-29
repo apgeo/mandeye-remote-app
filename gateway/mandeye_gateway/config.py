@@ -93,6 +93,8 @@ def load(path) -> Config:
         raise ValueError("status_polling must be auto, always or never")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", config.notes.folder) or FOLDER.match(config.notes.folder):
         raise ValueError("[notes] folder must be a simple name, and not that of a recording")
+    if not 100_000 <= config.map.points_most <= 8_000_000:
+        raise ValueError("[map] points_most must be from 100000 to 8000000")
     if set(config.notes.formats) - set(FORMATS):
         raise ValueError(f"[notes] formats must be from: {', '.join(FORMATS)}")
     return config

@@ -128,7 +128,7 @@ class LinkTest {
     assertEquals(listOf(40000, -20000, 0), far.place.toList())
     val tiles = Tiles(100).apply { add(far.points, far.place) }
     assertEquals(listOf(39993, -19998, 0), List(3) { tiles.all.values.single().at(0, it) })
-    for (bad in listOf(message("MPX2", 1), message("MPS1", 1, 2), message("MPM2", 1, 2), message("MPM2", 1, 2, 3, 4), message("MPM1", 1), message("XXXX")))
+    for (bad in listOf(message("MPX2", 1), message("MPS1", 1, 2), message("MPS1", 32), message("MPS1", -1), message("MPM2", 1, 2), message("MPM2", 1, 2, 3, 4), message("MPM1", 1), message("XXXX")))
       org.junit.Assert.assertThrows(java.io.IOException::class.java) { read(bad) }
   }
 }

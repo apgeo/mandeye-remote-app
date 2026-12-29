@@ -259,12 +259,17 @@ export class Way {
 
   /** Metres walked until the scanner was next to this place for the first time; null without a way. */
   walkedTo(place: readonly number[]): number | null {
-    let [best, walked]: [number, number | null] = [Infinity, null];
-    for (let i = 0; i < 4 * this.steps; i += 4) {
-      const off = Math.hypot(place[0] - this.data[i], place[1] - this.data[i + 1], place[2] - this.data[i + 2]);
-      if (off < best) [best, walked] = [off, this.data[i + 3]];
+    const off = (i: number) => Math.hypot(place[0] - this.data[4 * i], place[1] - this.data[4 * i + 1], place[2] - this.data[4 * i + 2]);
+    let near = Infinity;
+    for (let i = 0; i < this.steps; i++) near = Math.min(near, off(i));
+    near += 100; // the way back may lead by a little nearer
+    let best = -1;
+    for (let i = 0; i < this.steps; i++) {
+      if (off(i) > near) {
+        if (best >= 0) break;
+      } else if (best < 0 || off(i) < off(best)) best = i;
     }
-    return walked;
+    return best < 0 ? null : this.data[4 * best + 3];
   }
 
   clear() {

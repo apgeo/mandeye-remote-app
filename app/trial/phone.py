@@ -573,6 +573,16 @@ def refused(s):
     wait("Access refused", 30)
 
 
+def diagnose(s):
+    """After a failure: does the scanner answer the PC and the phone, and what does the link say?"""
+    dev = [os.environ["ADB"], "-s", os.environ["SERIAL"]]
+    port = s.url.rsplit(":", 1)[1]
+    for what, c in (("scanner", ["curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code} after %{time_total} s", "-H", f"X-Mandeye-Token: {TOKEN}", f"{s.url}/v1/status"]),
+                    ("from the phone", dev + ["shell", f"toybox nc -w 3 -z 10.0.2.2 {port}; echo $?"]), ("link", dev + ["logcat", "-d", "-t", "30", "scanner-link:*", "*:S"])):
+        r = subprocess.run(c, capture_output=True, text=True, timeout=30)
+        print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
+
+
 TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
@@ -601,6 +611,7 @@ if __name__ == "__main__":
             failed = True
             shot(f"failed-{name}")
             print(f"FAIL {name}: {type(e).__name__} {e}", flush=True)
+            diagnose(s)
         finally:
             subprocess.run(["docker", "rm", "-f", s.name], capture_output=True)
     sys.exit(failed)

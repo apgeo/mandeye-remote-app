@@ -44,7 +44,7 @@ sealed class MapMessage {
         }
         "MPS1" -> {
           if (size != 4) throw IOException("Wrong size: $size")
-          Thin(b.getInt(0))
+          Thin(b.getInt(0).also { if (it !in 0..8) throw IOException("Wrong step: $it") })
         }
         "MPP1" -> {
           if (size != 48) throw IOException("Wrong size: $size")

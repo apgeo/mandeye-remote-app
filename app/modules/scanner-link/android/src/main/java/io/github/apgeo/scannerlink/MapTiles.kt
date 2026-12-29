@@ -342,7 +342,12 @@ class Way(private val capacity: Int) {
   }
 
   /** Metres walked until the scanner was next to this place for the first time; null without a way. */
-  fun walkedTo(x: Float, y: Float, z: Float): Float? = (0 until steps).minByOrNull { off(it, x, y, z) }?.let { data.get(4 * it + 3) }
+  fun walkedTo(x: Float, y: Float, z: Float): Float? {
+    val near = ((0 until steps).minOfOrNull { off(it, x, y, z) } ?: return null) + 100 // the way back may lead by a little nearer
+    val first = (0 until steps).first { off(it, x, y, z) <= near }
+    val passed = (first until steps).firstOrNull { off(it, x, y, z) > near } ?: steps
+    return data.get(4 * (first until passed).minByOrNull { off(it, x, y, z) }!! + 3)
+  }
 
   fun clear() {
     steps = 0

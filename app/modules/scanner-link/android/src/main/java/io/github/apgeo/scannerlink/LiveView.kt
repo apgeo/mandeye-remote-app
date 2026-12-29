@@ -320,11 +320,12 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
         tell("connecting")
         val state = try {
           val target = Link.target ?: throw IOException("Not connected")
-          val new = begin.also { begin = false }
+          val new = begin
           val path = if (map) "/v1/map?large=1" + (if (new) "&new=1" else "") else "/v1/live?points_per_second=$pointsPerSecond"
           val c = Link.open(target.copy(url = LiveMessage.address(target.url)), "GET", path, if (map) 6000 else 3000)
           connection = c
           if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
+          if (new && running) begin = false // only now: without a link the wish would be forgotten
           val input = DataInputStream(BufferedInputStream(c.inputStream, 1 shl 16))
           if (map) follow(input) else show(input)
           "connecting"
@@ -353,6 +354,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
       var complete = true
       while (running) {
         val message = MapMessage.read(input)
+        if (!running) return // another one has begun; these points are not of its map
         renderer.add(message)
         when (message) {
           is MapMessage.New -> { all = message.points; got = 0; pose = null }
