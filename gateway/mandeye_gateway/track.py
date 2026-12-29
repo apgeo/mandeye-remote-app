@@ -21,13 +21,13 @@ import numpy as np
 from rko_lio import rko_lio_pybind as rko  # its Python part would need many more packages
 
 from .live import FORMATS, IMU_PORT, PACKET, capture, split
+from .spread import CELL_BITS, rank
 
 G = 9.80665
 SCAN_NS = 100_000_000
 POINTS_PER_SCAN = 3000    # more does not make it better, see research/odometry.py
 NEAR, FAR = 0.2, 60.0
 GRID = 0.3                # of the map that new scans are compared with
-CELL_BITS = 3             # of the points sent to the phone: one for every 8 x 8 x 8 cm
 MAX_SHOWN = 4_000_000     # then every second point is given up
 REACH, PLACES = 32000, 20000  # cm: how far from its place a point can be, and the distance between two places
 GAP_NS = 1_500_000_000    # after a longer time without points the place is a guess
@@ -47,23 +47,6 @@ def quaternion(m):
     x, y, z = (math.copysign(math.sqrt(max(0.0, 1 + 2 * m[i, i] - np.trace(m))) / 2, d)
                for i, d in enumerate((m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1])))
     return x, y, z, w
-
-
-def rank(cm):
-    """0 to 255 for each point (rows of x, y, z in cm), the same for a whole cell. The apps calculate the same: live/tiles.ts, MapTiles.kt"""
-    x, y, z = ((cm[:, i].astype(np.int64) >> CELL_BITS).astype(np.uint32) for i in range(3))
-    h = x * np.uint32(73856093) ^ y * np.uint32(19349669) ^ z * np.uint32(83492791)
-    h = (h ^ h >> np.uint32(15)) * np.uint32(0x2C1B3C6D)
-    return (h ^ h >> np.uint32(12)) & np.uint32(255)
-
-
-def thin(message, step):
-    """A message with points, without those that the map no longer has"""
-    head = 8 if message[:4] == b"MPM1" else 20
-    points = np.frombuffer(message, "<i2", offset=head).reshape(-1, 4)
-    place = np.frombuffer(message, "<i4", 3, 8) if head == 20 else 0
-    points = points[rank(points[:, :3] + place) < 256 >> step]
-    return message[:4] + struct.pack("<I", head - 8 + 8 * len(points)) + message[8:head] + points.tobytes()
 
 
 class Tracker:

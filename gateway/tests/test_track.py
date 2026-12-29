@@ -8,7 +8,7 @@ import aiohttp
 import numpy as np
 from aiohttp import web
 
-from mandeye_gateway import live, track
+from mandeye_gateway import live, spread, track
 from mandeye_gateway.track import FOLLOWING, LOST, Packets, Tracker
 from test_live import udp
 
@@ -79,8 +79,8 @@ class Trajectory(unittest.TestCase):
 
     def test_rank_is_that_of_the_apps(self):  # the same numbers in tiles.test.ts and MapTilesTest.kt
         places = [[0, 0, 0], [8, 0, 0], [7, 7, 7], [-1, -1, -1], [100, -250, 30], [31999, -32000, 5], [123456, -98765, 4321]]
-        self.assertEqual(track.rank(np.array(places)).tolist(), RANKS)
-        many = track.rank(np.random.default_rng(1).integers(-30000, 30000, (100_000, 3)))
+        self.assertEqual(spread.rank(np.array(places)).tolist(), RANKS)
+        many = spread.rank(np.random.default_rng(1).integers(-30000, 30000, (100_000, 3)))
         self.assertLess(np.abs(np.bincount(many, minlength=256) - 390).max(), 120)
 
     def test_points_far_from_the_origin_are_sent(self):
@@ -98,7 +98,7 @@ class Trajectory(unittest.TestCase):
         steps = [m[8] for m in self.out if m[:4] == b"MPS1"]
         self.assertEqual(steps, list(range(1, len(steps) + 1)))
         self.assertGreater(len(steps), 1)
-        self.out = [track.thin(m, steps[-1]) for m in self.out if m[:3] == b"MPM"]
+        self.out = [spread.thin(m, steps[-1]) for m in self.out if m[:3] == b"MPM"]
         points = self.points()
         self.assertTrue(9_000 < len(points) <= 20_000, len(points))
         per_100_m = np.histogram(points[:, 0], 9, (0, 90_000))[0]

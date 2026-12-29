@@ -251,7 +251,7 @@ class Map:
                         self.points = joined(self.points)
                         self.join_at = len(self.points) + 600
                 elif head[:4] == b"MPS1":
-                    from .track import thin
+                    from .spread import thin  # needs numpy
                     self.points = await asyncio.to_thread(lambda old, step: joined([thin(m, step) for m in old]), self.points, message[8])
                     self.join_at = len(self.points) + 600
                     self.step = message
