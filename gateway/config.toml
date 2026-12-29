@@ -15,6 +15,7 @@ recordings = "/media/usb"
 recordings_must_be_mounted = true           # without the stick, this folder is on the SD card
 throttled_file = ""                         # default: ask vcgencmd
 temperature_file = "/sys/class/thermal/thermal_zone0/temp"
+power_off_file = "/run/mandeye-gateway/power-off"  # asks the service mandeye-poweroff to switch the scanner off; "": not from the app
 
 [limits]                                    # first guesses, to be adjusted with the real scanner
 no_new_file_s = 15.0                        # the controller saves a file every 5 s
@@ -38,3 +39,9 @@ max_problems = 200
 keep_s = 120.0                              # how long a WiFi gap may last without losing data
 keep_mb = 64.0                              # at most; the live view may use 400 MB together with the calculation on the scanner
 linger_s = 300.0                            # how long to go on collecting when no phone listens
+
+[copies]                                    # copying recordings to a phone; they always stay on the stick
+allowed = true
+while_recording = false                     # it takes time from the stick and from the WiFi
+most_mb_per_s = 0.0                         # 0: as fast as it goes
+at_once = 2                                 # files sent at the same time, to all phones together

@@ -1,0 +1,10 @@
+[Unit]
+Description=MANDEYE switched off from the app
+# The gateway has no rights of its own. It has saved everything and made the file; this is all that follows from it.
+
+[Service]
+Type=oneshot
+ExecStart=/bin/rm -f /run/mandeye-gateway/power-off
+# so that the answer still reaches the phone
+ExecStart=/bin/sleep 2
+ExecStart=/bin/systemctl --no-block poweroff

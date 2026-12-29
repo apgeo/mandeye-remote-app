@@ -36,20 +36,25 @@ scenario() {  # NAME STEP... ; "reboot" is a step
   tar c -C / bundle ctl | ssh_ 'tar x -C /root'
   ssh_ 'sh /root/inside.sh place'
   for step in "$@"; do
-    if [ "$step" = reboot ]; then
+    if [ "$step" = gone ]; then
+      for _ in $(seq 60); do [ -f $dir/pid ] || break; sleep 1; done
+      [ ! -f $dir/pid ] || { say "FAIL: still running a minute after it was switched off"; code=1; break; }
+      echo "  ok: the scanner is off"
+    elif [ "$step" = reboot ]; then
       before=$(ssh_ cat /proc/sys/kernel/random/boot_id); ssh_ reboot || true; sleep 3; answer
       ssh_ "timeout 90 systemctl is-system-running --wait" >/dev/null || true; answer  # the network may still change while it starts
       [ "$before" != "$(ssh_ cat /proc/sys/kernel/random/boot_id)" ] || { say "FAIL: no reboot"; code=1; break; }
     else r=0; ssh_ "sh /root/inside.sh $step" || r=$?; [ $r = 0 ] || { say "FAIL: $name, $step ($r; 255: connection lost)"; code=1; break; }; fi
   done
-  off; rm -f $dir/run.qcow2; return $code
+  [ ! -f $dir/pid ] || off
+  rm -f $dir/run.qcow2; return $code
 }
 n=0; jobs=
 start() {  # every scenario on its own virtual scanner, all at the same time
   n=$((n + 1)); (dir=/run/t/$n; port=$((2222 + n)); mkdir -p $dir; scenario "$@") > $n.log 2>&1 & jobs="$jobs $!"
 }
 start "new access point" reboot old_works refuses replace own_works reboot own_works replug own_works again own_works uninstall old_works reboot old_works same
-start "5 GHz does not work" reboot no_5ghz replace own_works
+start "5 GHz does not work, switched off from the app" reboot no_5ghz replace own_works app_switches_off gone
 start "new access point does not work" reboot broken replace_fails kept_works uninstall old_works same
 start "keep the old access point" reboot keep kept_works uninstall old_works same
 code=0; for j in $jobs; do wait $j || code=1; done

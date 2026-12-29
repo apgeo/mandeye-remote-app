@@ -1,12 +1,13 @@
 // A scanner that exists only in the app, to try it without hardware.
 import type { ScannerLink, Snapshot, SurveyList } from './link.ts';
-import type { Command, CommandResult, Details, NewMark, State, Status, Survey } from './view.ts';
+import type { Command, CommandResult, Details, Info, LinkState, NewMark, State, Status, Survey } from './view.ts';
 
 const STILL_S = 35;
 
 export class DemoScanner implements ScannerLink {
   private state: State = 'idle';
   private since = Date.now();
+  private offAt = 0;
   private list: Survey[] = [];
   private listeners = new Set<(s: Snapshot) => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -14,7 +15,7 @@ export class DemoScanner implements ScannerLink {
   watch(listener: (s: Snapshot) => void) {
     this.listeners.add(listener);
     this.timer ??= setInterval(() => this.tick(), 1000);
-    listener({ link: 'online', status: this.status() });
+    listener({ link: this.link(), status: this.status() });
     return () => {
       this.listeners.delete(listener);
       if (!this.listeners.size) this.stop();
@@ -35,7 +36,7 @@ export class DemoScanner implements ScannerLink {
   }
 
   private tell() {
-    const s: Snapshot = { link: 'online', status: this.status() };
+    const s: Snapshot = { link: this.link(), status: this.status() };
     this.listeners.forEach((l) => l(s));
   }
 
@@ -85,6 +86,19 @@ export class DemoScanner implements ScannerLink {
         interrupted: false, files: 0, bytes: 0, segments: [] });
       this.go(command === 'still' ? 'still_countdown' : 'recording');
     }
+    return { result: 'accepted', state: this.state, reason: null, message: null };
+  }
+
+  /** Two seconds after switching off it is silent, and after a minute somebody has switched it on again. */
+  private link = (): LinkState => (Date.now() - this.offAt > 2000 && Date.now() - this.offAt < 60_000 ? 'lost' : 'online');
+
+  async info(): Promise<Info> {
+    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['power-off'] };
+  }
+
+  async powerOff(): Promise<CommandResult> {
+    if (this.state !== 'idle') return { result: 'rejected', state: this.state, reason: 'not_idle', message: 'The scanner is still recording or saving. Stop first.' };
+    this.offAt = Date.now();
     return { result: 'accepted', state: this.state, reason: null, message: null };
   }
 

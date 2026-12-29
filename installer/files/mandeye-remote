@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
@@ -12,12 +12,20 @@ case ${1:-} in
       off) systemctl disable --now mandeye-live.service;;
       *) echo "live on or live off?" >&2; exit 2;;
     esac;;
+  poweroff)  # may the app switch the scanner off?
+    case ${2:-} in
+      on) systemctl enable --now mandeye-poweroff.path;;
+      off) systemctl disable --now mandeye-poweroff.path;;
+      *) echo "poweroff on or poweroff off?" >&2; exit 2;;
+    esac;;
   uninstall)
     trap '' HUP PIPE  # go on when the terminal is gone, because it came over the WiFi that is switched off here
     if [ -f "$state/old/services" ] && [ ! -f "$state/kept" ]; then
       echo "The access point that was there before comes back now." 2>/dev/null || true
       /etc/mandeye-remote/wifi-switch old > /tmp/mandeye-remote-wifi.log 2>&1 || true
     fi
+    systemctl disable --now mandeye-poweroff.path 2>/dev/null || true
+    rm -f /etc/systemd/system/mandeye-poweroff.path /etc/systemd/system/mandeye-poweroff.service
     for s in mandeye-live mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do
       systemctl disable --now $s.service 2>/dev/null || true
       rm -f "/etc/systemd/system/$s.service"

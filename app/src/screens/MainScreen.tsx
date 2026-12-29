@@ -3,23 +3,26 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import type { Book } from '../book.ts';
 import type { ScannerLink, Snapshot } from '../link.ts';
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
-import { ALERT_TEXT, type Command, type Details, duration, mainView, minutes, rejection } from '../view.ts';
+import { ALERT_TEXT, type Command, type Details, duration, mainView, minutes, offView, rejection } from '../view.ts';
 import { checklist, nextName, type Workflow } from '../workflow.ts';
 import type { Drafts } from './DetailsForm.tsx';
 import { Checklist } from './Checklist.tsx';
 import { Marks } from './Marks.tsx';
 import { type Remembered, StartForm } from './StartForm.tsx';
 import { Summary } from './Summary.tsx';
+import { SwitchOff } from './SwitchOff.tsx';
 
 export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
   link: ScannerLink | null; now: Snapshot; seenAt: number; book: Book; workflow: Workflow; remembered: Remembered; onRemember: (r: Remembered) => void;
-  drafts: Drafts; checking: boolean; finished: string | null; onFinished: (id: null) => void; onDetails: (key: string) => void; // finished: id of the recording that has just ended
+  drafts: Drafts; checking: boolean; finished: string | null; onFinished: (id: null) => void; onDetails: (key: string) => void;
+  canOff: boolean; offAt: number | null; onOff: (at: number | null) => void; // finished: id of the recording that has just ended
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [, redraw] = useState(0);
   const { status } = now;
-  const view = mainView(now.link, status, Platform.OS === 'web');
+  const off = p.offAt === null ? null : offView((Date.now() - p.offAt) / 1000, now.link, workflow.offS);
+  const view = off ?? mainView(now.link, status, Platform.OS === 'web');
   const recording = status?.recording ?? null;
   const current = recording?.survey_id ?? null;
 
@@ -27,6 +30,11 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
     const timer = setInterval(() => redraw((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const over = p.offAt !== null && !off;
+  useEffect(() => {
+    if (over) p.onOff(null);
+  }, [over]);
 
   const run = async (command: Command, details?: Details) => {
     if (!link) return;
@@ -67,14 +75,14 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
         {recording?.survey_name && <Text style={[m.hint, { color: tone.text }]}>{recording.survey_name}</Text>}
         {view.hint && <Text testID="hint" style={[m.hint, { color: tone.text }]}>{view.hint}</Text>}
         {view.stale && <Text style={[m.hint, { color: tone.text }]}>Last contact {duration(since)} ago</Text>}
-        {!view.stale && status?.state === 'idle' && now.link === 'online' && (
+        {!off && !view.stale && status?.state === 'idle' && now.link === 'online' && (
           <Text testID="safe" style={[m.hint, { color: tone.text }]}>
             {status.safe_to_power_off ? 'Safe to switch off' : 'Not yet safe to switch off'}
           </Text>
         )}
       </View>
 
-      {!view.stale && status?.alerts.map((a) => {
+      {!off && !view.stale && status?.alerts.map((a) => {
         const t = TONE[a.severity === 'critical' ? 'bad' : 'warning'];
         const text = ALERT_TEXT[a.code] ?? { text: a.message, advice: '' };
         return (
@@ -87,7 +95,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
 
       {message && <Text testID="message" style={[s.text, m.message]}>{message}</Text>}
 
-      {view.can.stop || status?.state === 'recording' ? (
+      {off ? null : view.can.stop || status?.state === 'recording' ? (
         <>
           <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
           {recording && current && (
@@ -109,7 +117,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
         </>
       )}
 
-      {status && (
+      {status && !off && (
         <Card>
           {recording && <Row name="Files saved" value={recording.files?.toLocaleString() ?? '–'} />}
           {recording && <Row name="Points" value={recording.points ? `${(recording.points / 1e6).toFixed(1)} million` : '–'} />}
@@ -120,6 +128,9 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
           ))}
           <Row name="Computer" value={status.system.cpu_temp_c == null ? '–' : `${Math.round(status.system.cpu_temp_c)} °C`} />
         </Card>
+      )}
+      {p.canOff && link && !off && now.link === 'online' && status && !['recording', 'saving', 'still_countdown', 'still_recording'].includes(status.state) && (
+        <SwitchOff link={link} onOff={() => p.onOff(Date.now())} />
       )}
     </>
   );

@@ -3,9 +3,11 @@ import asyncio
 import hmac
 import json
 import math
+import os
 import pathlib
 import re
 import socket
+import time
 
 from aiohttp import web
 
@@ -13,6 +15,7 @@ IP_FREEBIND = 15  # allows listening before the access point has its address
 LENGTHS = {"name": 100, "project": 100, "team": 200, "note": 4000}
 MAX_KIND, MAX_TEXT, MAX_TIME = 40, 500, 40
 TOKEN = "mandeye_token"
+PIECE = 256 * 1024
 WEB = pathlib.Path(__file__).parent.parent / "web"  # made by app/build-web.sh
 
 
@@ -164,6 +167,61 @@ def build(service, token, page=WEB):
             return error(400, "too_many", "This survey has no room for more marks.")
         return changed(survey)
 
+    async def files(request):
+        found = await service.files(request.match_info["id"])
+        if found is None:
+            return error(404, "not_found", "There is no such survey.")
+        return web.json_response({"bytes": sum(found.values()), "files": [{"path": p, "bytes": n} for p, n in found.items()]})
+
+    async def file(request):
+        refused = service.copy_refused()
+        if refused:
+            return error(409, *refused)
+        limits = service.config.copies
+        if service.copies >= limits.at_once:
+            return error(503, "busy", "Other files are being copied.")
+        service.copies += 1
+        source = response = None
+        try:
+            source = await service.open_file(request.match_info["id"], request.match_info["path"])
+            if source is None:
+                return error(404, "not_found", "There is no such file any more.")
+            size = os.fstat(source.fileno()).st_size
+            begin = re.fullmatch(r"bytes=(\d{1,15})-", request.headers.get("Range", ""))
+            begin = int(begin[1]) if begin else 0
+            if begin > size:
+                return error(416, "bad_range", "The file is shorter.")
+            response = web.StreamResponse(status=206 if begin else 200, headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
+            response.content_length = size - begin
+            if begin:
+                response.headers["Content-Range"] = f"bytes {begin}-{size - 1}/{size}"
+            await response.prepare(request)
+            started, at = time.monotonic(), begin
+            while at < size:
+                piece = await asyncio.wait_for(asyncio.to_thread(os.pread, source.fileno(), min(PIECE, size - at), at), 20)
+                if not piece or service.copy_refused():  # the recording comes first; the phone goes on later from here
+                    request.transport.abort()
+                    break
+                await asyncio.wait_for(response.write(piece), 20)
+                at += len(piece)
+                if limits.most_mb_per_s > 0:
+                    await asyncio.sleep(max(0, (at - begin) / 1e6 / limits.most_mb_per_s - (time.monotonic() - started)))
+            return response
+        except (ConnectionError, asyncio.TimeoutError):
+            if response is None:
+                return error(503, "disk_silent", "The USB stick does not answer.")
+            if request.transport:
+                request.transport.abort()
+            return response
+        finally:
+            service.copies -= 1
+            if source:
+                source.close()
+
+    async def power_off(request):
+        body = await _body(request)
+        return web.json_response(await asyncio.shield(service.power_off(body.get("anyway") is True)))
+
     async def unmark(request):
         return changed(await service.unmark(request.match_info["id"], request.match_info["mark"]))
 
@@ -171,9 +229,12 @@ def build(service, token, page=WEB):
     app.router.add_get("/v1/status", status)
     for name in ("start", "stop", "still"):
         app.router.add_post(f"/v1/recording/{name}", command(name))
+    app.router.add_post("/v1/power/off", power_off)
     app.router.add_get("/v1/events", events)
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", describe)
+    app.router.add_get("/v1/surveys/{id}/files", files)
+    app.router.add_get("/v1/surveys/{id}/files/{path:[^/]+/[^/]+}", file)
     app.router.add_put("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", mark)
     app.router.add_delete("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", unmark)
     _add_page(app, page)

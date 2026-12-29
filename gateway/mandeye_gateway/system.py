@@ -2,6 +2,7 @@
 import ctypes
 import os
 import subprocess
+import time
 
 _libc = ctypes.CDLL(None, use_errno=True)
 
@@ -50,3 +51,19 @@ def flush(path):
         return _libc.syncfs(fd) == 0
     finally:
         os.close(fd)
+
+
+def power_off(path, wait_s=5.0):
+    """Asks the service mandeye-poweroff to switch the computer off, because this one has no right to. @return False if it did not react"""
+    try:
+        with open(path, "w"):
+            pass
+        end = time.monotonic() + wait_s
+        while os.path.exists(path):
+            if time.monotonic() > end:
+                os.unlink(path)  # nobody may find it later
+                return False
+            time.sleep(0.05)
+        return True
+    except OSError:
+        return False

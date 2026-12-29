@@ -343,6 +343,111 @@ def other_tabs(s):
     return f"shown after {t} s; minutes left {before} -> {after} while silent"
 
 
+def gateway(s, signal):
+    subprocess.run(["docker", "exec", s.name, "pkill", f"-{signal}", "-f", "mandeye_gateway --config"], check=True)
+
+
+def switch_off(s):
+    tap("Switch the scanner off")
+    wait("somebody must switch it on by hand", 5)
+    tap("Switch off now")
+    wait("Do not cut the power yet", 15)
+    shot("off-waiting")
+    wait("Switched off", 40)
+    shot("off")
+    assert subprocess.run(["docker", "ps", "-q", "-f", f"name={s.name}"], capture_output=True, text=True).stdout == "", "the scanner still runs"
+    assert all(channel != "critical" for channel, *_ in notices()), notices()
+
+
+def two_scanners(s):
+    """The second one is added by its code, both stay in the list, and leaving one that records needs a second press."""
+    port = two_ports()
+    other = Scanner("app-second", sys.argv[1], DISK_MB=2500, GATEWAY_PORT=port)
+    other.url = f"http://127.0.0.1:{port}"
+    first = s.url.replace("127.0.0.1", "10.0.2.2")
+    try:
+        other.state("recording", 45)
+        adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url=http://10.0.2.2:{port}&token={TOKEN}&name=Blue' {APP}")
+        wait("Recording", 30)
+        tap("Settings")
+        wait("Blue, in use", 5)
+        shot("two-scanners")
+        tap("use-scanner")
+        wait("Blue is recording", 5)
+        tap("stay")
+        adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url={first}&token={TOKEN}&name=scanner' {APP}")
+        wait("Blue is recording", 10)  # a code from outside the app asks as well
+        tap("stay")
+        tap("use-scanner")
+        tap("leave")
+        wait("Ready", 30)
+        tap("Settings")
+        wait("scanner, in use", 5)
+        adb("shell", "am", "force-stop", APP)
+        adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+        wait("Ready", 40)
+        tap("Settings")
+        wait("Blue", 5)
+        assert other.status()["state"] == "recording"
+    finally:
+        subprocess.run(["docker", "rm", "-f", other.name], capture_output=True)
+
+
+def copy_files(s):
+    """At 1 MB per second: the link breaks, a recording comes in between, the app is ended. In the end every byte is there."""
+    write("name", "Hall 1")
+    tap("Start")
+    wait("Recording", 10)
+    time.sleep(42)
+    tap("Stop")
+    wait("Hall 1 finished", 20)
+    wait("All files saved, no problems noticed", 25)
+    survey = s.call("GET", "/v1/surveys")["surveys"][0]
+    tap("summary-details")
+    tap("copy-start")
+    wait("Copying", 15)
+    time.sleep(3)
+    shot("copying")
+    gateway(s, "STOP")
+    wait("Waiting for the link", 45)
+    gateway(s, "CONT")
+    wait("Copying", 40)
+    s.command("start")
+    wait("only while nothing is being recorded", 15)
+    s.command("stop")
+    wait("Copying", 40)
+    adb("shell", "am", "force-stop", APP)
+    folder = adb("shell", "ls -t /sdcard/Download/MANDEYE").splitlines()[0].strip()
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("Ready", 40)
+    tap("Surveys")
+    tap("Hall 1, details")
+    wait("Stopped at", 10)
+    tap("copy-start")
+    wait("Copied:", 90)
+    shot("copied")
+
+    def sums(text):
+        return {line.split(None, 1)[1].removeprefix("./"): line.split()[0] for line in text.splitlines() if line.strip()}
+
+    here = sums(adb("shell", f"cd '/sdcard/Download/MANDEYE/{folder}' && find . -type f -exec sha256sum {{}} +"))
+    listed = s.call("GET", f"/v1/surveys/{survey['id']}/files")
+    there = sums(subprocess.run(["docker", "exec", "-w", "/data", s.name, "sha256sum", *sorted(f["path"] for f in listed["files"])],
+                                capture_output=True, text=True, check=True).stdout)
+    assert here == there and len(there) > 10, (len(here), len(there), set(here) ^ set(there))
+    adb("shell", f"rm '/sdcard/Download/MANDEYE/{folder}/{min(there)}'")
+    tap("Back to the list")
+    tap("Hall 1, details")
+    wait("not on the phone any more", 10)
+    tap("copy-start")
+    wait("Copied:", 30)
+    tap("copy-remove")
+    tap("copy-remove-yes")
+    wait("Copied:", 10, gone=True)
+    assert folder not in adb("shell", "ls /sdcard/Download/MANDEYE"), "something is left on the phone"
+    return f"{len(there)} files, {listed['bytes'] / 1e6:.0f} MB, all equal"
+
+
 def refused(s):
     adb("shell", "pm", "clear", APP)
     adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
@@ -351,7 +456,7 @@ def refused(s):
     wait("Access refused", 30)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, follow, stopped, link_loss, locked, alerts, other_tabs, refused)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, follow, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -363,6 +468,8 @@ if __name__ == "__main__":
         port, start, more = two_ports(), time.time(), {}
         if name in ("follow", "stopped"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
+        if name == "copy_files":
+            more = {"COPY_MB_PER_S": 1.0}
         s = Scanner(f"app-{name.replace('_', '-')}", ctl, DISK_MB=2500, GATEWAY_PORT=port, **more)
         s.url = f"http://127.0.0.1:{port}"
         try:

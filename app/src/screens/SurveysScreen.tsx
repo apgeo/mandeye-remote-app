@@ -8,13 +8,13 @@ import { verdict, when } from '../workflow.ts';
 import type { Drafts } from './DetailsForm.tsx';
 import { SurveyDetails } from './SurveyDetails.tsx';
 
-/** @param open key of the survey whose details are shown */
-export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online: boolean; refresh: () => void; drafts: Drafts; open: string | null; onOpen: (key: string | null) => void }) {
+/** @param open key of the survey whose details are shown. copy: the scanner lets its files be copied. copyWait: minutes without a link. several: more than one scanner is known */
+export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online: boolean; refresh: () => void; copy: boolean; copyWait: number; several: boolean; drafts: Drafts; open: string | null; onOpen: (key: string | null) => void }) {
   const [search, setSearch] = useState('');
   const { book, online } = p;
   const pages = book.pages();
   const open = pages.find((x) => x.key === p.open);
-  if (open) return <SurveyDetails key={open.key} page={open} book={book} link={p.link} online={online} drafts={p.drafts} onBack={() => p.onOpen(null)} />;
+  if (open) return <SurveyDetails key={open.key} page={open} book={book} link={p.link} online={online} copy={p.copy} copyWait={p.copyWait} drafts={p.drafts} onBack={() => p.onOpen(null)} />;
 
   const words = search.trim().toLowerCase();
   const found = pages.filter(({ survey: x }) => !words || [x.name, x.project, x.team, x.note, ...x.marks.flatMap((m) => [m.kind, m.text])].some((t) => t?.toLowerCase().includes(words)));
@@ -33,19 +33,19 @@ export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online:
       {online && <Button label="Refresh" onPress={p.refresh} />}
       {(!online || !!others.length) && <Text style={s.heading}>{online ? 'Earlier, kept on the phone' : 'Kept on the phone'}</Text>}
       {!online && !others.length && <Text style={s.dim}>Surveys appear here after the first connection with the scanner.</Text>}
-      {others.map((x) => <Entry key={x.key} page={x} onPress={() => p.onOpen(x.key)} />)}
+      {others.map((x) => <Entry key={x.key} page={x} from={p.several ? x.scanner : ''} onPress={() => p.onOpen(x.key)} />)}
     </>
   );
 }
 
-function Entry({ page: { survey, waiting }, onPress }: { page: Page; onPress: () => void }) {
+function Entry({ page: { survey, waiting }, from, onPress }: { page: Page; from?: string; onPress: () => void }) {
   const v = verdict(survey);
   return (
     <Pressable testID={`survey-${survey.id}`} accessibilityRole="button" accessibilityLabel={`${survey.name ?? 'Unnamed survey'}, details`} onPress={onPress}>
       <Card>
         <Text style={s.heading}>{survey.name ?? 'Unnamed'}</Text>
         <Text style={s.dim}>
-          {survey.project ? `${survey.project}\n` : ''}{when(survey)}{'\n'}
+          {survey.project ? `${survey.project}\n` : ''}{when(survey)}{from ? `, ${from}` : ''}{'\n'}
           {survey.kind === 'still' ? 'Still scan' : 'Recording'}{survey.active ? ', running' : `, ${duration(survey.duration_s)}`}
           {`, ${survey.files} files, ${size(survey.bytes)}`}
           {survey.marks.length ? `, ${survey.marks.length} ${survey.marks.length === 1 ? 'mark' : 'marks'}` : ''}{waiting ? ` (${waiting} not sent)` : ''}

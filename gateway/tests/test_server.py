@@ -67,6 +67,23 @@ class Server(unittest.IsolatedAsyncioTestCase):
         async with self.http.post(self.url + "/", headers=none) as r:
             self.assertEqual(r.status, 401)
 
+    async def test_stop_right_after_start(self):
+        real, refused = self.service.controller.command, []
+
+        async def refuses_while_starting(name):
+            if name == "stop" and len(refused) < 3:
+                refused.append(name)
+                return self.answer
+            return await real(name)
+
+        self.service.controller.command = refuses_while_starting
+        for self.answer in (False, None):  # a controller that tells, and one that does not
+            refused.clear()
+            self.assertEqual((await self.call("POST", "/v1/recording/start", "CommandResult"))["result"], "accepted")
+            self.assertEqual((await self.call("POST", "/v1/recording/stop", "CommandResult"))["result"], "accepted")
+            self.assertEqual(len(refused), 3)
+            await asyncio.sleep(2.5)
+
     async def test_recording_with_events_and_failure(self):
         await self.call("GET", "/v1/info", "Info")
         events, streaming = [], asyncio.Event()

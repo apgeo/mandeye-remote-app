@@ -13,7 +13,7 @@ export class Refused extends Error {
   }
 }
 
-export function calls(send: Send): Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark'> {
+export function calls(send: Send): Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark' | 'info' | 'powerOff'> {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const answer = await send(method, path, body === undefined ? null : JSON.stringify(body));
     let data: any = null;
@@ -32,5 +32,7 @@ export function calls(send: Send): Pick<ScannerLink, 'command' | 'surveys' | 'de
     describe: (id, details) => request('PUT', `/v1/surveys/${encodeURIComponent(id)}`, details),
     mark: (survey, id, mark) => request('PUT', `/v1/surveys/${encodeURIComponent(survey)}/marks/${id}`, mark),
     unmark: (survey, id) => request('DELETE', `/v1/surveys/${encodeURIComponent(survey)}/marks/${id}`),
+    info: () => request('GET', '/v1/info'),
+    powerOff: (anyway) => request('POST', '/v1/power/off', { anyway }),
   };
 }

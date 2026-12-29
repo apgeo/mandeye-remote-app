@@ -38,6 +38,14 @@ object Link {
 
   @Volatile var listener: ((event: String, value: String) -> Unit)? = null
 
+  /** Nothing may be asked from, or told about, the scanner before once another one is chosen. The service starts a moment later. */
+  fun leave(next: Target) {
+    if (target == null || target == next) return
+    target = null
+    setStatus(null)
+    setState("connecting")
+  }
+
   fun setState(value: String) {
     if (state == value) return
     state = value

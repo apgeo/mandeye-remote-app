@@ -37,6 +37,14 @@ class Chunks:
 
 
 @dataclass
+class Copies:
+    allowed: bool = True
+    while_recording: bool = False
+    most_mb_per_s: float = 0.0
+    at_once: int = 2
+
+
+@dataclass
 class Config:
     token: str = ""
     listen_address: str = "10.55.0.1"
@@ -49,9 +57,11 @@ class Config:
     recordings_must_be_mounted: bool = True
     throttled_file: str = ""
     temperature_file: str = "/sys/class/thermal/thermal_zone0/temp"
+    power_off_file: str = "/run/mandeye-gateway/power-off"
     limits: Limits = field(default_factory=Limits)
     notes: Notes = field(default_factory=Notes)
     chunks: Chunks = field(default_factory=Chunks)
+    copies: Copies = field(default_factory=Copies)
 
 
 def _build(cls, values, where):
@@ -68,6 +78,7 @@ def load(path) -> Config:
     values["limits"] = _build(Limits, values.get("limits", {}), "[limits]")
     values["notes"] = _build(Notes, values.get("notes", {}), "[notes]")
     values["chunks"] = _build(Chunks, values.get("chunks", {}), "[chunks]")
+    values["copies"] = _build(Copies, values.get("copies", {}), "[copies]")
     config = _build(Config, values, str(path))
     if len(config.token) < 16:
         raise ValueError("token is missing or shorter than 16 characters")

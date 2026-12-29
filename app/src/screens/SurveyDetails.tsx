@@ -7,10 +7,11 @@ import { share } from '../share'; // without extension: share.web.ts takes its p
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
 import { duration, type Mark, size } from '../view.ts';
 import { followedRows, markLine, notesText, problemText, verdict, when } from '../workflow.ts';
+import { CopyCard } from './CopyCard.tsx';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
 /** Everything about one survey. Readable without the scanner; only changing the texts needs it. */
-export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; drafts: Drafts; onBack: () => void }) {
+export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; copy: boolean; copyWait: number; drafts: Drafts; onBack: () => void }) {
   const { survey, here } = p.page;
   const form = p.drafts.get(p.page.key) as Filled | undefined; // none: nothing changed yet
   const [message, setMessage] = useState<string | null>(null);
@@ -56,6 +57,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
         {!!survey.notes_files?.length && <Text style={s.dim}>Notes on the stick: {survey.notes_files.join(', ')}</Text>}
         {followedRows(followed, survey).map((r) => <Row key={r.name} {...r} />)}
       </Card>
+      <CopyCard page={p.page} can={can && p.copy} waitMinutes={p.copyWait} />
       {picture && <Image testID="picture" accessibilityLabel="Picture of the map" source={{ uri: picture }} style={d.picture} resizeMode="contain" />}
 
       {!!survey.problems.length && (

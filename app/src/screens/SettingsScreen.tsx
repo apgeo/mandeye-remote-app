@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 import { Connect } from '../Connect'; // without extension: Connect.web.tsx takes its place in a browser
 import type { Connection } from '../connect.ts';
-import { Button, Card, Row, s } from '../ui.tsx';
+import { Button, Card, s } from '../ui.tsx';
+import type { Info } from '../view.ts';
 import type { Workflow } from '../workflow.ts';
 import { OdometrySettings } from './OdometrySettings.tsx';
+import { Scanners } from './Scanners.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
 
 export type Mode = { kind: 'none' } | { kind: 'demo' } | { kind: 'scanner'; connection: Connection };
@@ -12,26 +15,34 @@ const WAITS = [30, 60, 180];
 export function SettingsScreen(p: {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
   workflow: Workflow; onWorkflow: (w: Workflow) => void;
+  scanners: Connection[]; info: Info | null; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
+  asked: Mode | null; onAsk: (m: Mode | null) => void; // a change that waits for a second press
 }) {
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
+  const { asked, onAsk } = p;
+  const change = (mode: Mode) => (scanner && p.busy ? onAsk(mode) : p.onMode(mode));
   return (
     <>
       <Text style={s.heading}>Scanner</Text>
-      {scanner && (
+      {asked && scanner && (
         <Card>
-          <Row name="Name" value={scanner.name} />
-          <Row name="Address" value={scanner.url.replace(/^https?:\/\//, '')} />
-          {scanner.ssid && <Row name="WiFi" value={scanner.ssid} />}
-          <Button testID="disconnect" label="Disconnect" onPress={() => p.onMode({ kind: 'none' })} />
+          <Text style={s.heading}>{scanner.name} is recording</Text>
+          <Text style={s.text}>It goes on recording, but this phone will no longer warn you if something goes wrong there.</Text>
+          <View style={s.buttons}>
+            <Button testID="stay" tone="active" label="Stay connected" onPress={() => onAsk(null)} />
+            <Button testID="leave" tone="bad" label={asked.kind === 'scanner' ? `Change to ${asked.connection.name}` : 'Disconnect anyway'} onPress={() => { onAsk(null); p.onMode(asked); }} />
+          </View>
         </Card>
       )}
+      <Scanners list={p.scanners} used={scanner} info={p.info} onRename={p.onRename} onRemove={p.onRemove}
+        onUse={(connection) => change(connection ? { kind: 'scanner', connection } : { kind: 'none' })} />
       {p.mode.kind === 'demo' && (
         <Card>
           <Text style={s.text}>Demo: a made-up scanner in this app. Nothing is recorded.</Text>
           <Button label="End demo" onPress={() => p.onMode({ kind: 'none' })} />
         </Card>
       )}
-      <Connect onConnection={(connection) => p.onMode({ kind: 'scanner', connection })} />
+      <Connect onConnection={(connection) => change({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
 
       <WorkflowSettings value={p.workflow} onChange={p.onWorkflow} />

@@ -1,6 +1,7 @@
 """Joins controller, health rules and survey list, once per second."""
 import asyncio
 import logging
+import os
 import time
 from datetime import datetime, timezone
 
@@ -8,11 +9,13 @@ from . import API_VERSION, __version__, system
 from .health import Monitor
 from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
-from .surveys import Store, Tracker
+from .surveys import Store, Tracker, inside
 
 log = logging.getLogger("mandeye_gateway")
 TICK_S = 1.0
 DISK_TIMEOUT_S = 5.0
+FLUSH_TIMEOUT_S = 60.0
+SWITCHING_OFF_S = 60.0  # after this, it has not worked
 REJECTED = {
     "starting": ("starting", "The scanner is still starting."),
     "lidar_error": ("lidar_error", "The lidar does not work."),
@@ -37,6 +40,9 @@ class Service:
         self._disk_call = None
         self._disk = (None, None, None)
         self._recording_files = None  # (first file seen, files, points)
+        self._listed = (None, {})  # survey and its files, for copying
+        self.copies = 0  # files that are being sent
+        self._off_at = None
         self._alerts = []  # as of the tick before
         self._sent = (None, 0.0)
         self._task = None
@@ -136,7 +142,8 @@ class Service:
         return {"api": API_VERSION, "gateway_version": __version__, "name": self.config.scanner_name, "demo": False,
                 "controller": {"version": c.get("version"), "hash": c.get("hash"), "hardware": c.get("hardware"),
                                "lidar_sdk": None},
-                "features": self.controller.features}
+                "features": self.controller.features,
+                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("power-off", self._can_power_off())) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -173,6 +180,8 @@ class Service:
     async def command(self, name, details=None, phone_time=None):
         async with self._command_lock:
             state = self.sample.state
+            if self._off_at is not None and time.monotonic() - self._off_at < SWITCHING_OFF_S:
+                return self._result("switching_off", "The scanner is being switched off.")
             if state in REJECTED:
                 return self._result(*REJECTED[state])
             if name == "stop" and state != "recording":
@@ -183,20 +192,95 @@ class Service:
                 self.tracker.expect(details or {}, phone_time, time.monotonic())
             try:
                 accepted = await self.controller.command(name)
+                deadline = time.monotonic() + 5
+                while (accepted is not False or name == "stop") and time.monotonic() < deadline:
+                    await self.tick()
+                    if self.sample.state in PROOF[name]:
+                        if name != "stop":
+                            self.monitor.command_accepted()
+                        return self._result()
+                    await asyncio.sleep(0.2)
+                    if name == "stop" and self.sample.state == "recording":
+                        await self.controller.command(name)  # the controller refuses it while a recording is just starting
             except Exception as e:  # any failure here means: not known to be carried out
                 log.warning("command %s failed: %r", name, e)
-                accepted = False
-            deadline = time.monotonic() + 5
-            while accepted is not False and time.monotonic() < deadline:
-                await self.tick()
-                if self.sample.state in PROOF[name]:
-                    if name != "stop":
-                        self.monitor.command_accepted()
-                    return self._result()
-                await asyncio.sleep(0.2)
             self.tracker.forget()
             await self.tick()
             return self._result("no_reaction", "The scanner did not react to the command.")
+
+    def _can_power_off(self):
+        path = self.config.power_off_file
+        return bool(path) and os.path.isdir(os.path.dirname(path))
+
+    async def power_off(self, anyway=False):
+        """anyway: also when it is not known whether everything is saved. Never while something is being recorded."""
+        async with self._command_lock:
+            if not self._can_power_off():
+                return self._result("not_possible", "This scanner cannot be switched off from the app.")
+            await self.tick()
+            state = self.sample.state
+            if is_busy(state):
+                return self._result("not_idle", "The scanner is still recording or saving. Stop first.")
+            if not anyway and state in ("starting", "offline"):
+                return self._result(*REJECTED[state])
+            if not anyway and self.copies:
+                return self._result("copying", "Files are being copied to a phone.")
+            if self.sample.writable is not False:
+                try:
+                    saved = await asyncio.wait_for(asyncio.to_thread(system.flush, self.config.recordings), FLUSH_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    saved = False
+                if not saved and not anyway:
+                    return self._result("not_saved", "The USB stick did not confirm that everything is written.")
+                await self.tick()  # that took a while, and the scanner has buttons of its own
+                if is_busy(self.sample.state):
+                    return self._result("not_idle", "A recording was started meanwhile. Stop first.")
+            if not await asyncio.to_thread(system.power_off, self.config.power_off_file):
+                return self._result("no_reaction", "The scanner did not react to the command.")
+            log.info("switching off, asked by the app")
+            self._off_at = time.monotonic()
+            return self._result()
+
+    # --- copying recordings -----------------------------------------------------------------------------------------
+
+    def copy_refused(self):
+        """@return why no file may be sent now, or None. Asked again and again while one is being sent"""
+        if not self.config.copies.allowed:
+            return "not_allowed", "Copying is switched off on this scanner."
+        if not self.config.copies.while_recording and (is_busy(self.sample.state) or self.sample.state == "starting" or self.tracker.active):  # silent while recording: it may still go on
+            return "recording", "Files are copied only while nothing is being recorded."
+        return None
+
+    async def files(self, survey_id):
+        """@return {path: bytes}, or None if there is no such survey"""
+        found = await self._on_disk_or_wait(self.tracker.files, survey_id)
+        self._listed = (survey_id, found or {})
+        return found
+
+    async def open_file(self, survey_id, path):
+        """Only what is in the list of the survey can be asked for. @return an open file, or None"""
+        if self._listed[0] != survey_id:
+            await self.files(survey_id)
+        size = self._listed[1].get(path)
+        if size is None:
+            return None
+
+        def look():
+            if not inside(self.config.recordings, path):
+                return None
+            try:
+                f = open(os.open(os.path.join(self.config.recordings, path), os.O_RDONLY | os.O_NOFOLLOW), "rb", buffering=0)
+            except OSError:
+                return None
+            if os.fstat(f.fileno()).st_size == size:
+                return f
+            f.close()  # another stick with the same folder
+            return None
+
+        file = await asyncio.wait_for(asyncio.to_thread(look), DISK_TIMEOUT_S)
+        if file is None:
+            self._listed = (None, {})
+        return file
 
     async def surveys(self):
         return await self._on_disk_or_wait(self.tracker.list, self.sample.writable)
