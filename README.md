@@ -13,6 +13,7 @@ Browser     ──WiFi──────┘ also serves the web version of the a
 | `api/openapi.yaml` | The interface between app and gateway; everything else follows it |
 | `app/` | Android app (React Native, Expo). `modules/scanner-link` is the Kotlin service that owns the connection. Files ending in `.web.ts(x)` replace their namesakes in a browser |
 | `gateway/` | Python service on the scanner: health rules, commands, survey names. `live.py` and `track.py`, a separate process, are the live view and the map |
+| `odometry/` | The way and map calculated on the phone, see [docs/live-odometry.md](docs/live-odometry.md) |
 | `research/` | Comparison of trajectory programs |
 | `installer/` | Offline installation on the scanner |
 | `simulator/` | The real controller in a container with a simulated Livox lidar and switchable faults |

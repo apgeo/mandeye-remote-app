@@ -14,9 +14,12 @@ class ScannerLinkModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("ScannerLink")
-    Events("onLink", "onStatus")
+    Events("onLink", "onStatus", "onOdometryEvent", "onTrial")
 
-    OnCreate { Link.listener = { event, value -> sendEvent(event, mapOf("value" to value)) } }
+    OnCreate {
+      Odometry.prepare(context)
+      Link.listener = { event, value -> sendEvent(event, mapOf("value" to value)) }
+    }
     OnDestroy { Link.listener = null }
 
     /** What is known right now, for a screen that has just opened. */
@@ -31,6 +34,24 @@ class ScannerLinkModule : Module() {
       context.getSharedPreferences(LinkService.PREFS, Context.MODE_PRIVATE).edit().clear().apply()
       context.stopService(Intent(context, LinkService::class.java))
     }
+
+    // The way and the map, calculated on this phone. Texts are JSON, see src/odometry.ts.
+    Function("odometry") { Odometry.state() }
+    Function("odometrySettings") { mapOf("changes" to Odometry.changes(), "all" to Odometry.settings.toString()) }
+    Function("changeOdometry") { changes: String ->
+      try {
+        Odometry.change(changes)
+      } catch (e: IllegalArgumentException) {
+        throw CodedException("ERR_SETTINGS", e.message ?: "Wrong settings", e)
+      }
+    }
+    Function("odometryEvents") { Odometry.events() }
+    Function("odometryRecording") { survey: String -> Odometry.recording(survey) }
+    Function("trial") { TrialService.state(context) }
+    Function("startTrial") {
+      ContextCompat.startForegroundService(context, Intent(context, TrialService::class.java).putExtra(TrialService.CHANGES, Odometry.changes()))
+    }
+    Function("stopTrial") { TrialService.stop() }
 
     View(LiveView::class) {
       Events("onInfo", "onPicture")

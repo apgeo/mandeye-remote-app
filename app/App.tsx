@@ -5,6 +5,7 @@ import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 // Without extension: in a browser link.web.ts and opened.web.ts take the place of these two.
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
+import { OdometryBanner } from './src/OdometryMessages.tsx';
 import { onOpened, opened } from './src/opened';
 import type { Filled } from './src/screens/DetailsForm.tsx';
 import { LiveScreen } from './src/screens/LiveScreen.tsx';
@@ -118,6 +119,7 @@ export default function App() {
               <Text style={a.criticalMore}>Tap for details</Text>
             </Pressable>
           )}
+          <OdometryBanner />
           {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
             recording={recording && current ? { page: book.running(current), at: () => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000) } : null}
             onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">

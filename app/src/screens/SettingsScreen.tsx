@@ -3,6 +3,7 @@ import { Connect } from '../Connect'; // without extension: Connect.web.tsx take
 import type { Connection } from '../connect.ts';
 import { Button, Card, Row, s } from '../ui.tsx';
 import type { Workflow } from '../workflow.ts';
+import { OdometrySettings } from './OdometrySettings.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
 
 export type Mode = { kind: 'none' } | { kind: 'demo' } | { kind: 'scanner'; connection: Connection };
@@ -34,6 +35,8 @@ export function SettingsScreen(p: {
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
 
       <WorkflowSettings value={p.workflow} onChange={p.onWorkflow} />
+
+      <OdometrySettings />
 
       <Text style={s.heading}>Alerts</Text>
       {Platform.OS === 'web'
