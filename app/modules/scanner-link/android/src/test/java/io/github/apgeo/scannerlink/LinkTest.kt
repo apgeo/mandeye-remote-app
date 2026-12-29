@@ -108,13 +108,27 @@ class LinkTest {
     for (v in listOf(1f, 2f, 3f, 0f, 0f, half, half, 9.5f)) b.putFloat(v)
     b.put("MPM1".toByteArray()).putInt(8).putShort(-100).putShort(7).putShort(8).putShort(255)
     val input = java.io.DataInputStream(b.array().inputStream())
-    assertEquals(MapMessage.New, MapMessage.read(input))
+    assertEquals(MapMessage.New(null), MapMessage.read(input))
     val pose = MapMessage.read(input) as MapMessage.Pose
     assertEquals(listOf(3, 2), listOf(pose.status, pose.breaks))
     assertEquals(9.5f, pose.walked, 0f)
     org.junit.Assert.assertArrayEquals(floatArrayOf(0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 1f, 2f, 3f, 1f), pose.pose, 1e-6f)
     val points = MapMessage.read(input) as MapMessage.Points
-    assertEquals(1, points.count)
-    assertEquals((-100).toShort(), points.points.getShort(0))
+    assertEquals(8, points.points.capacity())
+    assertEquals(-100, points.points.order(java.nio.ByteOrder.LITTLE_ENDIAN).getShort(0).toInt())
+  }
+
+  @Test fun `messages of large maps are read, and wrong sizes refused`() {
+    fun message(kind: String, vararg body: Int) = java.nio.ByteBuffer.allocate(8 + 4 * body.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      .put(kind.toByteArray()).putInt(4 * body.size).apply { body.forEach { putInt(it) } }.array()
+    fun read(bytes: ByteArray) = MapMessage.read(java.io.DataInputStream(bytes.inputStream()))
+    assertEquals(MapMessage.New(0x80000001), read(message("MPX2", 0x80000001.toInt())))
+    assertEquals(2, (read(message("MPS1", 2)) as MapMessage.Thin).step)
+    val far = read(message("MPM2", 40000, -20000, 0, 0x0002FFF9, 0)) as MapMessage.Points
+    assertEquals(listOf(40000, -20000, 0), far.place.toList())
+    val tiles = Tiles(100).apply { add(far.points, far.place) }
+    assertEquals(listOf(39993, -19998, 0), List(3) { tiles.all.values.single().at(0, it) })
+    for (bad in listOf(message("MPX2"), message("MPS1", 1, 2), message("MPM2", 1, 2), message("MPM2", 1, 2, 3, 4), message("MPM1", 1), message("XXXX")))
+      org.junit.Assert.assertThrows(java.io.IOException::class.java) { read(bad) }
   }
 }

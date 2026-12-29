@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
-import android.opengl.Matrix
 import android.os.SystemClock
 import android.util.Base64
 import android.view.MotionEvent
@@ -20,9 +19,14 @@ import java.io.DataInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * What the lidar sees now, or the map that grows while walking. Points go from the network straight to the graphics
@@ -32,46 +36,95 @@ import javax.microedition.khronos.opengles.GL10
 class LiveView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   /**
    * state: connecting | live | silent | unavailable | failed (the calculation on the phone); pictures: per second; missed: lidar packets in the last second;
-   * for the map also tracking: 0 waiting, 1 following, 2 poor view, 3 lost; breaks; walked: metres; place: x, y, z
+   * for the map also tracking: 0 waiting, 1 following, 2 poor view, 3 lost; breaks; walked: metres; place: x, y, z; map: its number, if known
    */
   val onInfo by EventDispatcher()
   /** data: a JPEG data URL */
   val onPicture by EventDispatcher()
+  /** When it changes. share: of the points in view that are drawn; step: one in 2 to the power of this is kept; away: the scanner is not in the middle */
+  val onDrawn by EventDispatcher()
+  /** picked: at (x, y, z in m), walked (m, if known), mark (or a point); empty when nothing was under the finger */
+  val onPick by EventDispatcher()
   override val shouldUseAndroidLayout = true
 
   var pointsPerSecond = 40_000
   private var map = false
   private var begin = false
   private var pictureNumber = 0
-  private val renderer = PointRenderer(16 * context.resources.displayMetrics.density, ::report)
+  private val density = context.resources.displayMetrics.density
+  private var measuring = false
+  private val renderer = PointRenderer(density, ::report) { share, step, away -> post { onDrawn(mapOf("share" to share, "step" to step, "away" to away)) } }
   private val surface = GLSurfaceView(context).apply {
     setEGLContextClientVersion(2)
     setRenderer(renderer)
     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
   }
   private var stream: Stream? = null
+  private val finer = Runnable {
+    renderer.finer = true
+    surface.requestRender()
+  }
+
+  /** A picture now, and one with more points once it has become quiet. */
+  private fun draw() {
+    renderer.finer = false
+    surface.requestRender()
+    if (!map) return
+    removeCallbacks(finer)
+    postDelayed(finer, QUIET_MS)
+  }
 
   init {
     addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
       override fun onScale(d: ScaleGestureDetector): Boolean {
-        renderer.distance = (renderer.distance / d.scaleFactor).coerceIn(1f, 80f)
+        renderer.distance = (renderer.distance / d.scaleFactor).coerceIn(1f, renderer.farthest)
         return true
       }
     })
+    val taps = Taps(TAP_DP * density)
     var x = 0f
     var y = 0f
+    var began = 0f to 0f // where the middle of two fingers was
+    var shifting = false
+    fun middle(e: MotionEvent) = (e.getX(0) + e.getX(1)) / 2 to (e.getY(0) + e.getY(1)) / 2
     @SuppressLint("ClickableViewAccessibility")
     surface.setOnTouchListener { _, e ->
       parent?.requestDisallowInterceptTouchEvent(true)
       scale.onTouchEvent(e)
+      when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> if (measuring) taps.down(e.x, e.y, e.eventTime)
+        MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1) taps.move(e.x, e.y)
+        MotionEvent.ACTION_UP -> taps.up(e.eventTime)?.let { (tapX, tapY) -> pick(tapX, tapY) }
+        else -> taps.cancel()
+      }
+      if (taps.possible && e.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener true // not turned yet, so that the point stays under the finger
       if (e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount == 1 && !scale.isInProgress) {
         renderer.turn = (renderer.turn - (e.x - x) * 0.3f) % 360
         renderer.height = (renderer.height + (e.y - y) * 0.3f).coerceIn(-89f, 89f)
       }
-      x = e.x
-      y = e.y
-      surface.requestRender()
+      if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) { // the finger that is left goes on from where it is
+        val left = if (e.actionIndex == 0) 1 else 0
+        x = e.getX(left)
+        y = e.getY(left)
+      } else if (e.pointerCount == 2) {
+        val (toX, toY) = middle(e)
+        if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+          began = toX to toY
+          shifting = false
+        } else if (shifting) {
+          val (byX, byY) = toX - x to toY - y
+          surface.queueEvent { renderer.shift(byX, byY) }
+        } else {
+          shifting = hypot(toX - began.first, toY - began.second) > SHIFT_DP * density
+        }
+        x = toX
+        y = toY
+      } else {
+        x = e.x
+        y = e.y
+      }
+      draw()
       true
     }
   }
@@ -101,17 +154,53 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     stream = Stream().also { it.start() }
   }
 
+  /** Names and units as in src/live/measuring.ts */
+  fun setLimits(value: Map<String, Double>) {
+    fun points(name: String, times: Int) = value[name]?.let { (it * times).toInt() }
+    // At most a third of the memory that Android gives an app, with room for growing.
+    points("millions", 1_000_000)?.let { most -> surface.queueEvent { renderer.keep(minOf(most.toLong(), Runtime.getRuntime().maxMemory() / 36).toInt()) } }
+    points("least", 1000)?.let { renderer.least = it }
+    points("most", 1000)?.let { renderer.most = it }
+    value["pictures"]?.let { renderer.wantedMs = 1000 / it }
+    value["finger"]?.let { renderer.finger = it.toFloat() * density }
+    draw()
+  }
+
+  /** The map stays where it is, and a tap tells the point under the finger. */
+  fun setMeasuring(value: Boolean) {
+    measuring = value
+    surface.queueEvent { renderer.hold(value) }
+    draw()
+  }
+
+  /** x, y, z in m, joined by a line */
+  fun setMeasured(value: List<List<Double>>) {
+    renderer.measured = places(value) { 2f }
+    draw()
+  }
+
+  /** The scanner in the middle again. */
+  fun follow() {
+    surface.queueEvent { renderer.follow() }
+    draw()
+  }
+
+  private fun pick(x: Float, y: Float) = surface.queueEvent {
+    val picked = renderer.pick(x, y)
+    post { onPick(if (picked == null) emptyMap() else mapOf("picked" to picked)) }
+  }
+
   fun setFrom(value: String) {
     renderer.turn = 0f
     renderer.height = if (value == "top") 89f else 25f
     renderer.distance = if (value == "top") 14f else 7f
-    surface.requestRender()
+    follow()
   }
 
   /** x, y, z in m, in the map, and 1 for a problem */
   fun setMarks(value: List<List<Double>>) {
-    renderer.marks = markPlaces(value)
-    surface.requestRender()
+    renderer.marks = places(value) { m -> if (m.size > 3 && m[3] > 0) 1f else 0f } // red
+    draw()
   }
 
   /** Every new value takes one picture. */
@@ -126,14 +215,11 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     }
   }
 
-  /** As points of the buffers, in cm. A mark with a value that is not a finite number is left out. */
-  private fun markPlaces(marks: List<List<Double>>): ByteBuffer {
+  /** For the graphics chip, in cm. A mark with a value that is not a finite number is left out. */
+  private fun places(marks: List<List<Double>>, last: (List<Double>) -> Float): FloatBuffer {
     val good = marks.filter { m -> m.size >= 3 && (0..2).all { m[it].isFinite() } }
-    val out = ByteBuffer.allocateDirect(good.size * LiveMessage.POINT_BYTES).order(ByteOrder.nativeOrder())
-    for (m in good) {
-      for (k in 0..2) out.putShort((m[k] * 100).toInt().coerceIn(-32000, 32000).toShort())
-      out.putShort(if (m.size > 3 && m[3] > 0) 255 else 0) // red
-    }
+    val out = ByteBuffer.allocateDirect(good.size * Way.PLACE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    for (m in good) out.put(floatArrayOf(m[0].toFloat() * 100, m[1].toFloat() * 100, m[2].toFloat() * 100, last(m)))
     out.flip()
     return out
   }
@@ -172,6 +258,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
   private fun stop() {
     stream?.end() ?: return
     stream = null
+    removeCallbacks(finer)
     renderer.pictureWanted = false // it would otherwise be taken much later
     surface.onPause()
   }
@@ -191,7 +278,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     private fun tell(state: String, pictures: Int = 0, points: Int = 0, missed: Int = 0, pose: MapMessage.Pose? = null) = post {
       if (running) onInfo(mapOf("state" to state, "pictures" to pictures, "points" to points, "missed" to missed,
         "tracking" to (pose?.status ?: 0), "breaks" to (pose?.breaks ?: 0), "walked" to (pose?.walked ?: 0f)) +
-        listOfNotNull(pose?.let { "place" to it.pose.slice(12..14) }))
+        listOfNotNull(pose?.let { "place" to it.pose.slice(12..14) }, renderer.mapNumber?.let { "map" to it.toDouble() }))
     }
 
     /** The map that this phone calculates itself. It exists whether or not a screen shows it. */
@@ -210,9 +297,9 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
           while (bytes.available() > 0) {
             val message = MapMessage.read(input)
             renderer.add(message)
-            last = if (message is MapMessage.Pose) message else if (message === MapMessage.New) null else last
+            last = if (message is MapMessage.Pose) message else if (message is MapMessage.New) null else last
           }
-          surface.requestRender()
+          draw()
         }
         val now = SystemClock.elapsedRealtime()
         if (now - told < 500) continue
@@ -237,7 +324,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
         val state = try {
           val target = Link.target ?: throw IOException("Not connected")
           val new = begin.also { begin = false }
-          val path = if (map) "/v1/map" + (if (new) "?new=1" else "") else "/v1/live?points_per_second=$pointsPerSecond"
+          val path = if (map) "/v1/map?large=1" + (if (new) "&new=1" else "") else "/v1/live?points_per_second=$pointsPerSecond"
           val c = Link.open(target.copy(url = LiveMessage.address(target.url)), "GET", path, if (map) 6000 else 3000)
           connection = c
           if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
@@ -267,7 +354,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
         val message = MapMessage.read(input)
         renderer.add(message)
         if (message !is MapMessage.Pose) continue
-        surface.requestRender()
+        draw()
         val now = SystemClock.elapsedRealtime()
         if (message.status != status || now - told >= 500) {
           tell("live", pose = message)
@@ -300,10 +387,18 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
       }
     }
   }
+
+  private companion object {
+    const val QUIET_MS = 250L
+    const val TAP_DP = 12
+    const val SHIFT_DP = 24 // two fingers that only move apart or together never keep their middle exactly
+  }
 }
 
-private class PointRenderer(private val markSize: Float, private val taken: (ByteBuffer, Int, Int) -> Unit) : GLSurfaceView.Renderer {
+/** @param drawn share, step, away: see [LiveView.onDrawn] */
+private class PointRenderer(private val density: Float, private val taken: (ByteBuffer, Int, Int) -> Unit, private val drawn: (Double, Int, Boolean) -> Unit) : GLSurfaceView.Renderer {
   private class Part(val first: Int, val count: Int, val time: Long)
+  private class Sent(val buffer: Int, val size: Int)
 
   @Volatile var turn = 0f
   @Volatile var height = 25f
@@ -314,35 +409,45 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
   @Volatile private var level = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
 
   @Volatile var map = false
-  @Volatile var marks: ByteBuffer = ByteBuffer.allocateDirect(0) // replaced, never changed
+  @Volatile var marks: FloatBuffer = FloatBuffer.allocate(0) // replaced, never changed
+  @Volatile var measured: FloatBuffer = FloatBuffer.allocate(0)
+  @Volatile var least = 150_000
+  @Volatile var most = 3_000_000
+  @Volatile var wantedMs = 50.0
+  @Volatile var finger = 28 * density
+  /** The next picture may have more points, because nothing moves. */
+  @Volatile var finer = false
+  /** How far one can go away, in m: until all of the map is seen. */
+  @Volatile var farthest = 80f
+    private set
+  @Volatile var mapNumber: Long? = null
+    private set
   @Volatile var pictureWanted = false
   private var surfaceWidth = 0
   private var surfaceHeight = 0
   private val waiting = ConcurrentLinkedQueue<LiveMessage>()
   private val waitingMap = ConcurrentLinkedQueue<MapMessage>()
-  private val mapParts = mutableListOf<ByteBuffer>() // kept, because Android may discard the graphics memory
-  private var mapPoints = 0
-  private var mapDrawn = 0
-  private var mapBuffer = 0
+  // All below only on the GL thread. The points are kept here too, because Android may discard the graphics memory.
+  private var tiles = Tiles(4_000_000)
+  private val sent = HashMap<Tile, Sent>()
+  private var budget = 500_000
+  private var view: Camera? = null // of the last picture
+  private var held: FloatArray? = null // the place in the middle, when it is not the scanner's
+  private var holding = false
+  private var shifted = false
+  private var told: Any? = null
   private var pose = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
   private val still = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
-  private val way = ByteBuffer.allocateDirect(WAY * LiveMessage.POINT_BYTES).order(ByteOrder.nativeOrder())
-  private var steps = 0
+  private val way = Way(30_000)
   private val parts = ArrayDeque<Part>()
   private var next = 0
   private var program = 0
   private var buffer = 0
   private var aspect = 1f
-  private val projection = FloatArray(16)
-  private val camera = FloatArray(16)
-  private val both = FloatArray(16)
 
   /** The scanner itself: a short line forward and one upward, in cm. */
-  private val marker = ByteBuffer.allocateDirect(4 * LiveMessage.POINT_BYTES).order(ByteOrder.nativeOrder()).apply {
-    for (p in listOf(listOf(0, 0, 0), listOf(60, 0, 0), listOf(0, 0, 0), listOf(0, 0, 25))) {
-      p.forEach { putShort(it.toShort()) }
-      putShort(255)
-    }
+  private val marker = ByteBuffer.allocateDirect(4 * Way.PLACE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+    put(floatArrayOf(0f, 0f, 0f, 0f, 60f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 25f, 0f))
     flip()
   }
 
@@ -358,55 +463,110 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
   private fun take(m: MapMessage) {
     when (m) {
       is MapMessage.New -> {
-        mapParts.clear()
-        mapPoints = 0
-        mapDrawn = 0
-        steps = 0
+        tiles = Tiles(tiles.most)
+        GLES20.glDeleteBuffers(sent.size, IntArray(sent.size).also { ids -> sent.values.forEachIndexed { i, kept -> ids[i] = kept.buffer } }, 0)
+        sent.clear()
+        way.clear()
+        mapNumber = m.map ?: mapNumber
       }
-      is MapMessage.Points -> if (mapPoints + m.count <= MAP_CAPACITY) {
-        mapParts += m.points
-        mapPoints += m.count
-      }
+      is MapMessage.Points -> tiles.add(m.points, m.place)
+      is MapMessage.Thin -> tiles.thin(m.step)
       is MapMessage.Pose -> {
         pose = m.pose
-        val at = List(3) { (pose[12 + it] * 100).toInt().coerceIn(-32000, 32000) }
-        val far = steps == 0 || (0..2).sumOf { k -> (at[k] - way.getShort((steps - 1) * LiveMessage.POINT_BYTES + 2 * k)).let { it * it } } > 100
-        if (far && steps < WAY) { // every 10 cm
-          at.forEachIndexed { k, v -> way.putShort(steps * LiveMessage.POINT_BYTES + 2 * k, v.toShort()) }
-          way.putShort(steps * LiveMessage.POINT_BYTES + 6, 255)
-          steps++
-        }
+        way.add(m.pose[12] * 100, m.pose[13] * 100, m.pose[14] * 100, m.walked)
       }
     }
   }
 
-  /** Copies what is new into the graphics memory. */
-  private fun upload() {
-    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mapBuffer)
-    var at = 0
-    for (part in mapParts) {
-      val count = part.capacity() / LiveMessage.POINT_BYTES
-      if (at >= mapDrawn) {
-        part.position(0)
-        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, at * LiveMessage.POINT_BYTES, part.capacity(), part)
-      }
-      at += count
-    }
-    mapDrawn = mapPoints
+  fun keep(points: Int) {
+    tiles.most = points
   }
 
-  private fun pointers(from: ByteBuffer?) {
-    if (from == null) {
-      GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, 0)
-      GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, 6)
+  private fun scanner() = pose.copyOfRange(12, 15)
+
+  /** While measuring, the picture must not walk along with the scanner. */
+  fun hold(on: Boolean) {
+    holding = on
+    if (on) held = held ?: scanner() else if (!shifted) held = null
+  }
+
+  fun follow() {
+    shifted = false
+    held = if (holding) scanner() else null
+  }
+
+  /** By so many pixels. */
+  fun shift(x: Float, y: Float) {
+    if (!map) return
+    held = view?.shifted(x, y, surfaceHeight) ?: return
+    shifted = true
+  }
+
+  /** The point of the map, or the mark, that was seen at this pixel. */
+  fun pick(x: Float, y: Float): Map<String, Any>? {
+    val camera = view ?: return null
+    val p = FloatArray(4)
+    val shown = marks
+    val nearest = (0 until shown.capacity() / 4).map { i ->
+      val at = FloatArray(3) { shown.get(4 * i + it) }
+      camera.project(at[0], at[1], at[2], p)
+      at to if (p[3] > 0) hypot((p[0] / p[3] + 1) * surfaceWidth / 2 - x, (1 - p[1] / p[3]) * surfaceHeight / 2 - y) else Float.MAX_VALUE
+    }.minByOrNull { it.second }
+    val mark = nearest?.takeIf { it.second <= MARK_DP * density }?.first // marks are seen through walls
+    val at = mark ?: pick(tiles.all.values, camera, x, y, surfaceWidth, surfaceHeight, finger)?.let { FloatArray(3) { k -> it[k].toFloat() } } ?: return null
+    return mapOf("at" to at.map { it / 100.0 }, "mark" to (mark != null)) + listOfNotNull(way.walkedTo(at[0], at[1], at[2])?.let { "walked" to it.toDouble() })
+  }
+
+  /** What is new of a cube goes to the graphics memory when the cube is seen. */
+  private fun upload(tile: Tile) {
+    val kept = sent[tile]
+    if (kept?.size == tile.data.size && tile.sent == tile.count) return
+    val id = kept?.buffer ?: IntArray(1).also { GLES20.glGenBuffers(1, it, 0) }[0]
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+    val first = tile.settle()
+    if (kept?.size == tile.data.size) {
+      GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, first * LiveMessage.POINT_BYTES, (tile.count - first) * LiveMessage.POINT_BYTES, LongBuffer.wrap(tile.data, first, tile.count - first))
     } else {
-      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-      from.position(0)
-      GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, from.slice().order(ByteOrder.nativeOrder()))
-      from.position(6)
-      GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, from.slice().order(ByteOrder.nativeOrder()))
-      from.position(0)
+      GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, tile.data.size * LiveMessage.POINT_BYTES, LongBuffer.wrap(tile.data), GLES20.GL_DYNAMIC_DRAW)
+      sent[tile] = Sent(id, tile.data.size)
     }
+  }
+
+  /** Points of the graphics memory that is bound now. */
+  private fun pointers() {
+    GLES20.glVertexAttribPointer(0, 3, GLES20.GL_SHORT, false, LiveMessage.POINT_BYTES, 0)
+    GLES20.glVertexAttribPointer(1, 1, GLES20.GL_UNSIGNED_BYTE, true, LiveMessage.POINT_BYTES, 6)
+  }
+
+  private fun pointers(from: FloatBuffer) {
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+    for ((index, size, first) in listOf(Triple(0, 3, 0), Triple(1, 1, 3)))
+      GLES20.glVertexAttribPointer(index, size, GLES20.GL_FLOAT, false, Way.PLACE_BYTES, from.duplicate().apply { position(first) })
+  }
+
+  /** The map itself. @return how many points were drawn */
+  private fun drawMap(camera: Camera, points: Int, fromCorner: Int, larger: Int, center: FloatArray): Int {
+    val (chosen, inView) = choose(tiles.all.values, camera, points)
+    for (c in chosen) upload(c.tile) // all before the first is drawn: that is cheaper for the chip
+    var count = 0
+    for (c in chosen) {
+      val t = c.tile
+      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, sent.getValue(t).buffer)
+      pointers()
+      GLES20.glUniform3f(fromCorner, t.corner[0].toFloat(), t.corner[1].toFloat(), t.corner[2].toFloat())
+      GLES20.glUniform1f(larger, minOf(2f, sqrt(t.count.toFloat() / c.take))) // so that the walls stay closed
+      val old = (c.take.toLong() * t.sorted / t.count).toInt()
+      if (old > 0) GLES20.glDrawArrays(GLES20.GL_POINTS, 0, old)
+      if (c.take > old) GLES20.glDrawArrays(GLES20.GL_POINTS, t.sorted, c.take - old)
+      count += c.take
+    }
+    GLES20.glUniform3f(fromCorner, 0f, 0f, 0f)
+    GLES20.glUniform1f(larger, 1f)
+    val here = scanner()
+    val now = Triple(if (inView == 0) 1.0 else ceil(20.0 * count / inView) / 20, tiles.step, held != null && sqrt((0..2).fold(0f) { sum, i -> sum + (here[i] - center[i]).let { it * it } }) > 1)
+    if (now != told) drawn(now.first, now.second, now.third)
+    told = now
+    return count
   }
 
   override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -420,13 +580,10 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
     GLES20.glBindAttribLocation(program, 0, "place")
     GLES20.glBindAttribLocation(program, 1, "bright")
     GLES20.glLinkProgram(program)
-    val id = IntArray(2)
-    GLES20.glGenBuffers(2, id, 0)
+    val id = IntArray(1)
+    GLES20.glGenBuffers(1, id, 0)
     buffer = id[0]
-    mapBuffer = id[1]
-    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mapBuffer)
-    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, MAP_CAPACITY * LiveMessage.POINT_BYTES, null, GLES20.GL_DYNAMIC_DRAW)
-    mapDrawn = 0
+    sent.clear()
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
     GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, CAPACITY * LiveMessage.POINT_BYTES, null, GLES20.GL_DYNAMIC_DRAW)
     parts.clear()
@@ -444,10 +601,12 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
 
   override fun onDrawFrame(gl: GL10?) {
     val now = SystemClock.elapsedRealtime()
+    val began = System.nanoTime()
+    val more = finer
+    finer = false
     val picture = pictureWanted // asked first, so that this frame has all that was set before
     if (picture) pictureWanted = false
     while (true) take(waitingMap.poll() ?: break)
-    if (mapDrawn < mapPoints) upload()
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
     while (true) {
       val m = waiting.poll() ?: break
@@ -463,44 +622,55 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
     while (parts.isNotEmpty() && now - parts.first().time > keepMs) parts.removeFirst()
 
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-    val a = Math.toRadians(turn.toDouble())
-    val h = Math.toRadians(height.toDouble())
-    val (sinA, cosA) = Math.sin(a).toFloat() to Math.cos(a).toFloat()
-    val (sinH, cosH) = Math.sin(h).toFloat() to Math.cos(h).toFloat()
-    // from behind the scanner, which looks along x
-    val (x, y, z) = if (map) pose.slice(12..14) else listOf(0f, 0f, 0f)
-    Matrix.setLookAtM(camera, 0, x - distance * cosH * cosA, y - distance * cosH * sinA, z + distance * sinH, x, y, z, sinH * cosA, sinH * sinA, cosH)
-    Matrix.perspectiveM(projection, 0, if (aspect < 1) 70f else 50f, aspect, 0.1f, 400f)
-    Matrix.multiplyMM(both, 0, projection, 0, camera, 0)
+    val center = if (map) held ?: scanner() else FloatArray(3)
+    val reach = if (map) tiles.reach(FloatArray(3) { center[it] * 100 }) / 100 else 0f
+    farthest = maxOf(80f, 2 * reach)
+    val camera = Camera(turn, height, distance, center, aspect, maxOf(400f, distance + reach))
+    view = camera
 
     GLES20.glUseProgram(program)
-    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, both, 0)
+    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, camera.matrix, 0)
     val level = GLES20.glGetUniformLocation(program, "level")
     GLES20.glUniformMatrix4fv(level, 1, false, if (map) still else this.level, 0)
-    GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "middle"), z)
+    GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "middle"), center[2])
+    GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "stretch"), maxOf(1f, distance / 20))
+    val larger = GLES20.glGetUniformLocation(program, "larger")
+    val fromCorner = GLES20.glGetUniformLocation(program, "corner")
+    GLES20.glUniform1f(larger, 1f)
+    GLES20.glUniform3f(fromCorner, 0f, 0f, 0f)
     GLES20.glEnableVertexAttribArray(0)
     GLES20.glEnableVertexAttribArray(1)
     val fade = GLES20.glGetUniformLocation(program, "fade")
     if (map) {
-      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mapBuffer)
-      pointers(null)
       GLES20.glUniform1f(fade, 0.8f)
-      GLES20.glDrawArrays(GLES20.GL_POINTS, 0, mapDrawn)
+      val points = drawMap(camera, if (picture) most else if (more) minOf(4L * budget, most.toLong()).toInt() else budget, fromCorner, larger, center)
+      if (points > 0 && !picture && !more) { // how long the graphics chip needs decides about the next picture
+        GLES20.glFinish()
+        budget = nextBudget(budget, points, (System.nanoTime() - began) / 1e6, wantedMs, least, most)
+      }
       GLES20.glDisable(GLES20.GL_DEPTH_TEST) // way and scanner are always seen
       GLES20.glUniform1f(fade, -1f)
       GLES20.glLineWidth(5f)
-      pointers(way)
-      GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, steps)
-      val marked = marks
-      if (marked.capacity() > 0) {
-        GLES20.glUniform1f(fade, -markSize)
-        pointers(marked)
-        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, marked.capacity() / LiveMessage.POINT_BYTES)
+      pointers(way.data)
+      GLES20.glDisableVertexAttribArray(1) // the fourth value of the way is no colour
+      GLES20.glVertexAttrib1f(1, 0f)
+      GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, way.steps)
+      GLES20.glEnableVertexAttribArray(1)
+      val line = measured
+      if (line.capacity() > 4) {
+        GLES20.glLineWidth(3 * density)
+        pointers(line)
+        GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, line.capacity() / 4)
+      }
+      GLES20.glUniform1f(fade, -MARK_DP * density)
+      for (places in listOf(marks, line)) if (places.capacity() > 0) {
+        pointers(places)
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, places.capacity() / 4)
       }
       GLES20.glUniformMatrix4fv(level, 1, false, pose, 0)
     } else {
       GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
-      pointers(null)
+      pointers()
     }
     if (!map) for (p in parts) {
       GLES20.glUniform1f(fade, 1f - 0.7f * (now - p.time) / keepMs)
@@ -521,21 +691,21 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
 
   private companion object {
     const val CAPACITY = 300_000
-    const val MAP_CAPACITY = 1_600_000
-    const val WAY = 30_000
+    const val MARK_DP = 16
     const val VERTEX = """
       uniform mat4 camera, level;
-      uniform float fade, middle;
+      uniform vec3 corner; // of the cube, in cm
+      uniform float fade, middle, stretch, larger;
       attribute vec3 place;
       attribute float bright;
       varying vec3 color;
       void main() {
-        vec4 p = level * vec4(place * 0.01, 1.0);
+        vec4 p = level * vec4((corner + place) * 0.01, 1.0);
         gl_Position = camera * p;
-        gl_PointSize = fade < -1.5 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0); // below -1: a mark of that size
-        float h = clamp((p.z - middle + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
+        gl_PointSize = fade < -1.5 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0) * larger; // below -1: a mark of that size
+        float h = clamp(((p.z - middle) / stretch + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner, more from far away
         vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-        color = fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+        color = fade < 0.0 && bright > 1.5 ? vec3(1.0, 0.35, 0.95) : fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
       }"""
     const val FRAGMENT = """
       precision mediump float;

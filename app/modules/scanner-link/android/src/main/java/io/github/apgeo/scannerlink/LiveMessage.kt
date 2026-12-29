@@ -8,13 +8,17 @@ import java.nio.ByteOrder
 
 /** What the scanner sends about its way and map; `mandeye_gateway/track.py` describes the format. */
 sealed class MapMessage {
-  /** Everything so far is void. */
-  object New : MapMessage()
+  /** Everything so far is void. @param map its number, if the scanner tells it: the same one after a lost link */
+  data class New(val map: Long?) : MapMessage()
+
+  /** Only one in 2 to the power of [step] points is left, see [rank]. */
+  class Thin(val step: Int) : MapMessage()
 
   /** @param pose column by column, 4x4  @param status 0 waiting, 1 following, 2 poor view, 3 lost */
   class Pose(val status: Int, val breaks: Int, val pose: FloatArray, val walked: Float) : MapMessage()
 
-  class Points(val count: Int, val points: ByteBuffer) : MapMessage()
+  /** @param place in cm, from where they are counted */
+  class Points(val points: ByteBuffer, val place: IntArray) : MapMessage()
 
   companion object {
     fun read(input: DataInputStream): MapMessage {
@@ -26,9 +30,16 @@ sealed class MapMessage {
       input.readFully(body)
       val b = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN)
       return when (val kind = String(head, 0, 4, Charsets.US_ASCII)) {
-        "MPX1" -> New
-        "MPM1" -> Points(size / LiveMessage.POINT_BYTES,
-          ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()).put(body).apply { flip() })
+        "MPX1" -> New(null)
+        "MPM1", "MPM2" -> {
+          val head = if (kind == "MPM1") 0 else 12
+          if (size < head || (size - head) % LiveMessage.POINT_BYTES != 0) throw IOException("Wrong size: $size")
+          Points(ByteBuffer.wrap(body, head, size - head).slice(), if (head == 0) IntArray(3) else IntArray(3) { b.getInt(4 * it) })
+        }
+        "MPX2", "MPS1" -> {
+          if (size != 4) throw IOException("Wrong size: $size")
+          if (kind == "MPX2") New(b.getInt(0).toLong() and 0xFFFFFFFF) else Thin(b.getInt(0))
+        }
         "MPP1" -> {
           if (size != 48) throw IOException("Wrong size: $size")
           val v = FloatArray(8) { b.getFloat(16 + 4 * it) }
