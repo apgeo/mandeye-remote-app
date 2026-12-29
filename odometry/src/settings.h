@@ -11,10 +11,9 @@ struct Preset
     double thin_m, grid_near_m, grid_far_m;
     int repetitions;
     double good_enough;
-    bool same_grid(const Preset& o) const
-    {
-        return grid_near_m == o.grid_near_m && grid_far_m == o.grid_far_m;
-    }
+    // The same for a large room, where thinning leaves nearly all points: fewer of them, and larger cells, or a cell would have too few.
+    int wide_points;
+    double wide_near_m, wide_far_m;
 };
 
 class Settings

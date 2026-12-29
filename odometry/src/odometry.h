@@ -35,6 +35,7 @@ struct Step
     double speed = 0; // m/s
     double turn = 0; // degrees per second, median in the chunk
     int repetitions = 0;
+    bool wide = false; // a large room: fewer points and larger cells
     bool settled = false; // the last repetition changed (almost) nothing
     bool out_of_time = false;
     double wall_ms = 0, cpu_ms = 0;

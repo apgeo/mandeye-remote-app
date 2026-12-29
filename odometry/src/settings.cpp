@@ -13,9 +13,12 @@ const char* const DEFAULTS = R"({
   "where": "scanner",
   "quality": "automatic",
   "presets": {
-    "precise":  { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 30, "good_enough": 1e-5 },
-    "balanced": { "thin_m": 0.10, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 },
-    "fast":     { "thin_m": 0.20, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 }
+    "precise":  { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 30, "good_enough": 1e-5,
+                  "wide_points": 10000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
+    "balanced": { "thin_m": 0.10, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4,
+                  "wide_points": 6000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
+    "fast":     { "thin_m": 0.20, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4,
+                  "wide_points": 3000, "wide_near_m": 1.0, "wide_far_m": 2.0 }
   },
   "automatic": {
     "start": "balanced", "best": "precise",
@@ -26,7 +29,7 @@ const char* const DEFAULTS = R"({
     "threads": 1, "time_limit_s": 0.25, "samples_per_chunk": 20, "points_least": 100, "near_m": 0.3, "far_m": 70,
     "settle_s": 3, "rest_dps": 3, "correct_gyro": true,
     "map_radius_m": 40, "map_cells_most": 400000, "map_clean_every_m": 5, "recent_points": 1000000, "recent_grid_m": 0.05,
-    "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
+    "wide_after_s": 1, "narrow_after_s": 2, "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
     "move_sigma_m": 0.0005, "turn_sigma_deg": 0.01, "damping": 10, "tilt_gain": 0.5
   },
   "stream": { "retry_s": 1.5, "silent_s": 6, "waiting_most_s": 130, "linger_s": 120 },
@@ -67,6 +70,7 @@ struct Limits
 // Outside these the calculation cannot work, or a phone runs out of memory. Everything else may be 0 to a million.
 const Limits LIMITS[] = {
     { "thin_m", 0.01, 1 }, { "grid_near_m", 0.05, 2 }, { "grid_far_m", 0.1, 5 }, { "repetitions", 1, 1000 }, { "good_enough", 1e-12, 1 },
+    { "wide_points", 1000, 1000000 }, { "wide_near_m", 0.05, 5 }, { "wide_far_m", 0.1, 10 }, { "wide_after_s", 0, 3600 }, { "narrow_after_s", 0, 3600 },
     { "threads", 1, 16 }, { "time_limit_s", 0.01, 100 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 100000 },
     { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 }, { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 },
     { "near_m", 0, 10 }, { "far_m", 1, 130 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 },
@@ -153,7 +157,8 @@ Settings::Settings(const std::string& text) : all_(nlohmann::json::parse(DEFAULT
 Preset Settings::preset(const std::string& name) const
 {
     const auto& p = all_.at("presets").at(name);
-    return { p.at("thin_m"), p.at("grid_near_m"), p.at("grid_far_m"), static_cast<int>(p.at("repetitions").get<double>()), p.at("good_enough") };
+    return { p.at("thin_m"), p.at("grid_near_m"), p.at("grid_far_m"), static_cast<int>(p.at("repetitions").get<double>()), p.at("good_enough"),
+             static_cast<int>(p.at("wide_points").get<double>()), p.at("wide_near_m"), p.at("wide_far_m") };
 }
 
 double Settings::finest_thinning() const

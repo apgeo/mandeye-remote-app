@@ -237,6 +237,44 @@ void other_grid()
 }
 } // namespace
 
+//! A large room is noticed, a passage is not taken for one, and in both the way stays right.
+void large_room()
+{
+    for (const bool chamber : { true, false })
+    {
+        Cave cave(0.2, false, {}, chamber);
+        std::atomic<float> progress{ 0 };
+        const std::atomic<bool> stop{ false };
+        cave.prepare(14, 4, progress, stop);
+        Live live(Settings(R"({ "quality": "fast", "calculation": { "time_limit_s": 10 } })"));
+        int wide = 0, placed = 0, lost = 0;
+        double off = 0;
+        Eigen::Isometry3d start = Eigen::Isometry3d::Identity();
+        for (int i = 0; i < 140; i++)
+        {
+            const Chunk c = cave.chunk(i);
+            live.add(c, 0);
+            const Step& s = live.last();
+            lost += s.state == State::Lost;
+            if (!s.placed)
+                continue;
+            const Eigen::Isometry3d truth = cave.truth((c.motion.back().t - cave.chunk(0).motion.front().t) * 1e-9);
+            if (placed++ == 0)
+                start = truth;
+            wide += s.wide;
+            off = std::max(off, std::abs(s.poses.back().translation().norm() - (truth.translation() - start.translation()).norm()));
+        }
+        CHECK(placed > 80);
+        CHECK(lost == 0);
+        CHECK(chamber ? wide == placed : wide == 0);
+        CHECK(off < 0.3);
+    }
+    std::vector<Point> points = Cave(0.2, false, {}, true).chunk(0).points;
+    CHECK(points.size() > 10000);
+    thin_to(points, 0.2f, 3000);
+    CHECK(points.size() <= 3000 && points.size() > 1000);
+}
+
 int main()
 {
     messages();
@@ -248,6 +286,7 @@ int main()
     two_methods();
     scanner_messages();
     other_grid();
+    large_room();
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);
     return failed ? 1 : 0;
 }
