@@ -54,8 +54,14 @@ test('a lost link is never shown as stopped and offers no buttons', () => {
   }
 });
 
+test('WiFi switched off during a recording: it goes on, and the screen says what to do', () => {
+  const v = mainView('wifi_off', status('recording'));
+  assert.ok(v.stale && !v.can.stop);
+  assert.match(v.hint!, /continues.*WiFi of this phone is off/);
+});
+
 test('every link state has a title and a hint', () => {
-  for (const link of ['off', 'connecting', 'waiting_wifi', 'wifi_refused', 'lost', 'unauthorized', 'online'] as LinkState[]) {
+  for (const link of ['off', 'connecting', 'waiting_wifi', 'wifi_off', 'wifi_refused', 'lost', 'unauthorized', 'online'] as LinkState[]) {
     const v = mainView(link, null);
     assert.ok(v.title && v.hint && !v.can.start, link);
   }

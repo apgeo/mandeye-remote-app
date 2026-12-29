@@ -21,7 +21,7 @@ data class Target(val url: String, val token: String, val ssid: String?, val pas
 
 /** What service and screens share. The service writes, the module reads and passes changes to JavaScript. */
 object Link {
-  /** connecting | waiting_wifi | wifi_refused | online | lost | unauthorized | off */
+  /** connecting | waiting_wifi | wifi_off | wifi_refused | online | lost | unauthorized | off */
   @Volatile var state = "off"
     private set
 

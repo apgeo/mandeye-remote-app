@@ -647,6 +647,55 @@ def refused(s):
     wait("Access refused", 30)
 
 
+def scanner_wifi(s):
+    """The code names a WiFi. Switched off: say so, and go on by itself. Already in it: use it, without a window of Android. Refused: ask again."""
+    port = s.url.rsplit(":", 1)[1]
+
+    def code(ssid, port):
+        adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url=http://10.0.2.2:{port}&token={TOKEN}&ssid={ssid}&password=12345678' {APP}")
+
+    def android_asks():
+        return "NetworkRequestDialogActivity" in adb("shell", "dumpsys activity activities | grep -i resumed")
+
+    def asked(limit=30):
+        start = time.time()
+        while not android_asks():
+            assert time.time() - start < limit, f"Android did not ask; screen: {texts()}"
+            time.sleep(0.5)
+
+    try:
+        adb("shell", "pm", "clear", APP)
+        adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        adb("shell", "svc", "wifi", "disable")
+        time.sleep(3)
+        code("AndroidWifi", port)
+        wait("WiFi is off", 20)
+        shot("wifi-off")
+        adb("shell", "svc", "wifi", "enable")
+        by_itself = wait("Ready", 40)
+        assert not android_asks()
+        adb("shell", "svc", "wifi", "disable")  # and once more while connected
+        wait("WiFi of this phone is off", 30)
+        adb("shell", "svc", "wifi", "enable")
+        back = wait("Ready", 40)
+        assert not android_asks()
+        code("Nowhere", 9)  # nobody answers there
+        asked()
+        tap("Cancel")
+        wait("No scanner WiFi", 30)
+        shot("wifi-refused")
+        tap("Try again")
+        asked()
+        tap("Cancel")
+        wait("No scanner WiFi", 30)
+        code("Nowhere", 9)  # the same code once more also asks again
+        asked()
+        tap("Cancel")
+    finally:
+        adb("shell", "svc", "wifi", "enable")
+    return f"connected {by_itself} s after WiFi was on, back after {back} s"
+
+
 def diagnose(s):
     """After a failure: does the scanner answer the PC and the phone, and what does the link say?"""
     dev = [os.environ["ADB"], "-s", os.environ["SERIAL"]]
@@ -657,7 +706,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, scanner_wifi, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)

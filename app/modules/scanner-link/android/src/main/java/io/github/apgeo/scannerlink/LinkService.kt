@@ -17,10 +17,13 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -40,6 +43,7 @@ class LinkService : Service() {
   private lateinit var radio: WifiManager.WifiLock
   private lateinit var policy: AlertPolicy
   private var lastSummary = ""
+  private val main = Handler(Looper.getMainLooper())
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,7 +80,8 @@ class LinkService : Service() {
       stopSelf()
       return START_NOT_STICKY
     }
-    if (target != Link.target || worker == null) {
+    // Chosen again after Android had not joined the WiFi: ask once more.
+    if (target != Link.target || worker == null || Link.state == "wifi_refused") {
       disconnect()
       connect(target)
     }
@@ -88,7 +93,7 @@ class LinkService : Service() {
     Link.target = target
     Odometry.onTarget(target)
     Link.setStatus(null)
-    if (target.ssid != null && Build.VERSION.SDK_INT >= 29) joinWifi(target) else Link.setState("connecting")
+    Link.setState(if (target.ssid != null) "waiting_wifi" else "connecting")
     worker = Thread({ run(target) }, "scanner-link").also { it.start() }
   }
 
@@ -97,14 +102,19 @@ class LinkService : Service() {
     worker = null
     old?.interrupt()
     connection?.disconnect()
-    wifi?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
-    wifi = null
+    leaveWifi()
     Link.network = null
     Link.target = null
   }
 
+  private fun leaveWifi() {
+    wifi?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+    wifi = null
+  }
+
+  @RequiresApi(29)
   private fun joinWifi(target: Target) {
-    Link.setState("waiting_wifi")
+    leaveWifi()
     val specifier = WifiNetworkSpecifier.Builder().setSsid(target.ssid!!).apply {
       target.password?.let { setWpa2Passphrase(it) }
     }.build()
@@ -124,7 +134,9 @@ class LinkService : Service() {
         connection?.disconnect()
       }
 
-      override fun onUnavailable() = Link.setState("wifi_refused")
+      override fun onUnavailable() {
+        if (Link.network == null) Link.setState("wifi_refused")
+      }
     }
     wifi = callback
     getSystemService(ConnectivityManager::class.java).requestNetwork(request, callback)
@@ -133,10 +145,13 @@ class LinkService : Service() {
   private fun run(target: Target) {
     val me = Thread.currentThread()
     var pause = 1000L
+    val search = target.ssid?.let {
+      WifiSearch(this, target) { main.post { if (worker === me && Link.network == null && Build.VERSION.SDK_INT >= 29) joinWifi(target) } }
+    }
     while (worker === me) {
-      if (target.ssid == null || Link.network != null) {
+      if (search == null || search.found()) {
         try {
-          follow(target, me) { pause = 1000L }
+          follow(target, me, search) { pause = 1000L; search?.connected() }
         } catch (e: Exception) {
           Log.i(TAG, "link: $e")
         }
@@ -154,14 +169,17 @@ class LinkService : Service() {
     }
   }
 
-  private fun follow(target: Target, me: Thread, connected: () -> Unit) {
+  private fun follow(target: Target, me: Thread, search: WifiSearch?, connected: () -> Unit) {
     // The gateway sends at least every 2 seconds, so 8 seconds of silence mean that the link is gone.
     val c = Link.open(target, "GET", "/v1/events", 8000)
     connection = c
     try {
       when (c.responseCode) {
         200 -> Unit
-        401 -> return Link.setState("unauthorized")
+        401 -> {
+          if (search?.isOther() != true) Link.setState("unauthorized")
+          return
+        }
         else -> return
       }
       EventReader(c.inputStream.bufferedReader()).forEach { kind, data ->

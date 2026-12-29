@@ -23,6 +23,8 @@ export interface ScannerLink {
   info(): Promise<Info>;
   /** anyway: also when it is not certain that everything is saved */
   powerOff(anyway: boolean): Promise<CommandResult>;
+  /** Asks Android again for the scanner's WiFi. */
+  again?(): void;
   stop(): void;
 }
 
@@ -41,7 +43,8 @@ let newest = 0;
 export function connect(connection: Connection, linkLostAfterS: number): ScannerLink {
   const service = native();
   const mine = ++newest; // the service has one target, so an earlier link would ask the wrong scanner
-  service.start(JSON.stringify({ ...connection, linkLostAfterS }));
+  const again = () => service.start(JSON.stringify({ ...connection, linkLostAfterS }));
+  again();
 
   return {
     watch(listener) {
@@ -57,6 +60,7 @@ export function connect(connection: Connection, linkLostAfterS: number): Scanner
       if (mine !== newest) throw new Error('This scanner is no longer connected');
       return service.request(method, path, body);
     }),
+    again,
     stop: () => service.stop(),
   };
 }

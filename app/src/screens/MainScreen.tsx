@@ -94,6 +94,8 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
         );
       })}
 
+      {!off && now.link === 'wifi_refused' && link?.again && <Button testID="again" tone="active" label="Try again" onPress={link.again} />}
+
       {message && <Text testID="message" style={[s.text, m.message]}>{message}</Text>}
 
       {off ? null : view.can.stop || status?.state === 'recording' ? (

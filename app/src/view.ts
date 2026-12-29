@@ -11,7 +11,7 @@ export type Info = Schemas['Info'];
 export type Details = Schemas['Details'];
 export type Mark = Schemas['Mark'];
 export type NewMark = Schemas['NewMark'];
-export type LinkState = 'off' | 'connecting' | 'waiting_wifi' | 'wifi_refused' | 'online' | 'lost' | 'unauthorized';
+export type LinkState = 'off' | 'connecting' | 'waiting_wifi' | 'wifi_off' | 'wifi_refused' | 'online' | 'lost' | 'unauthorized';
 export type Command = 'start' | 'stop' | 'still';
 export type Tone = 'good' | 'active' | 'warning' | 'bad' | 'quiet';
 
@@ -31,7 +31,8 @@ const LINK: Record<Exclude<LinkState, 'online' | 'lost'>, { title: string; tone:
   off: { title: 'Not connected', tone: 'quiet', hint: 'Connect to a scanner in Settings.' },
   connecting: { title: 'Connecting', tone: 'quiet', hint: 'Looking for the scanner.' },
   waiting_wifi: { title: 'Joining WiFi', tone: 'quiet', hint: 'Allow the connection when Android asks.' },
-  wifi_refused: { title: 'No scanner WiFi', tone: 'bad', hint: 'The WiFi was not found or not allowed. Go closer to the scanner and connect again.' },
+  wifi_off: { title: 'WiFi is off', tone: 'bad', hint: 'Switch on the WiFi of this phone. The app then connects by itself.' },
+  wifi_refused: { title: 'No scanner WiFi', tone: 'bad', hint: 'The WiFi was not found or not allowed. Go closer to the scanner and try again, or join it in the settings of this phone.' },
   unauthorized: { title: 'Access refused', tone: 'bad', hint: 'The access code has changed. Scan the QR code of the scanner again.' },
 };
 
@@ -70,7 +71,7 @@ export function mainView(link: LinkState, status: Status | null, browser = false
   if (link === 'lost' || (link !== 'off' && status)) {
     const busy = !!status && BUSY.includes(status.state);
     return { title: 'Link lost', tone: 'warning', can: none, stale: true,
-      hint: busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.' };
+      hint: (busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.') + (link === 'wifi_off' ? ' The WiFi of this phone is off.' : '') };
   }
   const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
   const hint = browser && link === 'unauthorized' ? 'The access code is wrong or has changed. Open the link of the scanner again, or enter the code in Settings.' : l.hint;
