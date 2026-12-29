@@ -3,11 +3,26 @@ import type { ScannerLink } from './link.ts';
 
 export type Send = (method: string, path: string, body: string | null) => Promise<{ code: number; body: string }>;
 
+/** The scanner answered, but did not do it. */
+export class Refused extends Error {
+  code: number;
+
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export function calls(send: Send): Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark'> {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const answer = await send(method, path, body === undefined ? null : JSON.stringify(body));
-    const data = JSON.parse(answer.body);
-    if (answer.code !== 200) throw new Error(data?.message ?? `The scanner answered ${answer.code}`);
+    let data: any = null;
+    try {
+      data = JSON.parse(answer.body);
+    } catch {
+      // older software answers in plain text when it does not know a request
+    }
+    if (answer.code !== 200 || data === null) throw new Refused(answer.code, data?.message ?? `The scanner answered ${answer.code}`);
     return data as T;
   }
 

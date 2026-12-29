@@ -6,12 +6,12 @@ import { share } from '../share'; // without extension: share.web.ts takes its p
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
 import { duration, type Mark, size } from '../view.ts';
 import { markLine, notesText, problemText, verdict, when } from '../workflow.ts';
-import { DetailsForm, filled } from './DetailsForm.tsx';
+import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
 /** Everything about one survey. Readable without the scanner; only changing the texts needs it. */
-export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; onBack: () => void }) {
+export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; drafts: Drafts; onBack: () => void }) {
   const { survey, here } = p.page;
-  const [form, setForm] = useState<ReturnType<typeof filled> | null>(null); // null: nothing changed yet
+  const form = p.drafts.get(p.page.key) as Filled | undefined; // none: nothing changed yet
   const [message, setMessage] = useState<string | null>(null);
   const [picture, setPicture] = useState<string | null>(null);
   const [mark, setMark] = useState<Mark | null>(null);
@@ -28,15 +28,15 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
   const save = async () => {
     if (!form || !p.link) return;
     try {
-      await p.book.describe(p.link, survey.id, form);
-      setForm(null);
+      await p.book.describe(p.link, p.page.key, form);
+      p.drafts.set(p.page.key, null);
       setMessage('Saved on the scanner');
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e)); // what was typed stays in the form
     }
   };
   const change = (next: Mark | null, id: string) => {
-    p.book.mark(p.online ? p.link : null, survey.id, id, next && { kind: next.kind, text: next.text, at_s: next.at_s, phone_time: next.phone_time, place: next.place });
+    p.book.mark(p.online ? p.link : null, p.page.key, id, next && { kind: next.kind, text: next.text, at_s: next.at_s, phone_time: next.phone_time, place: next.place });
     setMark(null);
   };
 
@@ -81,12 +81,12 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
             </View>
           </View>
         ) : <Text key={m.id} accessibilityRole="button" accessibilityHint="Change this mark" style={[s.text, d.mark]} onPress={() => setMark(m)}>{markLine(m)}</Text>)}
-        {!!p.page.waiting && <Text style={s.dim}>{p.page.waiting} not yet on the scanner</Text>}
+        {!!p.page.waiting && <Text style={s.dim}>{p.page.waiting} only on the phone{p.page.refused ? `. The scanner refused: ${p.page.refused}` : '. Sent when this recording is in the scanner again'}</Text>}
       </Card>
 
       {can ? (
         <Card>
-          <DetailsForm value={form ?? filled(survey)} onChange={(next) => { setForm(next); setMessage(null); }} />
+          <DetailsForm value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
           <Button testID="save" label="Save" tone="good" disabled={!form} onPress={save} />
         </Card>
       ) : (survey.project || survey.team || survey.note) && (
@@ -100,7 +100,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
       {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget
-        ? <Button testID="forget-yes" tone="bad" label="Remove from the phone now" onPress={() => { p.book.forget(p.page.key); p.onBack(); }} />
+        ? <Button testID="forget-yes" tone="bad" label={p.page.waiting ? `Remove, with ${p.page.waiting} marks that are only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); p.onBack(); }} />
         : <Button testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
     </>
   );

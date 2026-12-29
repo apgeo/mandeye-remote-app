@@ -3,16 +3,17 @@ import { Pressable, Text, View } from 'react-native';
 import { Button, Card, s } from '../ui.tsx';
 import type { Command, Details } from '../view.ts';
 import { type Check, checkSummary } from '../workflow.ts';
-import { DetailsForm, type Filled } from './DetailsForm.tsx';
+import { DetailsForm, type Drafts, type Filled } from './DetailsForm.tsx';
 
 export type Remembered = { project: string; team: string };
 
 /** Name and circumstances of the next recording. Nothing here is required. */
 export function StartForm(p: {
-  can: Record<Command, boolean>; busy: boolean; checks: Check[]; suggest: (project: string) => string; remembered: Remembered;
+  can: Record<Command, boolean>; busy: boolean; checks: Check[]; suggest: (project: string) => string; remembered: Remembered; drafts: Drafts;
   onStart: (command: 'start' | 'still', details: Details) => void;
 }) {
-  const [typed, setTyped] = useState<Partial<Filled>>({});
+  const typed = p.drafts.get('start') ?? {};
+  const setTyped = (next: Partial<Filled>) => p.drafts.set('start', next);
   const [more, setMore] = useState(false);
   const [confirm, setConfirm] = useState<'start' | 'still' | null>(null);
   const project = typed.project ?? p.remembered.project;
@@ -28,7 +29,7 @@ export function StartForm(p: {
   return (
     <>
       <Card>
-        <DetailsForm fields={['name']} value={value} onChange={setTyped} />
+        <DetailsForm fields={['name']} value={value} onChange={({ name }) => setTyped({ ...typed, name })} />
         <Pressable testID="more" accessibilityRole="button" accessibilityState={{ expanded: more }} style={{ minHeight: 40, justifyContent: 'center' }} onPress={() => setMore(!more)}>
           <Text style={s.dim}>{more ? 'Less' : about ? `${about}. Change` : 'Add cave, team or a note'}</Text>
         </Pressable>

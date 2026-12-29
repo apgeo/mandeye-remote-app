@@ -9,7 +9,7 @@ import { liveHint, type LiveInfo, mapHint } from '../view.ts';
 const NOTHING: LiveInfo = { state: 'connecting', pictures: 0, points: 0, missed: 0, tracking: 0, breaks: 0, walked: 0 };
 
 /** What the lidar sees now, or the map that grows while walking. */
-export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; kinds: string[]; recording: { id: string; at: () => number } | null; mapSince: number; onNewMap: () => void;
+export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; kinds: string[]; recording: { page: string; at: () => number } | null; mapSince: number; onNewMap: () => void;
   onMark: (id: string, mark: ReturnType<typeof newMark>['mark']) => void }) {
   const [info, setInfo] = useState(NOTHING);
   const [source, setSource] = useState<'now' | 'map'>('now');
@@ -23,7 +23,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
   const { recording } = p;
   // Places of an earlier map would be shown in the wrong spot.
-  const marks = !recording ? [] : p.book.marks(recording.id).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= p.mapSince).map((m) => m.place!);
+  const marks = !recording ? [] : p.book.marks(recording.page).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= p.mapSince).map((m) => m.place!);
   const mark = (kind: string) => {
     const made = newMark(kind, recording!.at(), source === 'map' && info.state === 'live' && info.tracking === 1 ? info.place ?? null : null);
     p.onMark(made.id, made.mark);
@@ -32,7 +32,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   };
   const keep = async (data: string) => {
     setPictureNumber(0); // or a view that is made again would take another one
-    if (recording) setSaid(await p.book.addPicture(recording.id, data) ? 'Picture kept with the survey' : 'The picture could not be kept');
+    if (recording) setSaid(await p.book.addPicture(recording.page, data) ? 'Picture kept with the survey' : 'The picture could not be kept');
   };
   return (
     <View style={v.all}>

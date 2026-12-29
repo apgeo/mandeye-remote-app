@@ -6,7 +6,8 @@ import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
 import type { Command, CommandResult, Details, LinkState, NewMark, Status, Survey } from './view.ts';
 
-export type Snapshot = { link: LinkState; status: Status | null };
+/** at: when the status arrived, if it is not new */
+export type Snapshot = { link: LinkState; status: Status | null; at?: number };
 export type SurveyList = { available: boolean; writable: boolean; surveys: Survey[] };
 
 export interface ScannerLink {
@@ -23,7 +24,7 @@ export interface ScannerLink {
 }
 
 type Native = {
-  snapshot(): { link: LinkState; status: string | null };
+  snapshot(): { link: LinkState; status: string | null; ageMs: number };
   start(target: string): void;
   stop(): void;
   request(method: string, path: string, body: string | null): Promise<{ code: number; body: string }>;
@@ -32,21 +33,27 @@ type Native = {
 
 const native = () => requireNativeModule<Native>('ScannerLink');
 
+let newest = 0;
+
 export function connect(connection: Connection, linkLostAfterS: number): ScannerLink {
   const service = native();
+  const mine = ++newest; // the service has one target, so an earlier link would ask the wrong scanner
   service.start(JSON.stringify({ ...connection, linkLostAfterS }));
 
   return {
     watch(listener) {
       const read = () => {
         const s = service.snapshot();
-        listener({ link: s.link, status: s.status ? JSON.parse(s.status) : null });
+        listener({ link: s.link, status: s.status ? JSON.parse(s.status) : null, at: Date.now() - s.ageMs });
       };
       const subscriptions = [service.addListener('onLink', read), service.addListener('onStatus', read)];
       read();
       return () => subscriptions.forEach((s) => s.remove());
     },
-    ...calls((method, path, body) => service.request(method, path, body)),
+    ...calls(async (method, path, body) => {
+      if (mine !== newest) throw new Error('This scanner is no longer connected');
+      return service.request(method, path, body);
+    }),
     stop: () => service.stop(),
   };
 }

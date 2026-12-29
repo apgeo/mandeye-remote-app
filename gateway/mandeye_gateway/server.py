@@ -27,7 +27,10 @@ async def check_token(request, handler):
     given = request.headers.get("X-Mandeye-Token", "")
     if not hmac.compare_digest(given.encode(), request.app[TOKEN].encode()):
         return error(401, "unauthorized", "Token missing or wrong.")
-    return await handler(request)
+    try:
+        return await handler(request)
+    except TimeoutError:
+        return error(503, "disk_silent", "The USB stick does not answer.")
 
 
 async def _body(request):
@@ -38,7 +41,8 @@ async def _body(request):
     except ValueError:
         raise web.HTTPBadRequest(text='{"error": "bad_json", "message": "The request is not valid JSON."}',
                                  content_type="application/json") from None
-    return data if isinstance(data, dict) else {}
+    # Half a character, such as a cut emoji, is possible in JSON but not in a file.
+    return {k: v.encode(errors="replace").decode() if isinstance(v, str) else v for k, v in data.items()} if isinstance(data, dict) else {}
 
 
 def _text(value, limit):

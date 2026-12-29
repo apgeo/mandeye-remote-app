@@ -8,6 +8,9 @@ const FIELDS: { key: keyof Filled; label: string; max: number }[] = [
   { key: 'team', label: 'Team', max: 200 }, { key: 'note', label: 'Note', max: 4000 },
 ];
 
+/** Typed, but not saved yet: by survey, and 'start' for the next one. Kept while other tabs are open. */
+export type Drafts = { get: (key: string) => Partial<Filled> | undefined; set: (key: string, value: Partial<Filled> | null) => void };
+
 export const filled = (x: Pick<Survey, keyof Filled>): Filled => ({ name: x.name ?? '', project: x.project ?? '', team: x.team ?? '', note: x.note ?? '' });
 
 export function DetailsForm(p: { value: Filled; onChange: (v: Filled) => void; fields?: (keyof Filled)[] }) {

@@ -358,6 +358,11 @@ export interface components {
             note: string | null;
             marks: components["schemas"]["Mark"][];
             problems: components["schemas"]["Problem"][];
+            /**
+             * @description Whether problems were looked for. limited with the original controller software; none for recordings found on the disk
+             * @enum {string}
+             */
+            watched: "full" | "limited" | "none";
             /** @description Point files without content */
             empty_files?: number;
             /** @description Numbers without a point file between the first and the last */

@@ -30,7 +30,7 @@ export function readWorkflow(text: string | null): Workflow {
 
 /** "Junction, Station" as typed in the settings */
 export function kinds(text: string): string[] {
-  const found = [...new Set(text.split(',').map((k) => k.trim().slice(0, 40)).filter(Boolean))].slice(0, MAX_KINDS);
+  const found = [...new Set(text.split(',').map((k) => [...k.trim()].slice(0, 40).join('')).filter(Boolean))].slice(0, MAX_KINDS);
   return found.length ? found : WORKFLOW.marks;
 }
 
@@ -115,8 +115,9 @@ export function verdict(s: Survey): { text: string; tone: Tone } {
   const critical = [...new Set(s.problems.filter((p) => p.severity === 'critical').map((p) => problemText(p.code)))];
   if (critical.length) wrong.push(critical.join(', '));
   if (wrong.length) return { text: `Consider repeating: ${wrong.join('; ')}`, tone: 'bad' };
-  if (s.interrupted) return { text: 'Interrupted: the recording has more than one part', tone: 'warning' };
+  if (s.interrupted) return { text: s.segments.length > 1 ? `Interrupted: the recording has ${s.segments.length} parts` : 'Ended without Stop: the last seconds may be missing', tone: 'warning' };
   if (s.problems.length) return { text: `Saved, with warnings: ${[...new Set(s.problems.map((p) => problemText(p.code)))].join(', ')}`, tone: 'warning' };
+  if (s.watched !== 'full') return { text: 'Files are there. Problems were not watched for', tone: 'quiet' };
   return { text: 'All files saved, no problems noticed', tone: 'good' };
 }
 

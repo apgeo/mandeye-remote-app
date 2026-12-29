@@ -20,7 +20,7 @@ class ScannerLinkModule : Module() {
     OnDestroy { Link.listener = null }
 
     /** What is known right now, for a screen that has just opened. */
-    Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status) }
+    Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status, "ageMs" to Link.statusAgeMs.toDouble()) }
 
     Function("start") { target: String ->
       Target.parse(target)

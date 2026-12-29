@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Book, memory, newMark } from './book.ts';
+import { Book, memory, newMark, type Storage } from './book.ts';
+import { calls } from './calls.ts';
 import { DemoScanner } from './demo.ts';
 import type { ScannerLink } from './link.ts';
-import type { Status, Survey } from './view.ts';
+import type { NewMark, Status, Survey } from './view.ts';
 import { type Check, checklist, checkSummary, kinds, nextName, notesText, readWorkflow, verdict, WORKFLOW } from './workflow.ts';
 
 const base = new DemoScanner().status();
 const now = Date.parse(base.system.time!);
 const survey = (more: Partial<Survey> = {}): Survey => ({ id: 'a', name: 'Main passage 2', kind: 'continuous', segments: [{ folder: 'continousScanning_0001', first: 0, last: 9 }],
   started_at: '2026-12-29T08:00:00Z', ended_at: null, phone_started_at: null, duration_s: 50, active: false, interrupted: false, files: 10, bytes: 2e7,
-  project: null, team: null, note: null, marks: [], problems: [], empty_files: 0, missing_files: 0, notes_files: [], ...more });
+  project: null, team: null, note: null, marks: [], problems: [], empty_files: 0, missing_files: 0, notes_files: [], watched: 'full', ...more });
 
 test('checks before the start: fine, wrong and unknown are three different things', () => {
   const states = (s: Partial<Status>, w = WORKFLOW, phone = now) => Object.fromEntries(checklist({ ...base, ...s }, w, phone).map((c: Check) => [c.id, c.state]));
@@ -50,6 +51,7 @@ test('settings survive damage', () => {
   assert.deepEqual(readWorkflow('null'), WORKFLOW);
   assert.deepEqual(readWorkflow('{"minMinutes":"x","maxClockS":5,"summary":false,"marks":[1,"A"," A ","B"],"other":1}'), { ...WORKFLOW, maxClockS: 5, summary: false, marks: ['A', 'B'] });
   assert.deepEqual(kinds(' , '), WORKFLOW.marks);
+  assert.ok(kinds('x'.repeat(39) + '😀😀')[0].endsWith('😀')); // half a character could not be stored
 });
 
 test('the summary promises nothing that was not checked', () => {
@@ -57,7 +59,9 @@ test('the summary promises nothing that was not checked', () => {
   assert.equal(verdict(survey()).tone, 'good');
   assert.match(verdict(survey({ missing_files: 1, problems: [lost] })).text, /1 file is missing; Lidar silent/);
   assert.equal(verdict(survey({ problems: [{ ...lost, code: 'hot', severity: 'warning' }] })).tone, 'warning');
-  assert.equal(verdict(survey({ interrupted: true })).tone, 'warning');
+  assert.match(verdict(survey({ interrupted: true })).text, /last seconds/);
+  assert.match(verdict(survey({ interrupted: true, segments: [...survey().segments, ...survey().segments] })).text, /2 parts/);
+  for (const watched of ['none', 'limited'] as const) assert.notEqual(verdict(survey({ watched })).tone, 'good');
   assert.equal(verdict(survey({ files: 0 })).tone, 'bad');
   assert.equal(verdict(survey({ active: true })).tone, 'active');
 });
@@ -68,65 +72,168 @@ test('notes to send', () => {
   for (const part of ['Main passage 2', 'Project: Cave', 'wet', '1:05  Junction: left', 'continousScanning_0001 0 to 9']) assert.ok(text.includes(part), part);
 });
 
+/** A scanner with these surveys, that can be out of reach. */
+function scanner(...surveys: Survey[]) {
+  const s = { surveys, reachable: true, sent: [] as string[], code: 200,
+    link: null as unknown as ScannerLink,
+    marks: (n = 0) => s.surveys[n].marks.map((m) => [m.at_s, m.kind, m.text]) };
+  const find = (id: string) => s.surveys.find((x) => x.id === id);
+  s.link = calls(async (method, path, body) => {
+    if (!s.reachable) throw new Error('No connection');
+    if (path === '/v1/surveys') return { code: 200, body: JSON.stringify({ available: true, writable: true, surveys: s.surveys }) };
+    const [, id, mark] = /surveys\/([^/]+)(?:\/marks\/(.+))?$/.exec(path)!;
+    s.sent.push(`${method} ${mark ?? id}`);
+    const x = find(decodeURIComponent(id));
+    if (!x) return { code: 404, body: '404: Not Found' };
+    if (s.code !== 200) return { code: s.code, body: '{"error":"x","message":"No room"}' };
+    if (!mark) Object.assign(x, JSON.parse(body!));
+    else {
+      x.marks = x.marks.filter((m) => m.id !== mark);
+      if (method === 'PUT') x.marks.push({ text: null, at_s: null, phone_time: null, place: null, ...(JSON.parse(body!) as NewMark), id: mark, folder: null, file: null });
+      x.marks.sort((a, b) => a.at_s! - b.at_s!);
+    }
+    return { code: 200, body: JSON.stringify(x) };
+  }) as ScannerLink;
+  return s;
+}
+const running = () => survey({ id: 'abc', active: true });
+const open = (storage: Storage, changed = () => {}) => new Book(storage, 'S', changed);
+
 test('marks made without a link are kept, sent later, and never twice', async () => {
-  const scanner = new DemoScanner();
-  await scanner.command('start', { name: 'Hall' });
-  const id = (await scanner.surveys()).surveys[0].id;
+  const s = scanner(running());
   const storage = memory();
-  let reachable = true;
-  const sent: string[] = [];
-  const guard = <T>(f: () => Promise<T>) => (reachable ? f() : Promise.reject(new Error('No connection')));
-  const link = {
-    surveys: () => guard(() => scanner.surveys()), describe: (i: string, d: object) => guard(() => scanner.describe(i, d)),
-    mark: (...a: Parameters<ScannerLink['mark']>) => guard(() => { sent.push(a[1]); return scanner.mark(...a); }), unmark: (...a: Parameters<ScannerLink['unmark']>) => guard(() => scanner.unmark(...a)),
-  } as unknown as ScannerLink;
-  const book = new Book(storage, 'S', () => {});
-  await book.refresh(link);
-
-  reachable = false;
+  const book = open(storage);
   const [one, two] = [newMark('Junction', 12.34, [1, 2, 3]), newMark('Station', 5)];
-  await book.mark(null, id, one.id, one.mark);
-  await book.mark(link, id, two.id, two.mark);
-  await book.mark(null, id, one.id, { ...one.mark, text: 'left' });
+  // the first even before the list was read
+  await book.mark(s.link, book.running('abc'), one.id, one.mark);
+  assert.deepEqual([book.unsent, s.sent.length], [1, 0]);
+  s.reachable = false;
+  await book.mark(s.link, book.running('abc'), two.id, two.mark);
+  await book.mark(null, book.running('abc'), one.id, { ...one.mark, text: 'left' });
   assert.equal(book.unsent, 2);
-  assert.deepEqual(book.marks(id).map((m) => [m.kind, m.text]), [['Station', null], ['Junction', 'left']]);
+  assert.deepEqual(book.marks(book.running('abc')).map((m) => [m.kind, m.text]), [['Station', null], ['Junction', 'left']]);
 
-  const again = new Book(storage, 'S', () => {}); // the app was closed meanwhile
+  const again = open(storage); // the app was closed meanwhile
   await again.load();
-  assert.equal(again.pages()[0].here, false);
-  assert.equal(again.pages()[0].waiting, 2);
-  reachable = true;
-  await again.refresh(link);
+  s.reachable = true;
+  await again.refresh(s.link);
   assert.deepEqual([again.unsent, again.pages()[0].here, again.pages()[0].survey.marks.length], [0, true, 2]);
-  assert.deepEqual((await scanner.surveys()).surveys[0].marks.map((m) => [m.at_s, m.text, m.place]), [[5, null, null], [12.3, 'left', [1, 2, 3]]]);
-  await again.refresh(link);
-  assert.equal(sent.length, 2);
-  await again.mark(link, id, two.id, null);
-  assert.equal(again.marks(id).length, 1);
+  assert.deepEqual(s.marks(), [[5, 'Station', null], [12.3, 'Junction', 'left']]);
+  await again.refresh(s.link);
+  assert.equal(s.sent.length, 2);
+  const page = again.running('abc');
+  await again.mark(s.link, page, two.id, null);
+  assert.equal(again.marks(page).length, 1);
 
-  assert.equal(await again.addPicture(id, 'data:x'), true);
-  const last = new Book(storage, 'S', () => {});
+  assert.equal(await again.addPicture(page, 'data:x'), true);
+  const last = open(storage);
   await last.load();
-  assert.equal(await last.picture(last.pages()[0].key), 'data:x');
-  assert.equal(last.pages()[0].survey.marks.length, 1);
-  await last.forget(last.pages()[0].key);
-  assert.equal((await storage.getAllKeys()).filter((k) => k !== 'marks-to-send').length, 0);
+  assert.deepEqual([await last.picture(page), last.pages()[0].survey.marks.length, last.unsent, last.pages()[0].here], ['data:x', 1, 0, false]);
+  await last.forget(page);
+  assert.deepEqual(await storage.getAllKeys(), []);
 });
 
-test('a text changed while the mark is being sent is sent too; a full phone is said', async () => {
-  const scanner = new DemoScanner();
-  await scanner.command('start');
-  const id = (await scanner.surveys()).surveys[0].id;
-  const book: Book = new Book({ ...memory(), setItem: async () => { throw new Error('full'); } }, '', () => {});
-  const { id: m, mark } = newMark('Note', 1);
+test('nothing goes to a recording with the same folder on another stick', async () => {
+  const folder = { id: 'continousScanning_0001-0' };
+  const old = { id: 'old', kind: 'Note', text: null, at_s: 1, phone_time: null, place: null, folder: null, file: null };
+  const [caveA, caveB] = [survey({ ...folder, name: 'Cave A', marks: [old] }), survey({ ...folder, name: 'Cave B', started_at: '2026-12-30T08:00:00Z' })];
+  const s = scanner(caveA);
+  const book = open(memory());
+  await book.refresh(s.link);
+  const a = book.pages()[0].key;
+  s.surveys = [caveB]; // another stick; the app has not noticed yet
+  const { id, mark } = newMark('Note', 1);
+  await book.mark(s.link, a, id, mark);
+  await book.mark(s.link, a, 'old', null);
+  await assert.rejects(book.describe(s.link, a, { note: 'x' }), /not in the scanner/);
+  assert.deepEqual([s.sent, book.unsent, caveB.marks.length], [[], 2, 0]);
+  assert.deepEqual(book.pages().map((p) => [p.survey.name, p.here, p.waiting, p.survey.marks.length]), [['Cave B', true, 0, 0], ['Cave A', false, 2, 1]]);
+  s.surveys = [caveA];
+  await book.refresh(s.link);
+  assert.deepEqual([book.unsent, caveA.marks.map((m) => m.id)], [0, [id]]);
+});
+
+test('a scanner with older software: nothing breaks, and what it does not keep is said', async () => {
+  const { marks: _m, problems: _p, notes_files: _n, project: _q, team: _t, note: _o, watched: _w, ...older } = survey();
+  const link = { ...calls(async (method, path) => (path.includes('/marks/') ? { code: 404, body: '404: Not Found' }
+    : { code: 200, body: JSON.stringify(method === 'GET' ? { available: true, writable: true, surveys: [older] } : older) })) } as ScannerLink;
+  const book = open(memory());
+  await book.refresh(link);
+  const page = book.pages()[0];
+  assert.ok(notesText(page.survey) && verdict(page.survey).tone !== 'good');
+  await assert.rejects(book.describe(link, page.key, { name: 'Main passage 2', note: 'wet' }), /too old to keep: note/);
+  const { id, mark } = newMark('Note', 1);
+  await book.mark(link, page.key, id, mark);
+  assert.equal(book.unsent, 1);
+  await assert.rejects(link.mark('a', 'b', mark), /The scanner answered 404/);
+});
+
+test('what the scanner will never take is not sent again', async () => {
+  const s = scanner(running());
+  const book = open(memory());
+  await book.refresh(s.link);
+  s.code = 400;
+  const { id, mark } = newMark('Note', 1);
+  await book.mark(s.link, book.running('abc'), id, mark);
+  await book.refresh(s.link);
+  assert.deepEqual([s.sent.length, book.unsent, book.pages()[0].refused, book.pages()[0].survey.marks.length], [1, 0, 'No room', 1]);
+});
+
+test('a text changed while the mark is being sent is sent too', async () => {
+  const s = scanner(running());
+  const book = open(memory());
+  await book.refresh(s.link);
+  const page = book.running('abc');
+  const { id, mark } = newMark('Note', 1);
   let first = true;
-  const link = { surveys: () => scanner.surveys(), unmark: scanner.unmark.bind(scanner), mark: async (...a: Parameters<ScannerLink['mark']>) => {
-    if (first) { first = false; await book.mark(link, id, m, { ...mark, text: 'later' }); }
-    return scanner.mark(...a);
-  } } as unknown as ScannerLink;
-  await book.mark(link, id, m, mark);
-  assert.equal(book.marks(id)[0].text, 'later');
+  const link: ScannerLink = { ...s.link, mark: async (...a) => {
+    if (first) { first = false; await book.mark(link, page, id, { ...mark, text: 'later' }); }
+    return s.link.mark(...a);
+  } };
+  await book.mark(link, page, id, mark);
+  assert.equal(book.marks(page)[0].text, 'later');
   await book.send(link);
-  assert.equal((await scanner.surveys()).surveys[0].marks[0].text, 'later');
-  assert.deepEqual([book.unsent, book.full], [0, true]);
+  assert.deepEqual([s.marks(), book.unsent], [[[1, 'Note', 'later']], 0]);
+});
+
+test('a full phone: pictures make room for marks, and what is not safe is said', async () => {
+  const s = scanner(running());
+  const inner = memory();
+  let room = Infinity;
+  const storage: Storage = { ...inner, setItem: async (k, v) => {
+    const others = await Promise.all((await inner.getAllKeys()).filter((x) => x !== k).map(async (x) => (await inner.getItem(x))!.length));
+    if (others.reduce((a, b) => a + b, v.length) > room) throw new Error('full');
+    await inner.setItem(k, v);
+  } };
+  const book = open(storage);
+  await book.refresh(s.link);
+  const page = book.running('abc');
+  await book.addPicture(page, 'x'.repeat(5000));
+  room = 5000;
+  const [one, two] = [newMark('Note', 1), newMark('Note', 2)];
+  await book.mark(null, page, one.id, one.mark);
+  assert.deepEqual([book.unsafe, await book.picture(page)], [0, null]);
+  room = 10;
+  await book.mark(null, page, two.id, two.mark);
+  assert.deepEqual([book.unsafe, book.full, book.unsent], [1, true, 2]);
+  await book.send(s.link);
+  assert.deepEqual([book.unsafe, book.unsent, s.marks().length], [0, 0, 2]);
+});
+
+test('marks made before the stored ones are read, and after another scanner was chosen', async () => {
+  const s = scanner(running());
+  const storage = memory();
+  const before = open(storage);
+  await before.mark(null, before.running('abc'), 'a', newMark('Note', 1).mark);
+  const book = open(storage);
+  const loading = book.load();
+  await book.mark(null, book.running('abc'), 'b', newMark('Note', 2).mark);
+  await loading;
+  assert.equal(book.unsent, 2);
+  book.close();
+  await book.refresh(s.link);
+  assert.deepEqual(s.sent, []);
+  const next = open(storage);
+  await next.load();
+  assert.equal(next.unsent, 2);
 });

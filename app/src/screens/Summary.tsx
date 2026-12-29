@@ -5,17 +5,18 @@ import type { ScannerLink } from '../link.ts';
 import { Button, Card, Row, s, TONE } from '../ui.tsx';
 import { duration, size } from '../view.ts';
 import { verdict } from '../workflow.ts';
-import { DetailsForm, filled } from './DetailsForm.tsx';
+import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
 /** After a recording: is it good, or should this part be repeated while we are still here? */
-export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; onDetails: () => void; onDone: () => void }) {
+export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; checking: boolean; drafts: Drafts; onDetails: () => void; onDone: () => void }) {
   const { survey } = p.page;
-  const [form, setForm] = useState<ReturnType<typeof filled> | null>(null);
+  const form = p.drafts.get(p.page.key) as Filled | undefined;
   const [message, setMessage] = useState<string | null>(null);
-  const v = verdict(survey);
+  const v = p.checking || survey.active ? { text: 'Checking what was saved', tone: 'active' as const } : verdict(survey);
   const save = async (then: () => void) => {
     try {
-      if (form && p.link) await p.book.describe(p.link, survey.id, form);
+      if (form && p.link) await p.book.describe(p.link, p.page.key, form);
+      p.drafts.set(p.page.key, null);
       then();
     } catch (e) {
       setMessage(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
@@ -28,10 +29,10 @@ export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; o
       {!survey.active && <Row name="Duration" value={duration(survey.duration_s)} />}
       <Row name="Saved" value={`${survey.files ?? 0} files, ${size(survey.bytes)}`} />
       <Row name="Marks" value={`${survey.marks.length}${p.page.waiting ? `, ${p.page.waiting} not sent` : ''}`} />
-      <DetailsForm fields={['name', 'note']} value={form ?? filled(survey)} onChange={(next) => { setForm(next); setMessage(null); }} />
+      <DetailsForm fields={['name', 'note']} value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
       {message && <Text style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <View style={s.buttons}>
-        <Button testID="summary-details" label="Details" onPress={() => save(p.onDetails)} />
+        <Button testID="summary-details" label="Details" onPress={p.onDetails} />
         <Button testID="summary-done" tone="good" label={form ? 'Save' : 'Done'} disabled={!!form && !p.online} onPress={() => save(p.onDone)} />
       </View>
     </Card>

@@ -58,9 +58,9 @@ def write(root, folder, formats, survey):
     os.makedirs(os.path.join(root, folder), exist_ok=True)
     written = []
     for kind in formats:
-        if kind == "csv" and not survey["marks"]:
-            continue
         name = f"{folder}/{first['folder']}_{first['first']:04d}.{kind}"  # not the survey's name: that may change
+        if kind == "csv" and not survey["marks"] and not os.path.exists(os.path.join(root, name)):
+            continue  # but a mark that was removed must also leave the file
         with open(os.path.join(root, name + ".new"), "w", encoding="utf-8") as f:
             f.write(FORMATS[kind](survey))
             f.flush()

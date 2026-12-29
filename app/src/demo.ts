@@ -80,7 +80,7 @@ export class DemoScanner implements ScannerLink {
     } else {
       if (this.state !== 'idle') return refuse('not_idle', 'A recording is already running.');
       const kind = command === 'still' ? 'still' : 'continuous';
-      this.list.unshift({ id: String(Date.now()), name: null, project: null, team: null, note: null, ...clean(details), marks: [], problems: [], notes_files: [],
+      this.list.unshift({ id: String(Date.now()), name: null, project: null, team: null, note: null, ...clean(details), marks: [], problems: [], notes_files: [], watched: 'full',
         empty_files: 0, missing_files: 0, kind, started_at: new Date().toISOString(), ended_at: null, active: true,
         interrupted: false, files: 0, bytes: 0, segments: [] });
       this.go(command === 'still' ? 'still_countdown' : 'recording');

@@ -25,7 +25,7 @@ SAVE_PROBLEMS_S = 10  # a loose cable must not make the stick busy with the list
 
 def new_fields():
     """What lists written by older versions lack."""
-    return {"project": None, "team": None, "note": None, "marks": [], "problems": [], "notes_files": []}
+    return {"project": None, "team": None, "note": None, "marks": [], "problems": [], "notes_files": [], "watched": "none"}
 
 
 def utc(timestamp):
@@ -86,13 +86,14 @@ class Store:
         body = json.dumps(self.surveys, sort_keys=True)
         data = {"sequence": self.sequence, "check": zlib.crc32(body.encode()), "surveys": self.surveys}
         try:
+            whole = json.dumps(data, ensure_ascii=False).encode()  # before the file is opened, because that empties it
             path = os.path.join(self.root, SLOTS[self.sequence % 2])
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
+            with open(path, "wb") as f:
+                f.write(whole)
                 f.flush()
                 os.fsync(f.fileno())
             self.saved = True
-        except OSError:
+        except (OSError, ValueError):
             self.sequence -= 1  # keeps the good file untouched at the next attempt
             self.saved = False
         return self.saved
@@ -169,7 +170,12 @@ class Tracker:
             self.started = now - max(0.0, self.wall() - _parse(left["started_at"]))
         else:
             left["interrupted"] = True
-            self._close(sample)
+            # It ended with its last file, not now: the scanner may have been off for days.
+            numbers = file_numbers(os.path.join(self.store.root, left["segments"][-1]["folder"]))
+            begin = _parse(left["started_at"])
+            end = self._written(left["segments"][-1]["folder"], numbers[-1]) if numbers else begin
+            self._close(sample, end if begin <= end <= self.wall() else begin)
+            self._closed = None  # what is wrong now has nothing to do with it
 
     def _open(self, sample, kind, now):
         details, phone_time = {}, None
@@ -179,6 +185,7 @@ class Tracker:
         self.active = {
             **new_fields(), "id": uuid.uuid4().hex[:12], "name": None, **details, "kind": kind, "started_at": utc(self.wall()), "ended_at": None,
             "phone_started_at": phone_time, "duration_s": None, "active": True, "interrupted": False,
+            "watched": "limited" if sample.limited else "full",
             "segments": [{"folder": self._folder(sample, kind), "first": last_number(sample.folders.values()) + 1, "last": None}]}
         self.started = now
         self._gone_since = self._back_at = None
@@ -186,6 +193,8 @@ class Tracker:
         self.store.save()
 
     def _continue(self, sample, kind):
+        if sample.limited:
+            self.active["watched"] = "limited"
         folder = self._folder(sample, kind)
         if folder and folder != self.active["segments"][-1]["folder"]:
             self._finish_segment()
@@ -198,12 +207,13 @@ class Tracker:
         numbers = [n for n in file_numbers(os.path.join(self.store.root, segment["folder"])) if n >= segment["first"]]
         segment["last"] = numbers[-1] if numbers else None
 
-    def _close(self, sample):
+    def _close(self, sample, end=None):
+        end = self.wall() if end is None else end
         self._finish_segment()
         # a restart that recorded nothing leaves an empty segment
         self.active["segments"] = [s for s in self.active["segments"] if s["last"] is not None] or self.active["segments"][:1]
-        self.active["ended_at"] = utc(self.wall())
-        self.active["duration_s"] = round(max(0.0, self.wall() - _parse(self.active["started_at"])), 1)
+        self.active["ended_at"] = utc(end)
+        self.active["duration_s"] = round(max(0.0, end - _parse(self.active["started_at"])), 1)
         self.active["active"] = False
         for problem in self.active["problems"]:
             if problem["lasted_s"] is None:
@@ -221,7 +231,7 @@ class Tracker:
         if s and s.formats and not survey["active"] and (survey["notes_files"] or survey["marks"] or any(survey[d] for d in DETAILS)):
             try:
                 survey["notes_files"] = notes.write(self.store.root, s.folder, s.formats, survey)
-            except OSError as e:  # the list is what counts
+            except (OSError, ValueError) as e:  # the list is what counts
                 log.warning("notes not written: %s", e)
         self.store.save()
 
@@ -248,6 +258,8 @@ class Tracker:
             if key in known or old or again or len(survey["problems"]) >= (self.settings.max_problems if self.settings else 200):
                 continue
             began = round(max(0.0, at - a["since_s"]), 1)
+            if not survey["active"] and began > survey["duration_s"] + 1.5:
+                continue  # for example the stick was pulled after the recording
             survey["problems"].append({"code": a["code"], "severity": a["severity"], "lidar": a["lidar"], "at_s": began,
                                        "lasted_s": None if survey["active"] else 0.0})
             changed = True

@@ -1,6 +1,7 @@
 // What the phone knows about surveys: a copy that can be read without the scanner, and marks that still have to be sent.
+import { Refused } from './calls.ts';
 import type { ScannerLink } from './link.ts';
-import type { Mark, NewMark, Survey } from './view.ts';
+import type { Details, Mark, NewMark, Survey } from './view.ts';
 
 export interface Storage {
   getItem(key: string): Promise<string | null>;
@@ -18,23 +19,32 @@ export function memory(): Storage {
   };
 }
 
-type Waiting = { survey: string; id: string; mark: NewMark | null }; // null: to be removed
-export type Page = { key: string; survey: Survey; scanner: string; seenAt: number; here: boolean; waiting: number };
+/** page: key of the survey. mark null: to be removed. refused: the scanner's reason, it is not sent again */
+type Waiting = { page: string; id: string; mark: NewMark | null; refused?: string };
+type Saved = { survey: Survey; scanner: string; seenAt: number };
+export type Page = Saved & { key: string; here: boolean; waiting: number; refused: string | null };
 
-const PAGE = 'survey:', PICTURE = 'picture:', WAITING = 'marks-to-send';
+const PAGE = 'survey:', PICTURE = 'picture:', MARK = 'mark:';
 // Surveys found on the disk are named after their folder, and another stick may have the same folder.
 const key = (s: Survey) => `${s.id}|${s.started_at ?? ''}`;
+const unknown = (id: string) => `${id}|?`; // a recording that is running, but has not been read yet
+const fromFolder = (k: string) => /_\d+-\d+\|/.test(k);
+const place = (w: Waiting) => `${MARK}${w.page}|${w.id}`;
+
+/** What a scanner with older software leaves out. */
+const whole = (s: Survey): Survey => ({ ...s, project: s.project ?? null, team: s.team ?? null, note: s.note ?? null, marks: s.marks ?? [], problems: s.problems ?? [],
+  notes_files: s.notes_files ?? [], segments: s.segments ?? [], watched: s.watched ?? 'none' });
 
 export class Book {
   available = true;
   writable = true;
   error: string | null = null;
-  /** Not everything could be kept on the phone. */
-  full = false;
-  private saved = new Map<string, { survey: Survey; scanner: string; seenAt: number }>();
+  private saved = new Map<string, Saved>();
   private here: string[] = []; // keys of what is on the scanner, in its order
   private waiting: Waiting[] = [];
+  private failed = new Set<string>(); // what the phone's storage did not take
   private sending = false;
+  private closed = false;
   private storage: Storage;
   private scanner: string;
   private changed: () => void;
@@ -42,24 +52,32 @@ export class Book {
   constructor(storage: Storage, scanner: string, changed: () => void) {
     this.storage = storage;
     this.scanner = scanner;
-    this.changed = changed;
+    this.changed = () => { if (!this.closed) changed(); };
+  }
+
+  /** Another scanner is chosen: nothing more may be sent from here. */
+  close() {
+    this.closed = true;
   }
 
   async load() {
     try {
-      for (const k of await this.storage.getAllKeys()) {
-        if (!k.startsWith(PAGE)) continue;
-        try {
-          const page = JSON.parse((await this.storage.getItem(k))!);
-          if (page?.survey?.id && !this.saved.has(key(page.survey))) this.saved.set(key(page.survey), page);
-        } catch {
-          // one damaged page must not hide the others
+      const all = await this.storage.getAllKeys();
+      const read = async (prefix: string, use: (value: any) => void) => {
+        for (const k of all) {
+          if (!k.startsWith(prefix)) continue;
+          try {
+            use(JSON.parse((await this.storage.getItem(k)) ?? 'null'));
+          } catch {
+            // one damaged entry must not hide the others
+          }
         }
-      }
-      const waiting = JSON.parse((await this.storage.getItem(WAITING)) ?? '[]');
-      if (Array.isArray(waiting)) this.waiting = [...waiting, ...this.waiting];
+      };
+      await read(MARK, (w: Waiting | null) => { if (w?.id && w.page && !this.waiting.some((x) => place(x) === place(w))) this.waiting.push(w); });
+      this.changed();
+      await read(PAGE, (p: Saved | null) => { if (p?.survey?.id && !this.saved.has(key(p.survey))) this.saved.set(key(p.survey), { ...p, survey: whole(p.survey) }); });
     } catch {
-      this.full = true;
+      this.failed.add('');
     }
     this.changed();
   }
@@ -67,43 +85,86 @@ export class Book {
   private async keep(k: string, value: string) {
     try {
       await this.storage.setItem(k, value);
-      this.full = false;
+      this.failed.delete(k);
     } catch {
-      this.full = true; // said on the screen; the scanner has everything that was sent
+      this.failed.add(k); // said on the screen
+    }
+    this.changed();
+  }
+
+  /** Marks are worth more than pictures: makes room for them, oldest survey first. */
+  private async keepMark(w: Waiting) {
+    await this.keep(place(w), JSON.stringify(w));
+    if (!this.failed.has(place(w))) return;
+    const age = (k: string) => this.saved.get(k.slice(PICTURE.length))?.survey.started_at ?? '';
+    const pictures = (await this.storage.getAllKeys().catch(() => [])).filter((k) => k.startsWith(PICTURE)).sort((a, b) => age(a).localeCompare(age(b)));
+    for (const k of pictures) {
+      await this.drop(k);
+      if (!this.waiting.includes(w)) return;
+      await this.keep(place(w), JSON.stringify(w));
+      if (!this.failed.has(place(w))) return;
     }
   }
 
-  private put(survey: Survey) {
+  private async drop(k: string) {
+    this.failed.delete(k);
+    await this.storage.removeItem(k).catch(() => {});
+  }
+
+  /** The phone could not keep a copy of everything. */
+  get full() { return this.failed.size > 0; }
+
+  /** Marks that are lost if the app ends now. */
+  get unsafe() { return this.waiting.filter((w) => this.failed.has(place(w))).length; }
+
+  get unsent() { return this.waiting.filter((w) => !w.refused).length; }
+
+  private put(given: Survey) {
+    const survey = whole(given);
     const k = key(survey);
     const before = this.saved.get(k);
     const page = { survey, scanner: this.scanner, seenAt: Date.now() };
     this.saved.set(k, page);
     if (JSON.stringify(before?.survey) !== JSON.stringify(survey)) void this.keep(PAGE + k, JSON.stringify(page));
+    for (const w of this.waiting.filter((x) => x.page === unknown(survey.id))) { // now it is known which one it is
+      const known = { ...w, page: k };
+      this.waiting = this.waiting.map((x) => (x === w ? known : x));
+      void this.keepMark(known).then(() => this.drop(place(w)));
+    }
     return k;
+  }
+
+  /** Key of the recording that is running. */
+  running(id: string) {
+    return this.here.find((k) => this.saved.get(k)?.survey.id === id) ?? [...this.saved].findLast(([k, p]) => p.survey.id === id && p.survey.active && !fromFolder(k))?.[0] ?? unknown(id);
   }
 
   /** Newest first. here: on the connected scanner */
   pages(): Page[] {
     const all = [...this.saved].map(([k, p]) => {
-      const mine = this.waiting.filter((w) => w.survey === p.survey.id);
-      return { ...p, key: k, here: this.here.includes(k), waiting: mine.length, survey: mine.length ? { ...p.survey, marks: withWaiting(p.survey.marks, mine) } : p.survey };
+      const mine = this.waiting.filter((w) => w.page === k);
+      return { ...p, key: k, here: this.here.includes(k), waiting: mine.length, refused: mine.find((w) => w.refused)?.refused ?? null,
+        survey: mine.length ? { ...p.survey, marks: withWaiting(p.survey.marks, mine) } : p.survey };
     });
     return all.sort((a, b) => Number(!!b.survey.active && b.here) - Number(!!a.survey.active && a.here) || (b.survey.started_at ?? '').localeCompare(a.survey.started_at ?? ''));
   }
 
-  /** The marks of a recording that is running, even if the list was never read from the scanner. */
-  marks(survey: string): Mark[] {
-    const page = [...this.saved.values()].findLast((p) => p.survey.id === survey);
-    return withWaiting(page?.survey.marks ?? [], this.waiting.filter((w) => w.survey === survey));
+  marks(page: string): Mark[] {
+    return withWaiting(this.saved.get(page)?.survey.marks ?? [], this.waiting.filter((w) => w.page === page));
+  }
+
+  private async read(link: ScannerLink) {
+    const list = await link.surveys();
+    this.available = list.available;
+    this.writable = list.writable;
+    this.here = list.surveys.map((s) => this.put(s));
   }
 
   /** Reads the list and sends what is waiting. */
   async refresh(link: ScannerLink) {
+    if (this.closed) return;
     try {
-      const list = await link.surveys();
-      this.available = list.available;
-      this.writable = list.writable;
-      this.here = list.surveys.map((s) => this.put(s));
+      await this.read(link);
       this.error = null;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
@@ -112,35 +173,50 @@ export class Book {
     await this.send(link);
   }
 
-  async describe(link: ScannerLink, id: string, details: Parameters<ScannerLink['describe']>[1]) {
-    this.put(await link.describe(id, details));
+  async describe(link: ScannerLink, page: string, details: Details) {
+    if (fromFolder(page)) await this.read(link); // is it still the same stick?
+    if (this.closed || !this.here.includes(page)) throw new Error('This recording is not in the scanner now.');
+    const answer = whole(await link.describe(this.saved.get(page)!.survey.id, details));
+    this.put(answer);
     this.changed();
+    const lost = (['name', 'project', 'team', 'note'] as const).filter((k) => details[k]?.trim() && !answer[k]);
+    if (lost.length) throw new Error(`The software of this scanner is too old to keep: ${lost.join(', ')}`);
   }
 
   /** Kept on the phone first, so a mark is never lost with the link. The same id again changes it; null removes it. */
-  async mark(link: ScannerLink | null, survey: string, id: string, mark: NewMark | null) {
-    this.waiting = [...this.waiting.filter((w) => w.survey !== survey || w.id !== id), { survey, id, mark }];
+  async mark(link: ScannerLink | null, page: string, id: string, mark: NewMark | null) {
+    const w: Waiting = { page, id, mark };
+    this.waiting = [...this.waiting.filter((x) => place(x) !== place(w)), w];
     this.changed();
-    await this.keep(WAITING, JSON.stringify(this.waiting));
+    await this.keepMark(w);
     if (link) await this.send(link);
   }
 
-  get unsent() { return this.waiting.length; }
-
+  /** Only to surveys that are in the scanner now; the others wait for their stick. */
   async send(link: ScannerLink) {
-    if (this.sending || !this.waiting.length) return;
+    const ready = () => this.waiting.filter((w) => !w.refused && this.here.includes(w.page));
+    if (this.sending || this.closed || !ready().length) return;
     this.sending = true;
     try {
-      for (const w of [...this.waiting]) {
+      if (ready().some((w) => fromFolder(w.page))) await this.read(link).catch(() => { this.here = []; });
+      for (const w of ready()) {
+        if (this.closed) return;
         if (!this.waiting.includes(w)) continue; // changed meanwhile, the newer one follows
+        const survey = this.saved.get(w.page)!.survey.id;
         try {
-          this.put(w.mark ? await link.mark(w.survey, w.id, w.mark) : await link.unmark(w.survey, w.id));
+          this.put(w.mark ? await link.mark(survey, w.id, w.mark) : await link.unmark(survey, w.id));
+          if (!this.waiting.includes(w)) continue;
           this.waiting = this.waiting.filter((x) => x !== w);
-        } catch {
-          // No link, or the stick with this survey is not in the scanner: stays, and is tried again later.
+          await this.drop(place(w));
+        } catch (e) {
+          // Without a link it stays and is tried again. What the scanner will never take must not be sent for ever.
+          if (e instanceof Refused && e.code === 400) {
+            const refused = { ...w, refused: e.message };
+            this.waiting = this.waiting.map((x) => (x === w ? refused : x));
+            await this.keepMark(refused);
+          }
         }
       }
-      await this.keep(WAITING, JSON.stringify(this.waiting));
     } finally {
       this.sending = false;
     }
@@ -149,21 +225,22 @@ export class Book {
 
   picture = (k: string) => this.storage.getItem(PICTURE + k).catch(() => null);
 
-  /** One per survey: the newest. @param survey its id */
-  async addPicture(survey: string, data: string): Promise<boolean> {
-    const found = [...this.saved].findLast(([, p]) => p.survey.id === survey);
-    if (!found) return false;
-    await this.keep(PICTURE + found[0], data);
-    this.changed();
-    return !this.full;
+  /** One per survey: the newest. */
+  async addPicture(page: string, data: string): Promise<boolean> {
+    if (!this.saved.has(page)) return false;
+    const k = PICTURE + page;
+    await this.keep(k, data);
+    return !this.failed.delete(k); // not kept: that is said at once and needs no further mention
   }
 
   /** Only the copy on the phone. */
   async forget(k: string) {
+    const marks = this.waiting.filter((w) => w.page === k);
     this.saved.delete(k);
     this.here = this.here.filter((h) => h !== k);
+    this.waiting = this.waiting.filter((w) => w.page !== k);
+    await Promise.all([PAGE + k, PICTURE + k, ...marks.map(place)].map((x) => this.drop(x)));
     this.changed();
-    await Promise.all([this.storage.removeItem(PAGE + k), this.storage.removeItem(PICTURE + k)]).catch(() => {});
   }
 }
 
@@ -177,8 +254,8 @@ function withWaiting(marks: Mark[], waiting: Waiting[]): Mark[] {
 }
 
 let count = 0;
-export function newMark(kind: string, at_s: number | null, place: number[] | null = null): { id: string; mark: NewMark } {
+export function newMark(kind: string, at_s: number | null, where: number[] | null = null): { id: string; mark: NewMark } {
   const now = new Date();
   const id = `${now.getTime().toString(36)}-${(count++).toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
-  return { id, mark: { kind, text: null, at_s: at_s === null ? null : Math.round(at_s * 10) / 10, place, phone_time: now.toISOString() } };
+  return { id, mark: { kind, text: null, at_s: at_s === null ? null : Math.round(at_s * 10) / 10, place: where, phone_time: now.toISOString() } };
 }

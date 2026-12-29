@@ -101,6 +101,8 @@ class Server(unittest.IsolatedAsyncioTestCase):
         await self.call("PUT", "/v1/surveys/none", "Error", 404, json={"name": "x"})
         details = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", json={"project": "P", "note": "n"})
         self.assertEqual((details["name"], details["project"], details["note"]), ("Höhle 1", "P", "n"))
+        cut = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", data=b'{"team": "A\\ud83d"}')
+        self.assertEqual(cut["team"], "A?")
         mark = f"/v1/surveys/{survey['id']}/marks/"
         marked = await self.call("PUT", mark + "a-1", "Survey", json={"kind": "Station", "at_s": 3, "place": [1, 2, 3]})
         self.assertEqual((marked["marks"][0]["kind"], marked["marks"][0]["folder"]), ("Station", "continousScanning_0000"))

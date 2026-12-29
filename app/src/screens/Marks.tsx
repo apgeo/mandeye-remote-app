@@ -1,33 +1,37 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { newMark } from '../book.ts';
 import { Button, Card, color, s } from '../ui.tsx';
-import type { NewMark } from '../view.ts';
-import { duration } from '../view.ts';
+import { duration, type NewMark } from '../view.ts';
 
-/** One tap keeps the moment; the text can follow, or not. */
-export function Marks(p: { kinds: string[]; at: () => number | null; place?: number[] | null; onMark: (id: string, mark: NewMark | null) => void; unsent: number; count: number }) {
+const PAUSE_MS = 1500;
+
+/** One tap keeps the moment; the text can follow, or not. Whatever is typed is kept, also when another tab is opened. */
+export function Marks(p: { kinds: string[]; at: () => number | null; onMark: (id: string, mark: NewMark | null) => void; count: number; unsent: number; unsafe: number }) {
   const [last, setLast] = useState<{ id: string; mark: NewMark } | null>(null);
   const [text, setText] = useState('');
-  const [saved, setSaved] = useState(false);
+  const kept = !!last && text.trim() === (last.mark.text ?? '');
 
-  const finish = () => { // a text that was typed but not saved must not get lost with the next mark
-    if (last && text.trim() !== (last.mark.text ?? '')) p.onMark(last.id, { ...last.mark, text: text.trim() || null });
-  };
-  const add = (kind: string) => {
-    finish();
-    const made = newMark(kind, p.at(), p.place ?? null);
-    setLast(made);
-    setText('');
-    setSaved(false);
-    p.onMark(made.id, made.mark);
-  };
-  const save = () => {
-    if (!last) return;
+  const keep = () => {
+    if (!last || kept) return;
     const mark = { ...last.mark, text: text.trim() || null };
     p.onMark(last.id, mark);
     setLast({ ...last, mark });
-    setSaved(true);
+  };
+  const newest = useRef(keep);
+  newest.current = keep;
+  useEffect(() => {
+    const timer = setTimeout(() => newest.current(), PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [text]);
+  useEffect(() => () => newest.current(), []);
+
+  const add = (kind: string) => {
+    keep();
+    const made = newMark(kind, p.at());
+    setLast(made);
+    setText('');
+    p.onMark(made.id, made.mark);
   };
   return (
     <Card>
@@ -37,16 +41,14 @@ export function Marks(p: { kinds: string[]; at: () => number | null; place?: num
       </View>
       {last && (
         <>
-          <Text testID="last-mark" accessibilityLiveRegion="polite" style={s.text}>{last.mark.kind} at {duration(last.mark.at_s)} kept{saved ? ', with text' : ''}</Text>
+          <Text testID="last-mark" accessibilityLiveRegion="polite" style={s.text}>{last.mark.kind} at {duration(last.mark.at_s)}{kept ? ' kept' : ''}</Text>
           <TextInput testID="mark-text" style={s.input} value={text} maxLength={500} placeholder="What is here? (optional)" placeholderTextColor={color.dim}
-            onChangeText={(t) => { setText(t); setSaved(false); }} onSubmitEditing={save} />
-          <View style={s.buttons}>
-            <Button testID="mark-undo" label="Remove" onPress={() => { p.onMark(last.id, null); setLast(null); }} />
-            <Button testID="mark-save" tone="good" label="Save text" disabled={text.trim() === (last.mark.text ?? '')} onPress={save} />
-          </View>
+            onChangeText={setText} onSubmitEditing={keep} />
+          <Button testID="mark-undo" label="Remove this mark" onPress={() => { p.onMark(last.id, null); setLast(null); }} />
         </>
       )}
-      <Text style={s.dim}>{p.count} {p.count === 1 ? 'mark' : 'marks'} so far{p.unsent ? `. ${p.unsent} on the phone, sent when the scanner can be reached` : ''}</Text>
+      <Text style={s.dim}>{p.count} {p.count === 1 ? 'mark' : 'marks'} so far{p.unsent ? `. ${p.unsent} on the phone, not yet on the scanner` : ''}</Text>
+      {!!p.unsafe && <Text testID="unsafe" style={[s.text, { color: '#ffd180' }]}>The phone's storage is full. Keep the app open until the marks are on the scanner.</Text>}
     </Card>
   );
 }

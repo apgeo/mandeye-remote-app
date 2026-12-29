@@ -5,15 +5,16 @@ import type { ScannerLink } from '../link.ts';
 import { Button, Card, color, s } from '../ui.tsx';
 import { duration, size } from '../view.ts';
 import { verdict, when } from '../workflow.ts';
+import type { Drafts } from './DetailsForm.tsx';
 import { SurveyDetails } from './SurveyDetails.tsx';
 
 /** @param open key of the survey whose details are shown */
-export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online: boolean; refresh: () => void; open: string | null; onOpen: (key: string | null) => void }) {
+export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online: boolean; refresh: () => void; drafts: Drafts; open: string | null; onOpen: (key: string | null) => void }) {
   const [search, setSearch] = useState('');
   const { book, online } = p;
   const pages = book.pages();
   const open = pages.find((x) => x.key === p.open);
-  if (open) return <SurveyDetails key={open.key} page={open} book={book} link={p.link} online={online} onBack={() => p.onOpen(null)} />;
+  if (open) return <SurveyDetails key={open.key} page={open} book={book} link={p.link} online={online} drafts={p.drafts} onBack={() => p.onOpen(null)} />;
 
   const words = search.trim().toLowerCase();
   const found = pages.filter(({ survey: x }) => !words || [x.name, x.project, x.team, x.note, ...x.marks.flatMap((m) => [m.kind, m.text])].some((t) => t?.toLowerCase().includes(words)));

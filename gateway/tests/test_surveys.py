@@ -119,6 +119,47 @@ class Disk(unittest.TestCase):
         found = [(p["code"], p["at_s"], p["lasted_s"]) for p in self.list()[0]["problems"]]
         self.assertEqual(found, [("hot", 0.0, 9.0), ("lidar_lost", 9.0, 21.0), ("stopped_unexpectedly", 30.0, 0.0)])
 
+    def test_what_happens_after_the_end_is_not_a_problem_of_the_recording(self):
+        self.see("idle")
+        self.record()
+        self.see("idle", seconds=2)
+        self.t.watch([self.alert("storage_missing")], self.time)
+        self.assertEqual(self.list()[0]["problems"], [])
+
+    def test_power_cut_and_start_on_the_next_day(self):
+        self.see("idle")
+        self.record(end=False)
+        for n in range(self.n):
+            path = pathlib.Path(self.folders["continuous"]) / f"lidar{n:04d}.laz"
+            os.utime(path, (self.time, self.time))
+        self.time += 86400
+        self.new_gateway()
+        self.restart_controller()
+        self.see("idle")
+        self.t.watch([self.alert("under_voltage")], self.time)
+        survey = self.list()[0]
+        self.assertLess(survey["duration_s"], 20)
+        self.assertEqual((survey["interrupted"], survey["problems"], survey["watched"]), (True, [], "full"))
+
+    def test_text_that_cannot_be_written_harms_nothing(self):
+        self.see("idle")
+        self.record()
+        survey = self.list()[0]["id"]
+        self.t.describe(survey, {"name": "good"})
+        for _ in range(3):
+            self.t.describe(survey, {"name": "half \ud83d"})
+            self.assertFalse(self.t.store.saved)
+        self.new_gateway()
+        self.assertEqual(self.list()[0]["name"], "good")
+
+    def test_removed_marks_leave_the_table(self):
+        self.see("idle")
+        self.record()
+        survey = self.list()[0]["id"]
+        self.mark(survey, text="wrong")
+        self.t.unmark(survey, "m1")
+        self.assertNotIn("wrong", (self.root / "notes/continousScanning_0000_0000.csv").read_text())
+
     def test_empty_and_missing_files_are_counted(self):
         self.see("idle")
         self.record()
@@ -132,7 +173,7 @@ class Disk(unittest.TestCase):
         self.see("idle")
         self.record()
         for s in self.t.store.surveys:
-            for key in ("project", "team", "note", "marks", "problems", "notes_files"):
+            for key in ("project", "team", "note", "marks", "problems", "notes_files", "watched"):
                 del s[key]
         self.t.store.save()
         self.new_gateway()

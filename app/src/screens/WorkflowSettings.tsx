@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { Button, color, s } from '../ui.tsx';
 import { kinds, type Workflow, WORKFLOW } from '../workflow.ts';
@@ -7,6 +7,10 @@ const SWITCHES = [['checklist', 'Checks before the start'], ['suggestNames', 'Su
 
 export function WorkflowSettings({ value, onChange }: { value: Workflow; onChange: (w: Workflow) => void }) {
   const [marks, setMarks] = useState(value.marks.join(', '));
+  const keep = () => { if (kinds(marks).join() !== value.marks.join()) onChange({ ...value, marks: kinds(marks) }); };
+  const newest = useRef(keep);
+  newest.current = keep;
+  useEffect(() => () => newest.current(), []); // another tab is opened while the field still has the focus
   return (
     <>
       <Text style={s.heading}>Survey</Text>
@@ -15,7 +19,7 @@ export function WorkflowSettings({ value, onChange }: { value: Workflow; onChang
       ))}
       <Text style={s.dim}>Buttons for marks, separated by commas</Text>
       <TextInput testID="set-marks" style={s.input} value={marks} onChangeText={setMarks} placeholder={WORKFLOW.marks.join(', ')} placeholderTextColor={color.dim}
-        onBlur={() => { const marksNow = kinds(marks); setMarks(marksNow.join(', ')); onChange({ ...value, marks: marksNow }); }} />
+        onBlur={() => { keep(); setMarks(kinds(marks).join(', ')); }} />
       <Text style={s.dim}>Point out when less recording time is left than</Text>
       <View style={s.buttons}>
         {[30, 60, 120, 240].map((n) => <Button key={n} label={n < 60 ? `${n} min` : `${n / 60} h`} tone={value.minMinutes === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, minMinutes: n })} />)}

@@ -5,6 +5,7 @@ import type { ScannerLink, Snapshot } from '../link.ts';
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
 import { ALERT_TEXT, type Command, type Details, duration, mainView, minutes, rejection } from '../view.ts';
 import { checklist, nextName, type Workflow } from '../workflow.ts';
+import type { Drafts } from './DetailsForm.tsx';
 import { Checklist } from './Checklist.tsx';
 import { Marks } from './Marks.tsx';
 import { type Remembered, StartForm } from './StartForm.tsx';
@@ -12,7 +13,7 @@ import { Summary } from './Summary.tsx';
 
 export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
   link: ScannerLink | null; now: Snapshot; seenAt: number; book: Book; workflow: Workflow; remembered: Remembered; onRemember: (r: Remembered) => void;
-  finished: string | null; onFinished: (id: null) => void; onDetails: (key: string) => void; // finished: id of the recording that has just ended
+  drafts: Drafts; checking: boolean; finished: string | null; onFinished: (id: null) => void; onDetails: (key: string) => void; // finished: id of the recording that has just ended
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -36,6 +37,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
       setMessage(rejection(result));
       if (result.result === 'accepted' && command !== 'stop') {
         p.onFinished(null);
+        p.drafts.set('start', null);
         p.onRemember({ project: details?.project?.trim() ?? '', team: details?.team?.trim() ?? '' });
       }
     } catch {
@@ -51,6 +53,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
   const lidars = status?.lidars ?? [];
   const pages = book.pages();
   const done = recording ? undefined : pages.find((x) => x.here && x.survey.id === p.finished);
+  const page = current ? book.running(current) : '';
   const checks = status && now.link === 'online' ? checklist(status, workflow, seenAt) : [];
   return (
     <>
@@ -89,18 +92,19 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
           <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
           {recording && current && (
             // also without a link: the marks wait on the phone
-            <Marks key={current} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent}
-              count={book.marks(current).length} onMark={(id, mark) => book.mark(view.stale ? null : link, current, id, mark)} />
+            <Marks key={current} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent} unsafe={book.unsafe}
+              count={book.marks(page).length} onMark={(id, mark) => book.mark(view.stale ? null : link, page, id, mark)} />
           )}
         </>
       ) : (
         <>
           {workflow.summary && done && (
-            <Summary key={done.key} page={done} book={book} link={link} online={now.link === 'online'} onDone={() => p.onFinished(null)}
+            <Summary key={done.key} page={done} book={book} link={link} online={now.link === 'online'} checking={p.checking} drafts={p.drafts} onDone={() => p.onFinished(null)}
               onDetails={() => { p.onFinished(null); p.onDetails(done.key); }} />
           )}
           {workflow.checklist && status?.state === 'idle' && !!checks.length && <Checklist checks={checks} />}
-          <StartForm key={pages[0]?.key} can={view.can} busy={busy} checks={workflow.checklist ? checks : []} remembered={p.remembered} onStart={run}
+          {workflow.summary && p.finished && !recording && !p.checking && !done && <Text style={[s.text, m.message]}>The recording that has just ended is not in the scanner's list. Check the USB stick.</Text>}
+          <StartForm drafts={p.drafts} can={view.can} busy={busy} checks={workflow.checklist ? checks : []} remembered={p.remembered} onStart={run}
             suggest={(project) => (workflow.suggestNames ? nextName(pages.map((x) => x.survey), project) : '')} />
         </>
       )}

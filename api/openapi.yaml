@@ -405,7 +405,7 @@ components:
         lasted_s: { type: [number, 'null'], description: Null while it lasts }
     Survey:
       type: object
-      required: [id, name, kind, segments, project, team, note, marks, problems]
+      required: [id, name, kind, segments, project, team, note, marks, problems, watched]
       properties:
         id: { type: string }
         name: { type: [string, 'null'], description: Null for recordings started with the button }
@@ -424,6 +424,10 @@ components:
         note: { type: [string, 'null'] }
         marks: { type: array, items: { $ref: '#/components/schemas/Mark' } }
         problems: { type: array, items: { $ref: '#/components/schemas/Problem' } }
+        watched:
+          type: string
+          enum: [full, limited, none]
+          description: Whether problems were looked for. limited with the original controller software; none for recordings found on the disk
         empty_files: { type: integer, description: Point files without content }
         missing_files: { type: integer, description: Numbers without a point file between the first and the last }
         notes_files: { type: array, items: { type: string }, description: 'Files with the notes, on the stick' }
@@ -583,6 +587,7 @@ components:
               - { code: controller_restarted, severity: critical, lidar: null, at_s: 598.0, lasted_s: 300.0 }
             empty_files: 0
             missing_files: 0
+            watched: full
             notes_files: [notes/continousScanning_0003_0000.txt, notes/continousScanning_0003_0000.csv]
           - id: s0
             name: null
@@ -603,4 +608,5 @@ components:
             problems: []
             empty_files: 0
             missing_files: 0
+            watched: none
             notes_files: []
