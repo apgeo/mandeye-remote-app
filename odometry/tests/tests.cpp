@@ -528,6 +528,49 @@ void gyro_error()
     }
 }
 
+//! An even, slow turn is not the error of the gyroscope, and an error that is wrong all the same is mended at the next rest.
+void even_turns()
+{
+    Cave cave(0.1f);
+    const Settings s(R"({"quality":"balanced","calculation":{"time_limit_s":10}})");
+    struct Turn
+    {
+        double from, rising, most, until; // s, s, degrees per second, s
+    };
+    for (const Turn& turn : { Turn{ 6, 0.5, 2.5, 20 }, { 6, 12, 15, 24 }, { 0, 0, 5, 8 } })
+    {
+        Odometry map(s);
+        double angle = 0, wrong = 0, last = 0;
+        for (int i = 0; i < (turn.until + 7) * 10; i++)
+        {
+            Chunk c = cave.chunk(i % 30); // at rest
+            const double t = i * 0.1 + 0.05, rate = t < turn.from || t > turn.until ? 0 : turn.rising ? std::min(1.0, (t - turn.from) / turn.rising) * turn.most : turn.most;
+            angle += rate * M_PI / 180 * 0.1;
+            const Eigen::Matrix3f back = Eigen::AngleAxisf(static_cast<float>(-angle), Eigen::Vector3f::UnitZ()).toRotationMatrix();
+            for (Motion& m : c.motion)
+            {
+                m.t += (i - i % 30) * 100'000'000ll;
+                m.gyro[2] += static_cast<float>(rate * M_PI / 180);
+                Eigen::Map<Eigen::Vector3f> force(m.force.data());
+                force = back * force;
+            }
+            for (Point& p : c.points)
+            {
+                const Eigen::Vector3f at = back * Eigen::Vector3f(p.x, p.y, p.z);
+                p.x = at.x(), p.y = at.y(), p.z = at.z();
+            }
+            const Step step = map.add(c);
+            last = step.turn;
+            if (turn.from > 0 && t > turn.from)
+                wrong = std::max(wrong, std::abs(step.turn - rate));
+        }
+        CHECK(wrong < 1);
+        CHECK(last < 0.6);
+        if (std::getenv("SHOW"))
+            std::printf("even turn up to %.1f degrees per second: told wrong by at most %.2f, at rest again %.2f\n", turn.most, wrong, last);
+    }
+}
+
 //! Nobody knows how the scanner was turned during a pause. The map that begins after it must be level all the same, while walking.
 void levelling()
 {
@@ -1037,6 +1080,7 @@ int main()
     large_map();
     scanner_messages();
     gyro_error();
+    even_turns();
     levelling();
     larger_cells();
     other_grid();

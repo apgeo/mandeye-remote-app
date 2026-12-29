@@ -233,6 +233,8 @@ What was changed, the most effective first:
 
 1. **Gyroscope.** In R2 and R3 it shows 9 and 12 degrees per second while the scanner stands still (the points prove that it does), falling by half a degree per second in a minute.
    The correction at the start took this for turning. Now the spread tells rest, errors up to `gyro_error_most_dps` are taken out, and every later rest of 2 s is used.
+   An even turn looks to the gyroscope like a rest. So a later rest counts only if the calculated way stood still, too (`rest.creep_m`, `rest.creep_deg`), and the little it turned is taken off.
+   Then it counts however far it is from the value before, which mends a wrong one. In the first seconds there is no way yet: whoever turns evenly there is taken for resting until the first real rest.
 2. **Near cells** 0.15, 0.2, 0.2 m for precise, balanced, fast instead of 0.2, 0.3, 0.3. The invented cave agrees: 0.7, 1.2, 1.7 cm off instead of 1.3, 3.2, 3.7. It costs time:
    up to 20 % there, a quarter to a third in the wide rooms of R4. Phones must be measured again with the speed trial.
 3. **Beginning at rest.** The map now takes the first 2 s in, although nothing moves. Before, "poor view" or "lost" was told for up to a minute while standing at the start.
