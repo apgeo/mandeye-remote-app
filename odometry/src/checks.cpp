@@ -189,6 +189,7 @@ void Checks::theirs(int64_t t, const Eigen::Isometry3d& pose, bool sound)
 void Checks::watch(const char* kind, bool bad, double value, const Step& step, std::vector<Event>& out)
 {
     Watch& w = watches_.at(kind);
+    values_[kind] = value;
     if (!w.on)
         return;
     const auto say = [&](const char* phase)

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <ctime>
 #include <deque>
+#include <malloc.h>
 #include <spdlog/spdlog.h>
 #include <tbb/global_control.h>
 
@@ -31,6 +32,18 @@ using Eigen::Affine3d;
 using Eigen::Vector3d;
 
 constexpr double DEGREES = 180.0 / M_PI;
+
+//! HDMapping asks for two tables of 8 MB for every chunk. By default they go back to the system each time and come back
+//! page by page, which takes a third of the whole calculation (measured on the PC: 33 instead of 22 ms).
+void keep_memory()
+{
+#ifdef __ANDROID__
+    mallopt(M_DECAY_TIME, 1);
+#else
+    mallopt(M_MMAP_THRESHOLD, 32 << 20);
+    mallopt(M_TRIM_THRESHOLD, 64 << 20);
+#endif
+}
 
 double cpu_seconds()
 {
@@ -110,6 +123,7 @@ struct Odometry::Inside
     explicit Inside(const Settings& s) : settings(s)
     {
         spdlog::set_level(spdlog::level::off); // HDMapping reports every chunk
+        keep_memory();
         const auto c = [&](const char* name) { return settings.number("calculation", name); };
         const int n = static_cast<int>(c("threads"));
         threads = std::make_unique<tbb::global_control>(tbb::global_control::max_allowed_parallelism, n);

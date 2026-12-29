@@ -36,7 +36,7 @@ const char* const DEFAULTS = R"({
                    "min_s": 0, "clear_s": 3, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
     "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12,
                    "min_s": 1, "clear_s": 2, "repeat_s": 30, "show": true, "sound": true, "vibrate": false, "notify": false },
-    "direction": { "on": true, "hold": 0.02,
+    "direction": { "on": true, "hold": 0.045,
                    "min_s": 1.5, "clear_s": 2, "repeat_s": 60, "show": true, "sound": false, "vibrate": false, "notify": false },
     "turn":      { "on": true, "turn_dps": 120,
                    "min_s": 0.3, "clear_s": 2, "repeat_s": 20, "show": true, "sound": true, "vibrate": false, "notify": false },

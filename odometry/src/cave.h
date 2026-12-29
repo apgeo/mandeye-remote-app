@@ -20,7 +20,7 @@ struct Fault
         Gap, // nothing arrives
         Clock, // the lidar's clock is set
         Blind, // hardly any echo
-        Shift, // the second round lies 25 cm higher than the first, as if the way had drifted
+        Shift, // the second round lies `length` metres higher than the first, as if the way had drifted
     } kind = None;
     double begin = 0, length = 0; // s
 };

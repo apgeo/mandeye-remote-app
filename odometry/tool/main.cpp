@@ -3,8 +3,9 @@
 //   mandeye-odometry play FILE.replay [--truth FILE.csv] [--from S] [--way FILE]
 //       a recording made for simulator/livox_sim.py; the true path is found beside it by itself.
 //       --way writes the calculated path (t x y z qx qy qz qw) for other tools: with a real recording this is private
+//       --numbers FILE.csv writes what every check measured in every chunk, for finding good limits; no coordinates
 //   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
-//   mandeye-odometry faults                  causes every fault and shows what is reported, and after how long
+//   mandeye-odometry faults [--only NAME]                causes every fault and shows what is reported, and after how long
 //   mandeye-odometry settings                all settings with their defaults
 //
 // For all: --settings FILE.json, and --set group.name=value as often as needed, for example
@@ -98,6 +99,46 @@ void memory()
     std::printf("memory at most %ld MB\n", u.ru_maxrss / 1024);
 }
 
+//! One line per chunk: what the checks see. No coordinates.
+class Table
+{
+public:
+    explicit Table(const std::string& name)
+    {
+        if (!name.empty())
+            file_.open(name);
+    }
+    void add(double t, const Live& live)
+    {
+        if (!file_.is_open())
+            return;
+        const Step& s = live.last();
+        if (!begun_)
+        {
+            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed";
+            for (const auto& [kind, v] : live.checks().values())
+                file_ << ",check_" << kind;
+            file_ << "\n";
+            begun_ = true;
+        }
+        file_ << t << ',' << (s.state == State::Lost ? 2 : s.placed) << ',' << s.wall_ms << ',' << s.repetitions << ',' << s.settled << ',' << s.out_of_time << ','
+              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed;
+        for (const auto& [kind, v] : live.checks().values())
+            file_ << ',' << v;
+        file_ << "\n";
+    }
+
+private:
+    std::ofstream file_;
+    bool begun_ = false;
+};
+
+std::string option(const Arguments& a, const char* name)
+{
+    const auto it = a.options.find(name);
+    return it == a.options.end() ? "" : it->second;
+}
+
 using Way = std::vector<std::pair<double, Eigen::Vector3d>>;
 
 Way read_truth(const std::string& name)
@@ -137,6 +178,7 @@ int play(const Arguments& a)
         return true;
     };
     constexpr int64_t START = 1'000'000'000;
+    Table table(option(a, "numbers"));
     std::map<std::string, int> events;
     Chunker chunker(static_cast<int>(settings.number("calculation", "samples_per_chunk")), static_cast<float>(settings.finest_thinning()),
                     [&](Chunk&& c)
@@ -146,6 +188,7 @@ int play(const Arguments& a)
                         live.take_messages();
                         const Step& s = live.last();
                         record.add(s, 0, nullptr);
+                        table.add((c.motion.back().t - START) * 1e-9, live);
                         for (size_t k = 0; k < s.poses.size(); k++)
                         {
                             Eigen::Vector3d p;
@@ -254,12 +297,16 @@ int faults(const Arguments& a)
         { "gap 1 s", { Fault::Gap, 30, 1 }, false, 60, "gap" },
         { "gap 5 s", { Fault::Gap, 30, 5 }, false, 60, "lost" },
         { "clock", { Fault::Clock, 30, 0 }, false, 60, "clock" },
-        { "drift 25 cm", { Fault::Shift, 90, 0 }, false, 180, "walls" },
+        { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "walls" },
+        { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "walls" },
     };
     int missing = 0;
     for (const Case& c : cases)
     {
+        if (!option(a, "only").empty() && option(a, "only") != c.name)
+            continue;
         const Settings settings(a.settings.dump());
+        Table table(option(a, "numbers"));
         Cave cave(settings.finest_thinning(), c.straight, c.fault);
         std::atomic<float> progress{ 0 };
         const std::atomic<bool> stop{ false };
@@ -275,6 +322,7 @@ int faults(const Arguments& a)
                 continue;
             live.add(cave.chunk(i), 0);
             live.take_messages();
+            table.add(t, live);
             record.add(live.last(), c.fault.kind == Fault::Clock && t >= c.fault.begin ? 4600 : 1000, &cave);
             for (const auto& e : nlohmann::json::parse(live.take_events()))
                 if (e["phase"] == "begin")
@@ -297,6 +345,7 @@ int faults(const Arguments& a)
 
 int main(int n, char** v)
 {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::cout.setstate(std::ios::failbit); // HDMapping writes there; this program uses printf
     try
     {

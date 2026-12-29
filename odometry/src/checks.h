@@ -70,6 +70,8 @@ public:
     void theirs(int64_t t, const Eigen::Isometry3d& pose, bool sound);
     //! @param waiting seconds of data that are not calculated yet
     std::vector<Event> add(const Chunk& chunk, const Step& step, const Odometry& map, double waiting);
+    //! What every check has measured in the last chunk, for finding good limits.
+    const std::map<std::string, double>& values() const { return values_; }
 
 private:
     struct Watch
@@ -82,6 +84,7 @@ private:
 
     const Settings settings_;
     std::map<std::string, Watch> watches_;
+    std::map<std::string, double> values_;
     Walls walls_;
     Methods methods_;
     double now_ = 0; // s of data so far; the lidar's clock may jump

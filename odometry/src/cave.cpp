@@ -49,7 +49,7 @@ double walked(double t)
 //! For Shift: after one round the passage lies higher than the first time, as a way that has drifted would show it.
 double Cave::rise(double b) const
 {
-    return fault_.kind == Fault::Shift ? 0.25 * smoothly((b - 0.5) / 5) : 0;
+    return fault_.kind == Fault::Shift ? fault_.length * smoothly((b - 0.5) / 5) : 0;
 }
 
 double Cave::clearance(const Eigen::Vector3d& p, double about) const

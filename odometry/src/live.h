@@ -27,6 +27,7 @@ public:
 
     const Step& last() const { return step_; }
     const std::string& preset() const { return automatic_.preset(); }
+    const Checks& checks() const { return checks_; }
 
 private:
     void write(const void* data, size_t size);
