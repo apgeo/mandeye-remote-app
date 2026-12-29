@@ -8,8 +8,8 @@ import java.nio.ByteOrder
 
 /** What the scanner sends about its way and map; `mandeye_gateway/track.py` describes the format. */
 sealed class MapMessage {
-  /** Everything so far is void. @param map its number, if the scanner tells it: the same one after a lost link */
-  data class New(val map: Long?) : MapMessage()
+  /** Everything so far is void. @param map its number, if the scanner tells it: the same one after a lost link  @param points how many it has already */
+  data class New(val map: Long?, val points: Int = 0) : MapMessage()
 
   /** Only one in 2 to the power of [step] points is left, see [rank]. */
   class Thin(val step: Int) : MapMessage()
@@ -18,7 +18,9 @@ sealed class MapMessage {
   class Pose(val status: Int, val breaks: Int, val pose: FloatArray, val walked: Float) : MapMessage()
 
   /** @param place in cm, from where they are counted */
-  class Points(val points: ByteBuffer, val place: IntArray) : MapMessage()
+  class Points(val points: ByteBuffer, val place: IntArray) : MapMessage() {
+    val count get() = points.capacity() / LiveMessage.POINT_BYTES
+  }
 
   companion object {
     fun read(input: DataInputStream): MapMessage {
@@ -36,9 +38,13 @@ sealed class MapMessage {
           if (size < head || (size - head) % LiveMessage.POINT_BYTES != 0) throw IOException("Wrong size: $size")
           Points(ByteBuffer.wrap(body, head, size - head).slice(), if (head == 0) IntArray(3) else IntArray(3) { b.getInt(4 * it) })
         }
-        "MPX2", "MPS1" -> {
+        "MPX2" -> {
+          if (size != 8) throw IOException("Wrong size: $size")
+          New(b.getInt(0).toLong() and 0xFFFFFFFF, b.getInt(4))
+        }
+        "MPS1" -> {
           if (size != 4) throw IOException("Wrong size: $size")
-          if (kind == "MPX2") New(b.getInt(0).toLong() and 0xFFFFFFFF) else Thin(b.getInt(0))
+          Thin(b.getInt(0))
         }
         "MPP1" -> {
           if (size != 48) throw IOException("Wrong size: $size")

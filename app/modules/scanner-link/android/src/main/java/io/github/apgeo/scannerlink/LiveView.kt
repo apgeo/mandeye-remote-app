@@ -218,10 +218,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
   /** For the graphics chip, in cm. A mark with a value that is not a finite number is left out. */
   private fun places(marks: List<List<Double>>, last: (List<Double>) -> Float): FloatBuffer {
     val good = marks.filter { m -> m.size >= 3 && (0..2).all { m[it].isFinite() } }
-    val out = ByteBuffer.allocateDirect(good.size * Way.PLACE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
-    for (m in good) out.put(floatArrayOf(m[0].toFloat() * 100, m[1].toFloat() * 100, m[2].toFloat() * 100, last(m)))
-    out.flip()
-    return out
+    return direct(good.flatMap { m -> listOf(m[0].toFloat() * 100, m[1].toFloat() * 100, m[2].toFloat() * 100, last(m)) }.toFloatArray())
   }
 
   /** Makes the picture of the pixels read from the graphics memory, whose first row is the lowest. Not on the GL thread. */
@@ -275,10 +272,10 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
       connection?.let { c -> Thread { c.disconnect() }.start() } // not on the main thread
     }
 
-    private fun tell(state: String, pictures: Int = 0, points: Int = 0, missed: Int = 0, pose: MapMessage.Pose? = null) = post {
+    private fun tell(state: String, pictures: Int = 0, points: Int = 0, missed: Int = 0, pose: MapMessage.Pose? = null, loading: Float? = null) = post {
       if (running) onInfo(mapOf("state" to state, "pictures" to pictures, "points" to points, "missed" to missed,
         "tracking" to (pose?.status ?: 0), "breaks" to (pose?.breaks ?: 0), "walked" to (pose?.walked ?: 0f)) +
-        listOfNotNull(pose?.let { "place" to it.pose.slice(12..14) }, renderer.mapNumber?.let { "map" to it.toDouble() }))
+        listOfNotNull(loading?.let { "loading" to it }, pose?.let { "place" to it.pose.slice(12..14) }, renderer.mapNumber?.let { "map" to it.toDouble() }))
     }
 
     /** The map that this phone calculates itself. It exists whether or not a screen shows it. */
@@ -350,16 +347,30 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     private fun follow(input: DataInputStream) {
       var told = 0L
       var status = -1
+      var all = 0 // points of the map so far
+      var got = 0
+      var pose: MapMessage.Pose? = null
+      var complete = true
       while (running) {
         val message = MapMessage.read(input)
         renderer.add(message)
-        if (message !is MapMessage.Pose) continue
-        draw()
+        when (message) {
+          is MapMessage.New -> { all = message.points; got = 0; pose = null }
+          is MapMessage.Points -> got += message.count
+          is MapMessage.Pose -> pose = message
+          is MapMessage.Thin -> {}
+        }
+        val last = pose ?: continue
+        val loading = got < all
+        if (message !is MapMessage.Pose && !loading) continue
         val now = SystemClock.elapsedRealtime()
-        if (message.status != status || now - told >= 500) {
-          tell("live", pose = message)
+        if (!loading) draw()
+        if (last.status != status || now - told >= 500 || complete == loading) {
+          if (loading) draw() // for every message would be too much
+          tell("live", pose = last, loading = if (loading) got.toFloat() / all else null)
           told = now
-          status = message.status
+          status = last.status
+          complete = !loading
         }
       }
     }
@@ -394,6 +405,10 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     const val SHIFT_DP = 24 // two fingers that only move apart or together never keep their middle exactly
   }
 }
+
+/** Memory that the graphics chip can read */
+private fun direct(values: FloatArray): FloatBuffer =
+  ByteBuffer.allocateDirect(4 * values.size).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(values).flip() }
 
 /** @param drawn share, step, away: see [LiveView.onDrawn] */
 private class PointRenderer(private val density: Float, private val taken: (ByteBuffer, Int, Int) -> Unit, private val drawn: (Double, Int, Boolean) -> Unit) : GLSurfaceView.Renderer {
@@ -446,10 +461,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
   private var aspect = 1f
 
   /** The scanner itself: a short line forward and one upward, in cm. */
-  private val marker = ByteBuffer.allocateDirect(4 * Way.PLACE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-    put(floatArrayOf(0f, 0f, 0f, 0f, 60f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 25f, 0f))
-    flip()
-  }
+  private val marker = direct(floatArrayOf(0f, 0f, 0f, 0f, 60f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 25f, 0f))
 
   fun add(message: LiveMessage) {
     waiting += message
@@ -467,6 +479,10 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
         GLES20.glDeleteBuffers(sent.size, IntArray(sent.size).also { ids -> sent.values.forEachIndexed { i, kept -> ids[i] = kept.buffer } }, 0)
         sent.clear()
         way.clear()
+        if (m.map == null || m.map != mapNumber) { // the place in the middle was one of another map
+          pose = still
+          follow()
+        }
         mapNumber = m.map ?: mapNumber
       }
       is MapMessage.Points -> tiles.add(m.points, m.place)
@@ -554,7 +570,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
       GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, sent.getValue(t).buffer)
       pointers()
       GLES20.glUniform3f(fromCorner, t.corner[0].toFloat(), t.corner[1].toFloat(), t.corner[2].toFloat())
-      GLES20.glUniform1f(larger, minOf(2f, sqrt(t.count.toFloat() / c.take))) // so that the walls stay closed
+      GLES20.glUniform1f(larger, minOf(2f, sqrt((t.count shl tiles.step).toFloat() / c.take))) // so that the walls stay closed
       val old = (c.take.toLong() * t.sorted / t.count).toInt()
       if (old > 0) GLES20.glDrawArrays(GLES20.GL_POINTS, 0, old)
       if (c.take > old) GLES20.glDrawArrays(GLES20.GL_POINTS, t.sorted, c.take - old)
@@ -658,9 +674,11 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
       GLES20.glEnableVertexAttribArray(1)
       val line = measured
       if (line.capacity() > 4) {
-        GLES20.glLineWidth(3 * density)
-        pointers(line)
-        GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, line.capacity() / 4)
+        val flat = bands(FloatArray(line.capacity()) { line.get(it) }, camera, surfaceWidth, surfaceHeight, 3 * density)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, still, 0)
+        pointers(direct(flat))
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, flat.size / 4)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, camera.matrix, 0)
       }
       GLES20.glUniform1f(fade, -MARK_DP * density)
       for (places in listOf(marks, line)) if (places.capacity() > 0) {

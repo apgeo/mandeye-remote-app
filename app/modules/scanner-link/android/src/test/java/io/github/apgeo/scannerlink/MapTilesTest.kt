@@ -118,6 +118,19 @@ class MapTilesTest {
     }
   }
 
+  @Test fun `a line is as wide as wanted, and cut off behind the viewer`() {
+    val camera = Camera(0f, 0f, 7f, floatArrayOf(0f, 0f, 0f), 0.5f) // looks along x from x = -7 m
+    val flat = bands(floatArrayOf(0f, 100f, 0f, 2f, 0f, -100f, 0f, 2f), camera, 400, 800, 10f)
+    assertEquals(6 * 4, flat.size)
+    val (x, y) = List(6) { flat[4 * it] * 2 } to List(6) { flat[4 * it + 1] * 4 } // pixels from the middle
+    assertEquals(10f, y.max() - y.min(), 0.01f)
+    assertEquals(x.max(), -x.min(), 0.01f)
+    assertEquals(2f, flat[3], 0f)
+    assertEquals(0, bands(floatArrayOf(-800f, 0f, 0f, 2f, -900f, 0f, 0f, 2f), camera, 400, 800, 10f).size)
+    val through = bands(floatArrayOf(0f, 100f, 0f, 2f, -900f, 100f, 0f, 2f), camera, 400, 800, 10f)
+    assertTrue(through.size == 24 && through.all { it.isFinite() })
+  }
+
   @Test fun `a tap finds the nearest point in front, never empty space`() {
     val tiles = corridor(60)
     val camera = looking(20f)

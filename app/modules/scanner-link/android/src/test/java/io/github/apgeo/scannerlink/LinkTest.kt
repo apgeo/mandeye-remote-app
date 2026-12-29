@@ -122,13 +122,13 @@ class LinkTest {
     fun message(kind: String, vararg body: Int) = java.nio.ByteBuffer.allocate(8 + 4 * body.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
       .put(kind.toByteArray()).putInt(4 * body.size).apply { body.forEach { putInt(it) } }.array()
     fun read(bytes: ByteArray) = MapMessage.read(java.io.DataInputStream(bytes.inputStream()))
-    assertEquals(MapMessage.New(0x80000001), read(message("MPX2", 0x80000001.toInt())))
+    assertEquals(MapMessage.New(0x80000001, 7), read(message("MPX2", 0x80000001.toInt(), 7)))
     assertEquals(2, (read(message("MPS1", 2)) as MapMessage.Thin).step)
     val far = read(message("MPM2", 40000, -20000, 0, 0x0002FFF9, 0)) as MapMessage.Points
     assertEquals(listOf(40000, -20000, 0), far.place.toList())
     val tiles = Tiles(100).apply { add(far.points, far.place) }
     assertEquals(listOf(39993, -19998, 0), List(3) { tiles.all.values.single().at(0, it) })
-    for (bad in listOf(message("MPX2"), message("MPS1", 1, 2), message("MPM2", 1, 2), message("MPM2", 1, 2, 3, 4), message("MPM1", 1), message("XXXX")))
+    for (bad in listOf(message("MPX2", 1), message("MPS1", 1, 2), message("MPM2", 1, 2), message("MPM2", 1, 2, 3, 4), message("MPM1", 1), message("XXXX")))
       org.junit.Assert.assertThrows(java.io.IOException::class.java) { read(bad) }
   }
 }

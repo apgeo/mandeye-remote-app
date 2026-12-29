@@ -210,6 +210,33 @@ class Camera(turn: Float, height: Float, private val distance: Float, private va
   }
 }
 
+/**
+ * Joins places (x, y, z in cm and a fourth value) by lines so many pixels wide: two triangles for each line, flat on the
+ * screen, with x and y from -100 to 100. Not every graphics chip draws lines that are wider than one pixel.
+ */
+fun bands(places: FloatArray, camera: Camera, width: Int, height: Int, pixels: Float): FloatArray {
+  val out = ArrayList<Float>()
+  val a = FloatArray(4)
+  val b = FloatArray(4)
+  for (i in 4 until places.size step 4) {
+    camera.project(places[i - 4], places[i - 3], places[i - 2], a)
+    camera.project(places[i], places[i + 1], places[i + 2], b)
+    val near = 0.1f
+    if (a[3] < near && b[3] < near) continue
+    // what is behind the viewer is cut off
+    if (a[3] < near) ((near - a[3]) / (b[3] - a[3])).let { f -> for (k in 0..3) a[k] += f * (b[k] - a[k]) }
+    if (b[3] < near) ((near - b[3]) / (a[3] - b[3])).let { f -> for (k in 0..3) b[k] += f * (a[k] - b[k]) }
+    val (ax, ay) = a[0] / a[3] * width / 2 to a[1] / a[3] * height / 2 // pixels from the middle
+    val (bx, by) = b[0] / b[3] * width / 2 to b[1] / b[3] * height / 2
+    val length = hypot(bx - ax, by - ay)
+    if (length < 0.001f) continue
+    val (sx, sy) = -(by - ay) / length * pixels / 2 to (bx - ax) / length * pixels / 2
+    for ((x, y) in listOf(ax - sx to ay - sy, ax + sx to ay + sy, bx - sx to by - sy, ax + sx to ay + sy, bx - sx to by - sy, bx + sx to by + sy))
+      out += listOf(200 * x / width, 200 * y / height, 0f, places[i + 3])
+  }
+  return out.toFloatArray()
+}
+
 class Chosen(val tile: Tile, val weight: Float) {
   var take = tile.count
 }
