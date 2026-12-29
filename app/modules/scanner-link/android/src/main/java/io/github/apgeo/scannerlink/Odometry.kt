@@ -17,7 +17,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.LinkedBlockingDeque
-import java.util.concurrent.TimeUnit
 
 /**
  * The way and the map, calculated on this phone from the scanner's points. Runs while a recording runs or a screen shows
@@ -28,6 +27,10 @@ object Odometry {
   private const val PREFS = "odometry"
   private const val CHANGES = "changes"
   private const val RECORDINGS = "recordings"
+  private const val DROPPED = "dropped"
+  private const val WAITING_BYTES = 32_000_000 // an app has 256 MB or so for everything
+  private const val DAMAGED_MOST = 5 // messages in a row
+  private const val STORE_MS = 60_000
 
   private lateinit var context: Context
   private var changes = "{}"
@@ -46,25 +49,38 @@ object Odometry {
   @Volatile private var numbers = "{}"
   @Volatile private var mapSince = 0L // ms, time of the phone
   private val open = LinkedHashMap<String, JSONObject>() // problems that have begun and not ended, by kind
+  /** Names of stored settings that this version does not take, until somebody has read them. */
+  @Volatile private var dropped = JSONArray()
 
   private val wanted = mutableSetOf<Any>()
   private var run: Run? = null
   private var ending: Thread? = null
-  @Volatile private var recording: Pair<String, Pair<Double, Long>>? = null // survey, seconds of it at this time of the phone
+  private val recordings = Recordings()
+  /** Whether a recording runs, as far as the phone knows: a lost link does not end it. */
+  @Volatile var recordingRuns = false
+    private set
+  private val stopped = Stopped()
+  private var watcher: Thread? = null
+  private var scanner: Triple<String, String, String?>? = null
+  @Volatile private var stored = 0L
 
   @Synchronized fun prepare(c: Context) {
     if (ready) return
     context = c.applicationContext
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     follow = Follow(prefs.getString(RECORDINGS, null))
-    log = EventLog(File(context.filesDir, "odometry-events.jsonl"))
+    log = EventLog(File(context.filesDir, "odometry-events.jsonl")) { Log.w(TAG, "events: $it") }
     teller = Teller(context)
     changes = prefs.getString(CHANGES, null) ?: "{}"
+    dropped = JSONArray(prefs.getString(DROPPED, null) ?: "[]")
     if (Native.available) settings = try {
       all(changes)
     } catch (e: IllegalArgumentException) { // from another version of the app
       Log.w(TAG, "settings: ${e.message}")
-      changes = "{}"
+      val (rest, names) = Values.fitting(changes) { all(it) }
+      changes = rest
+      dropped = JSONArray(names)
+      prefs.edit().putString(CHANGES, changes).putString(DROPPED, dropped.toString()).apply()
       all(changes)
     }
     ready = true
@@ -77,13 +93,22 @@ object Odometry {
 
   fun changes() = changes
 
+  fun droppedRead() {
+    dropped = JSONArray()
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(DROPPED).apply()
+  }
+
   /** @param text JSON with what differs from the defaults. Throws IllegalArgumentException with a plain message. */
   @Synchronized fun change(text: String) {
     if (!Native.available) throw IllegalArgumentException("This phone cannot calculate the way itself")
+    val before = Values.calculation(settings)
     settings = all(text)
     changes = text
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(CHANGES, text).apply()
-    restart()
+    endProblems { !settings.getJSONObject("checks").getJSONObject(it).getBoolean("on") }
+    // How a problem is told does not concern the map, which may be of a recording.
+    if (Values.calculation(settings) != before) restart() else update()
+    watch()
   }
 
   /** Begins a new map. */
@@ -110,39 +135,104 @@ object Odometry {
     } else if (run != null) {
       // Not at once: whoever comes back in a moment finds the map as it was.
       val wait = (settings.getJSONObject("stream").getDouble("linger_s") * 1000).toLong()
-      ending = Thread({
-        try {
-          Thread.sleep(wait)
-          synchronized(this) {
-            if (wanted.isEmpty() && !Thread.currentThread().isInterrupted) {
-              run?.end()
-              run = null
-              state = "off"
-            }
+      ending = thread("odometry-end") {
+        Thread.sleep(wait) // interrupted when wanted again
+        synchronized(this) {
+          if (wanted.isEmpty() && !Thread.currentThread().isInterrupted) {
+            run?.end()
+            run = null
+            state = "off"
           }
-        } catch (_: InterruptedException) {
-          // wanted again
         }
-      }, "odometry-end").also { it.isDaemon = true; it.start() }
+      }.also { it.isDaemon = true; it.start() }
     }
   }
 
-  /** Called with every status of the scanner. */
-  fun onStatus(c: Context, status: JSONObject, busy: Boolean) {
+  /** An exception that leaves a thread ends the app, and with it the alerts of [LinkService]. */
+  private fun thread(name: String, work: () -> Unit) = Thread({
+    try {
+      work()
+    } catch (_: InterruptedException) {
+      // ended
+    } catch (e: Throwable) {
+      Log.e(TAG, name, e)
+    }
+  }, name)
+
+  private inline fun attempt(what: String, work: () -> Unit) {
+    try {
+      work()
+    } catch (e: Throwable) {
+      Log.e(TAG, what, e)
+    }
+  }
+
+  /** Looks once a second, while a recording runs, whether the calculation goes on. Not in its thread, which may have ended. */
+  @Synchronized private fun watch() {
+    if (watcher != null || !here || !recordingRuns) return
+    watcher = thread("odometry-watch") {
+      try {
+        do {
+          val going = here && recordingRuns
+          attempt("stopped") {
+            val check = settings.getJSONObject("checks").getJSONObject("stopped")
+            val now = SystemClock.elapsedRealtime()
+            val silent = stopped.seconds(now)
+            val phase = stopped.look(now, going && check.getBoolean("on"), check) ?: return@attempt
+            val e = JSONObject().put("id", 0).put("kind", "stopped").put("phase", phase).put("text", Stopped.text(state)).put("value", silent)
+            for (k in listOf("x", "y", "z")) e.put(k, JSONObject.NULL) // no place in the map
+            tell(e, now, going)
+          }
+          Thread.sleep(1000)
+        } while (going)
+      } finally {
+        synchronized(this) { watcher = null }
+      }
+    }.also { it.isDaemon = true; it.start() }
+  }
+
+  /** Called with every status of the scanner. Whatever goes wrong here must not disturb the alerts. */
+  fun onStatus(c: Context, status: JSONObject, busy: Boolean) = attempt("status") {
     prepare(c)
     val r = status.optJSONObject("recording")
     val survey = if (r == null || r.isNull("survey_id")) null else r.getString("survey_id")
-    recording = survey?.let { it to (r!!.optDouble("elapsed_s", 0.0) to SystemClock.elapsedRealtime()) }
+    recordings.status(survey, r?.optDouble("elapsed_s", 0.0) ?: 0.0, SystemClock.elapsedRealtime())
     if (follow.recording(survey)) store()
+    val begins = busy && !recordingRuns
+    recordingRuns = busy
+    if (begins && here) {
+      TrialService.stop() // it would take the processor from the calculation
+      if (state == "failed") restart()
+    }
     want(LinkService::class, busy)
+    watch()
+  }
+
+  /** The app is connected to this scanner from now on. */
+  @Synchronized fun onTarget(target: Target) {
+    val new = Triple(target.url, target.token, target.ssid)
+    if (new == scanner) return
+    val first = scanner == null
+    scanner = new
+    if (!ready) return
+    if (first && run == null) return update() // a screen may have been waiting for it
+    // The map, the connection and the recording are those of the other one.
+    forget()
+    restart()
+  }
+
+  private fun forget() {
+    wanted.remove(LinkService::class)
+    recordingRuns = false
+    recordings.clear()
+    if (follow.recording(null)) store()
   }
 
   /** The app has no scanner any more. */
   @Synchronized fun onLeft() {
+    scanner = null
     if (!ready) return
-    wanted.remove(LinkService::class)
-    recording = null
-    if (follow.recording(null)) store()
+    forget()
     run?.end()
     run = null
     state = "off"
@@ -150,40 +240,70 @@ object Odometry {
   }
 
   private fun iso(ms: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
-  private fun store() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(RECORDINGS, follow.text()).apply()
-  private fun elapsed() = recording?.second?.let { (s, at) -> s + (SystemClock.elapsedRealtime() - at) / 1000.0 }
+  private fun store() {
+    stored = SystemClock.elapsedRealtime()
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(RECORDINGS, follow.text()).apply()
+  }
 
   /** Metres, losses and since when, for one recording; null: not followed at all. */
   fun recording(survey: String): String? = follow.of(survey)
   fun events(): String = log.all()
 
   fun state(): String = JSONObject().put("available", Native.available).put("where", settings.optString("where", "scanner"))
-    .put("state", state).put("numbers", JSONObject(numbers)).put("mapSince", mapSince)
+    .put("state", state).put("numbers", JSONObject(numbers)).put("mapSince", mapSince).put("dropped", dropped)
     .put("open", synchronized(open) { JSONArray(open.values.toList()) }).toString()
 
+  /** @param at time of the phone, as uptime, at which it was measured  @param goesOn see [Teller.tell] */
+  private fun tell(e: JSONObject, at: Long, goesOn: Boolean = true) {
+    val time = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - at)
+    val then = recordings.at(at)
+    e.put("time", iso(time)).put("survey", then?.first ?: JSONObject.NULL).put("elapsed_s", then?.second ?: JSONObject.NULL)
+    val kind = e.getString("kind")
+    val on = Values.told(e, settings)
+    val ends = e.getString("phase") == "end"
+    synchronized(open) {
+      if (ends) open.remove(kind) ?: return
+      else if (on) open[kind] = e
+      else return
+    }
+    // One that fails must not keep the others from telling.
+    attempt("log") { log.add(e.toString()) }
+    attempt("teller") { teller.tell(e, time, goesOn) }
+    attempt("listener") { Link.listener?.invoke("onOdometryEvent", e.toString()) }
+  }
+
+  /** Ends the open problems of these kinds, because nobody looks for them any more. */
+  private fun endProblems(which: (String) -> Boolean) {
+    val left = synchronized(open) { open.values.filter { which(it.getString("kind")) } }
+    for (e in left) attempt("end") { tell(JSONObject(e.toString()).put("phase", "end"), SystemClock.elapsedRealtime(), false) }
+  }
+
   private class Run(private val changes: String) {
-    private val group = settings.getJSONObject("stream")
+    private val group get() = settings.getJSONObject("stream") // may change meanwhile
     private val samples = settings.getJSONObject("calculation").getInt("samples_per_chunk")
-    private val retryMs = (group.getDouble("retry_s") * 1000).toLong()
-    private val silentMs = (group.getDouble("silent_s") * 1000).toInt()
     private val both = settings.getString("where") == "both"
+    private val ran = Values.everyCheck(changes, settings)
     // 10 chunks a second or so; full: the reader waits, and the scanner keeps the rest
-    private val queue = LinkedBlockingDeque<ByteArray>(maxOf(10, (group.getDouble("waiting_most_s") * 200 / samples).toInt()))
+    private val queue = Waiting(WAITING_BYTES) { maxOf(10, (group.getDouble("waiting_most_s") * 200 / samples).toInt()) }
     private val others = LinkedBlockingDeque<ByteArray>(1000)
     private val threads = ArrayList<Thread>()
     private val connections = java.util.Collections.synchronizedSet(HashSet<HttpURLConnection>())
     @Volatile private var running = true
-    private var mine = 0
+    @Volatile private var mine = 0
 
     fun start() {
+      begin()
+      threads += thread("odometry", ::calculate)
+      threads += thread("odometry-data", ::chunks)
+      if (both) threads += thread("odometry-scanner", ::scanner)
+      threads.forEach { it.start() }
+    }
+
+    private fun begin() {
       state = "connecting"
       follow.anew()
       mapSince = System.currentTimeMillis()
       mine = kept.clear()
-      threads += Thread(::calculate, "odometry")
-      threads += Thread(::chunks, "odometry-data")
-      if (both) threads += Thread(::scanner, "odometry-scanner")
-      threads.forEach { it.start() }
     }
 
     fun end() {
@@ -195,7 +315,7 @@ object Odometry {
 
     private fun follow(path: String, use: (ByteArray) -> Unit) {
       val target = Link.target ?: throw IOException("Not connected")
-      val c = Link.open(target.copy(url = LiveMessage.address(target.url)), "GET", path, silentMs)
+      val c = Link.open(target.copy(url = LiveMessage.address(target.url)), "GET", path, (group.getDouble("silent_s") * 1000).toInt())
       connections += c
       try {
         when (c.responseCode) {
@@ -216,7 +336,7 @@ object Odometry {
 
     private fun again(once: () -> Unit, tell: (String) -> Unit) {
       while (running) {
-        var pause = retryMs
+        var pause = (group.getDouble("retry_s") * 1000).toLong()
         try {
           once()
         } catch (_: InterruptedException) {
@@ -229,6 +349,9 @@ object Odometry {
         } catch (e: IOException) {
           tell("connecting")
           Log.i(TAG, "data: $e")
+        } catch (e: Throwable) { // no memory, for example
+          tell("connecting")
+          Log.e(TAG, "data", e)
         }
         try {
           Thread.sleep(pause)
@@ -240,23 +363,52 @@ object Odometry {
 
     private fun chunks() {
       val place = ChunkPlace()
+      val arrivals = Arrivals()
       val thin = Native.finestThinning(changes.toByteArray())
-      again({ follow(place.path(thin, samples)) { if (place.accept(it)) queue.put(it) } }) { if (running && state != "failed") state = it }
+      again({ follow(place.path(thin, samples)) { if (place.accept(it)) queue.put(arrivals.arrived(it, SystemClock.elapsedRealtime())) } }) {
+        if (running && state != "failed") state = it
+      }
     }
 
     private fun scanner() = again({ follow("/v1/map") { if (Messages.kind(it) == "MPP1") others.offer(it) } }) { }
 
     private fun calculate() {
+      val attempts = Attempts()
+      while (running) {
+        try {
+          oneMap()
+          return
+        } catch (_: InterruptedException) {
+          return
+        } catch (e: Throwable) {
+          Log.e(TAG, "calculation", e)
+        }
+        if (!running) return
+        state = "failed"
+        queue.clear() // it may be what was too much, and a new map does not need it
+        val pause = attempts.pause(SystemClock.elapsedRealtime()) ?: break
+        Thread.sleep(pause)
+        synchronized(Odometry) { if (running) begin() } // or it would clear the map of the next run
+      }
+      if (!running) return
+      stopped.gaveUp()
+      end() // of the data, too; the state stays
+      queue.clear()
+    }
+
+    /** One map, until it is no longer wanted. Whatever is thrown is for [calculate] to handle. */
+    private fun oneMap() {
       val power = context.getSystemService(PowerManager::class.java)
       val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mandeye:odometry").apply { setReferenceCounted(false) }
       var handle = 0L
       var looked = 0L
+      var damaged = 0
       try {
-        handle = Native.create(changes.toByteArray())
+        handle = Native.create(ran.toByteArray())
         kept.add(mine, Native.messages(handle))
         while (running) {
-          val message = queue.poll(1, TimeUnit.SECONDS)
-          if (message == null) {
+          val arrived = queue.take(1000)
+          if (arrived == null) {
             if (wake.isHeld) wake.release() // nothing to do: LinkService keeps the phone awake during a recording
             continue
           }
@@ -268,45 +420,33 @@ object Odometry {
           }
           while (true) Native.scanner(handle, others.poll() ?: break)
           val waiting = queue.size * samples / 200.0
-          Native.add(handle, message, waiting)
+          try {
+            Native.add(handle, arrived.message, waiting)
+            damaged = 0
+          } catch (e: IllegalArgumentException) { // one damaged message is no reason to give up the map
+            if (++damaged >= DAMAGED_MOST) throw e
+            Log.w(TAG, "left out: ${e.message}")
+            continue
+          }
           if (!running) return
+          stopped.calculated()
           state = "live"
           kept.add(mine, Native.messages(handle))
           val text = String(Native.numbers(handle))
           numbers = text
-          tell(JSONArray(String(Native.events(handle))), waiting)
+          val at = arrived.measured(SystemClock.elapsedRealtime())
+          val events = JSONArray(String(Native.events(handle)))
+          for (i in 0 until events.length()) tell(events.getJSONObject(i), at)
           val n = JSONObject(text)
-          follow.step(elapsed()?.minus(waiting)?.coerceAtLeast(0.0), n.getInt("map_cells") > 0, n.getDouble("walked_m"), n.getInt("breaks"))
+          follow.step(recordings.at(at), Follow.following(n), n.getDouble("walked_m"), n.getInt("breaks"))
+          if (follow.changed && now - stored > STORE_MS) store() // so that a process ended by Android has lost little
         }
-      } catch (_: InterruptedException) {
-        // ended
-      } catch (e: RuntimeException) {
-        Log.e(TAG, "calculation", e)
-        if (running) state = "failed"
       } finally {
         if (handle != 0L) Native.destroy(handle)
-        val left = synchronized(open) { open.values.toList() }
-        for (e in left) say(JSONObject(e.toString()).put("phase", "end"))
-        if (wake.isHeld) wake.release()
-        if (recording != null) store() // so that a process ended by Android has lost little
+        attempt("end") { endProblems { it != "stopped" } }
+        attempt("wake") { if (wake.isHeld) wake.release() }
+        attempt("store") { if (follow.changed) store() }
       }
-    }
-
-    private fun tell(events: JSONArray, waiting: Double) {
-      for (i in 0 until events.length()) {
-        val e = events.getJSONObject(i)
-        e.put("time", iso(System.currentTimeMillis() - (waiting * 1000).toLong()))
-        e.put("survey", recording?.first ?: JSONObject.NULL)
-        e.put("elapsed_s", elapsed()?.minus(waiting) ?: JSONObject.NULL)
-        say(e)
-      }
-    }
-
-    private fun say(e: JSONObject) {
-      synchronized(open) { if (e.getString("phase") == "end") open.remove(e.getString("kind")) else open[e.getString("kind")] = e }
-      log.add(e.toString())
-      teller.tell(e)
-      Link.listener?.invoke("onOdometryEvent", e.toString())
     }
   }
 }

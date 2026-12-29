@@ -31,7 +31,7 @@ import javax.microedition.khronos.opengles.GL10
 @SuppressLint("ViewConstructor")
 class LiveView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   /**
-   * state: connecting | live | silent | unavailable; pictures: per second; missed: lidar packets in the last second;
+   * state: connecting | live | silent | unavailable | failed (the calculation on the phone); pictures: per second; missed: lidar packets in the last second;
    * for the map also tracking: 0 waiting, 1 following, 2 poor view, 3 lost; breaks; walked: metres; place: x, y, z
    */
   val onInfo by EventDispatcher()
@@ -220,7 +220,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
         when (val state = Odometry.state) {
           "live" -> tell("live", pose = last)
           "silent" -> tell("silent")
-          "unavailable", "failed" -> tell("unavailable")
+          "unavailable", "failed" -> tell(state)
           else -> tell("connecting")
         }
       }

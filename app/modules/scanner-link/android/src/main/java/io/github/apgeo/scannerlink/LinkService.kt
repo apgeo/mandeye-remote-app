@@ -86,6 +86,7 @@ class LinkService : Service() {
   private fun connect(target: Target) {
     policy = AlertPolicy(target.linkLostAfterMs)
     Link.target = target
+    Odometry.onTarget(target)
     Link.setStatus(null)
     if (target.ssid != null && Build.VERSION.SDK_INT >= 29) joinWifi(target) else Link.setState("connecting")
     worker = Thread({ run(target) }, "scanner-link").also { it.start() }

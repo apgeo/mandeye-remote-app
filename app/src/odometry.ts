@@ -5,6 +5,7 @@ type Native = {
   odometry(): string;
   odometrySettings(): { changes: string; all: string };
   changeOdometry(changes: string): void;
+  odometryDroppedRead(): void;
   odometryEvents(): string;
   odometryRecording(survey: string): string | null;
   trial(): string;
@@ -28,6 +29,7 @@ export function odometry(): Odometry | null {
       return { changes, all: parsed, text: JSON.stringify(parsed, null, 2) };
     },
     change: (changes) => n.changeOdometry(changes),
+    droppedRead: () => n.odometryDroppedRead(),
     events: () => JSON.parse(n.odometryEvents()),
     recording: (survey) => JSON.parse(n.odometryRecording(survey) ?? 'null'),
     watch: (listener) => watch<OdometryEvent>('onOdometryEvent', listener),

@@ -3,7 +3,9 @@ import type { Book } from '../book.ts';
 import { newMark } from '../book.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { LiveView } from '../LiveView'; // without extension: LiveView.web.tsx takes its place in a browser
+import { odometry } from '../odometry'; // without extension: odometry.web.ts takes its place in a browser
 import { ProblemList, useProblems } from '../OdometryMessages.tsx';
+import { mapBegan } from '../odometryTypes.ts';
 import { Button, color, s, TONE } from '../ui.tsx';
 import { liveHint, type LiveInfo, mapHint } from '../view.ts';
 
@@ -19,13 +21,14 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const [pictureNumber, setPictureNumber] = useState(0);
   const [said, setSaid] = useState('');
   const [marking, setMarking] = useState(false);
-  const problems = useProblems().filter((e) => Date.parse(e.time) >= p.mapSince); // an earlier map has other places
+  const since = mapBegan(p.mapSince, odometry()?.state()); // asked with every "onInfo", so twice a second
+  const problems = useProblems().filter((e) => Date.parse(e.time) >= since); // an earlier map has other places
   if (!p.possible) return <View style={v.empty}><Text style={s.text}>The view of the lidar needs a real scanner.</Text></View>;
   const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
   const { recording } = p;
   // Places of an earlier map would be shown in the wrong spot.
-  const marks = !recording ? [] : p.book.marks(recording.page).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= p.mapSince).map((m) => m.place!);
+  const marks = !recording ? [] : p.book.marks(recording.page).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= since).map((m) => m.place!);
   const mark = (kind: string) => {
     const made = newMark(kind, recording!.at(), source === 'map' && info.state === 'live' && info.tracking === 1 ? info.place ?? null : null);
     p.onMark(made.id, made.mark);
@@ -40,7 +43,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
     <View style={v.all}>
       <Text testID="live" accessibilityLiveRegion="polite" style={[s.text, v.hint, source === 'map' && { backgroundColor: TONE[hint.tone].back, color: TONE[hint.tone].text }]}>{hint.text}</Text>
       <LiveView source={source} mapNumber={mapNumber} pointsPerSecond={40000} seconds={1} from={from} onInfo={setInfo}
-        marks={[...marks, ...problems.map((e) => [e.x, e.y, e.z, 1])]} pictureNumber={pictureNumber} onPicture={keep} />
+        marks={[...marks, ...problems.flatMap((e) => (e.x === null || e.y === null || e.z === null ? [] : [[e.x, e.y, e.z, 1]]))]} pictureNumber={pictureNumber} onPicture={keep} />
       {source === 'map' && <ProblemList seen={problems} />}
       {!!said && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{said}</Text>}
       {marking && recording && <View style={v.buttons}>{p.kinds.map((k) => <Button key={k} testID={`mark-${k}`} tone="active" label={k} onPress={() => mark(k)} />)}</View>}

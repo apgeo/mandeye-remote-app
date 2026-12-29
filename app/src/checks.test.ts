@@ -117,6 +117,9 @@ test('the map says clearly when it cannot be trusted', () => {
   assert.match(mapHint(info({ breaks: 2 }), true).text, /2 times/); // stays visible after tracking is back
   assert.equal(mapHint(info({ breaks: 2 }), true).tone, 'warning');
   assert.equal(mapHint(info({ state: 'unavailable' }), false).text, 'Connecting');
+  assert.match(mapHint(info({ state: 'unavailable' }), true).text, /scanner does not offer/);
+  assert.match(mapHint(info({ state: 'failed' }), true).text, /phone has stopped/); // the scanner has nothing to do with it
+  assert.equal(mapHint(info({ state: 'failed' }), true).tone, 'bad');
   assert.match(liveHint(info({ state: 'unavailable' }), true), /does not offer/);
   assert.match(liveHint(info({ missed: 3, pictures: 19 }), true), /19 .* gaps/);
 });

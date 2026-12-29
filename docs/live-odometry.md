@@ -26,14 +26,21 @@ while the View tab shows the map, and for 2 more minutes (`stream.linger_s`). It
 with the phone locked. With "Both" the phone also follows the scanner's own map and compares the two ways.
 
 After a WiFi gap the phone asks for the chunks it missed. The scanner keeps 120 s (`[chunks]` in the gateway's `config.toml`), never more than 64 MB. What is
-older is reported as a gap.
+older is reported as a gap. Events and metres from such a time count for the moment and the recording in which they were measured; the lidar's clock tells.
+On the phone at most `stream.waiting_most_s` and 32 MB wait for their calculation.
+
+If the calculation fails, it begins again with a new map, up to five times with growing pauses. A single damaged message is left out. When nothing is calculated
+during a recording for `checks.stopped.min_s` seconds, for whatever reason, the phone says so ("Phone stopped calculating"). "New map" begins again by hand, the
+next recording by itself. Choosing another scanner begins a new map, too.
 
 Only 64 bit phones have the library (arm64-v8a, x86_64). Others, and browsers, show the scanner's map.
 
 ## Settings
 
 All values are one JSON with defaults in `odometry/src/settings.cpp`. The app keeps only what differs. "All values as text" in the settings takes and shares it;
-unknown names and values outside their limits are refused with a message. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
+unknown names and values outside their limits are refused with a message. After an update of the app only the stored values that no longer fit go back to their
+defaults, and the app names them. A new map begins only when the calculation itself changes (`where`, `quality`, `presets`, `automatic`, `calculation`, `shown`, limits of checks), not
+for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream` and `trial`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
 
 - `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough.
 - `automatic`: when to step down (behind, load, heat) and up again. A step up that fails doubles the wait for the next one.
@@ -41,8 +48,8 @@ unknown names and values outside their limits are refused with a message. The sa
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
-The limits were chosen with an invented cave only. **They need adjusting with real recordings.** By default only "tracking lost", gaps and clock jumps vibrate and
-show a notification.
+The limits were chosen with an invented cave only. **They need adjusting with real recordings.** By default only "tracking lost", "phone stopped", gaps and clock jumps vibrate and
+show a notification. When the problem is over, the notification stays and says so ("Tracking was lost at 14:05, following again"), until it is opened or dismissed.
 
 ## Events
 
@@ -57,6 +64,7 @@ the worst since it began:
 | `turn` | turned too fast | degrees per second |
 | `covered` | most points very near, or no echo | share of points |
 | `gap` | points or motion data missing | s |
+| `stopped` | a recording runs, but nothing is calculated: failure, no data, no link. Told by `Odometry.kt`, not by the calculation; without a place (`x`, `y`, `z` are null) | s |
 | `clock` | the lidar's clock jumped | s |
 | `walls` | walls seen again lie beside the old ones | m |
 | `methods` | phone and scanner disagree about the last 15 s ("Both") | m |
@@ -84,7 +92,7 @@ The app's Gradle build compiles the same sources with CMake 3.22.1 and the NDK o
 
 Settings, "Speed trial of this phone". It makes an invented cave on the phone, calculates it with each preset without pauses, then at the pace of a recording for 30 minutes, also with the
 phone locked. The report has times per chunk, how often it fell behind, heat, battery, memory, whether screen, battery saver and charger were on, and the error against the known way.
-Nothing leaves the phone unless you share it.
+Nothing leaves the phone unless you share it. The trial cannot be started during a recording, and a recording that the phone follows ends it.
 
 The cave is a narrow passage with 100,000 points per second, of which thinning to 10 cm leaves 40 %. The "large chamber" has 200,000 per second, and 90 % are left: the hard
 case, for 20 seconds. Its time is taken off the 30 minutes. Below 1 times real time there means that the phone falls behind in large chambers and catches up afterwards.
