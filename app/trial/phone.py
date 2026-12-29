@@ -235,7 +235,7 @@ def stopped(s):
     texts_now = [x for _, _, x in notices()]
     gateway("-CONT")
     live("-CONT")
-    wait("Recording", 25)
+    wait("Link lost", 25, gone=True)
     assert not any("The way is not calculated" in x for x in texts_now), texts_now
     shot("stopped-link-back")
     time.sleep(4)  # the banners go, and the page moves
