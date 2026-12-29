@@ -288,6 +288,7 @@ components:
         - save_failed        # critical: the controller reports a failed save
         - no_new_file        # critical: recording, but no new file for 15 s
         - lidar_lost         # critical: a lidar sends no points
+        - lidar_not_found    # critical: after the start no lidar for 3 minutes, or no signal on its cable for 20 s
         - imu_lost           # critical: a lidar sends no motion data
         - storage_missing    # critical: the disk is not there or cannot be written
         - storage_low        # warning: less than 15 minutes left

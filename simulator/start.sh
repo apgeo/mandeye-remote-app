@@ -24,6 +24,7 @@ recordings = "/data"
 recordings_must_be_mounted = true
 throttled_file = "/tmp/fault-throttled"
 temperature_file = "/tmp/fault-temp"
+lidar_link_file = "/tmp/fault-link"
 power_off_file = "/tmp/power/power-off"
 [copies]
 most_mb_per_s = ${COPY_MB_PER_S:-0.0}
@@ -31,7 +32,7 @@ EOF
   mkdir -p power
   # what the unit mandeye-poweroff does on a scanner; here the whole container ends
   while :; do if [ -e power/power-off ]; then rm power/power-off; sleep 2; kill 1; fi; sleep 0.2; done &
-  echo 41000 > fault-temp
+  echo 41000 > fault-temp; echo "${LIDAR_LINK:-1}" > fault-link
   while :; do PYTHONPATH=/gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway --config gateway.toml || true; sleep 1; done &
 fi
 while :; do

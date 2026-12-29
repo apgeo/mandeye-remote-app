@@ -7,6 +7,7 @@ MESSAGES = {
     "save_failed": ("critical", "Saving failed. Data is being lost."),
     "no_new_file": ("critical", "Recording, but no new file is being written."),
     "lidar_lost": ("critical", "The lidar sends no data."),
+    "lidar_not_found": ("critical", "The lidar is not found. Does it turn? Check its power supply and plug."),
     "imu_lost": ("critical", "The lidar sends no motion data."),
     "storage_missing": ("critical", "The disk is missing or cannot be written."),
     "storage_low": ("warning", "Less than {storage_low_min:.0f} minutes of recording left."),
@@ -58,6 +59,7 @@ class Monitor:
         self._previous = None  # last state that was not offline
         self._busy_since = None
         self._offline_since = None
+        self._starting_since = self._no_link_since = None
         self._was_online = False
         self._reported_gone = False
         self._last_file = None
@@ -78,6 +80,7 @@ class Monitor:
         """@return (raised, cleared) alerts as API objects"""
         active = {}
         self._track_state(s, now, active)
+        self._check_start(s, now, active)
         if s.state != "offline":
             if s.limited:
                 active["limited_status", None] = None
@@ -124,6 +127,22 @@ class Monitor:
             self._busy_since = None
         self._previous, self._offline_since, self._was_online = s.state, None, True
 
+    def _check_start(self, s, now, active):
+        """The controller waits for its lidar without an end, and says nothing."""
+        if s.state != "starting":
+            if s.state != "offline":  # it restarts again and again while something is missing
+                self._starting_since = self._no_link_since = None
+            return
+        if self._starting_since is None:
+            self._starting_since = now
+        if s.lidar_link is not False:
+            self._no_link_since = None
+        elif self._no_link_since is None:
+            self._no_link_since = now
+        unplugged = self._no_link_since is not None and now - self._no_link_since >= self.limits.lidar_link_s
+        if unplugged or (s.writable is not False and now - self._starting_since >= self.limits.lidar_start_s):
+            active["lidar_not_found", None] = None
+
     def _check_lidars(self, s, now, active):
         if s.state == "starting":
             self._lidars.clear()
@@ -159,7 +178,7 @@ class Monitor:
             if self._looked and (s.decimation or 1) > 1:  # the controller does so with more than 4 million points in one file
                 self._notice("points_thinned", now)
         self._looked = self._looked or s.state != "offline"
-        if s.state == "recording" and self._busy_since is not None and self._last_file_at is not None:
+        if s.state == "recording" and not s.limited and self._busy_since is not None and self._last_file_at is not None:
             if now - self._last_file_at >= self.limits.no_new_file_s:
                 active["no_new_file", None] = None
         if is_busy(s.state):

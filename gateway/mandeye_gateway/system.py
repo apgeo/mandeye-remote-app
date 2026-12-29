@@ -15,6 +15,15 @@ def temperature(path):
         return None
 
 
+def link(path):
+    """Whether a network port has a signal from the other end; None when unknown, also while the port is switched off"""
+    try:
+        with open(path) as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return None
+
+
 def power(path):
     """@return (under_voltage, throttled), None when unknown"""
     try:

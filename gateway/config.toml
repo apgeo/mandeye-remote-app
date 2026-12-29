@@ -15,6 +15,7 @@ recordings = "/media/usb"
 recordings_must_be_mounted = true           # without the stick, this folder is on the SD card
 throttled_file = ""                         # default: ask vcgencmd
 temperature_file = "/sys/class/thermal/thermal_zone0/temp"
+lidar_link_file = "/sys/class/net/eth0/carrier"  # the network port of the lidar
 power_off_file = "/run/mandeye-gateway/power-off"  # asks the service mandeye-poweroff to switch the scanner off; "": not from the app
 
 [limits]                                    # first guesses, to be adjusted with the real scanner
@@ -26,6 +27,8 @@ save_slow_s = 4.0                           # normal: 0.2 to 1.5 s
 buffer_factor = 2.5                         # points waiting, compared with a normal file
 hot_c = 80.0
 controller_silent_s = 5.0
+lidar_link_s = 20.0                         # after a start: so long without a signal on the lidar's cable means that it has no power or no plug
+lidar_start_s = 180.0                       # so long until the lidar must be found; with PTP about 100 s are normal
 notice_s = 300.0                            # how long one-time alerts stay, for example after a restart
 default_mb_per_s = 0.5                      # until measured
 

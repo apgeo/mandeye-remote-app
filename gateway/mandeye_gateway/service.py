@@ -87,6 +87,7 @@ class Service:
         sample, power = await asyncio.gather(self.controller.read(), asyncio.to_thread(system.power, self.config.throttled_file))
         sample.under_voltage, sample.throttled = power
         sample.cpu_temp_c = system.temperature(self.config.temperature_file)
+        sample.lidar_link = system.link(self.config.lidar_link_file)
         now = time.monotonic()
         disk = await self._on_disk(self._look_at_disk, sample, now)
         if disk is not None:

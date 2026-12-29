@@ -5,6 +5,7 @@
 #   slow_disk      every file takes 6 more seconds
 #   crash          kills the controller once; it is restarted after 2 seconds
 #   hang           freezes the controller
+#   no_link        no signal on the lidar's cable, seen only while the controller waits for its lidar (LIDAR_LINK=0 for run.sh)
 #   under_voltage | throttled | hot           what the gateway reads from the Pi
 set -e
 name=${NAME:-mandeye-scanner}; on=${2:-on}
@@ -18,7 +19,8 @@ case $1 in
   hang) if [ "$on" = on ]; then run "pkill -STOP -x control_program"; else run "pkill -CONT -x control_program"; fi;;
   under_voltage) if [ "$on" = on ]; then run "echo 'throttled=0x1' > /tmp/fault-throttled"; else run "rm -f /tmp/fault-throttled"; fi;;
   throttled) if [ "$on" = on ]; then run "echo 'throttled=0x4' > /tmp/fault-throttled"; else run "rm -f /tmp/fault-throttled"; fi;;
+  no_link) if [ "$on" = on ]; then run "echo 0 > /tmp/fault-link"; else run "echo 1 > /tmp/fault-link"; fi;;
   hot) if [ "$on" = on ]; then run "echo 84000 > /tmp/fault-temp"; else run "rm -f /tmp/fault-temp"; fi;;
-  *) sed -n 2,9p "$0"; exit 2;;
+  *) sed -n 2,10p "$0"; exit 2;;
 esac
 echo "$1 $on"

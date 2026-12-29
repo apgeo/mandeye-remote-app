@@ -17,6 +17,8 @@ class Limits:
     buffer_factor: float = 2.5
     hot_c: float = 80.0
     controller_silent_s: float = 5.0
+    lidar_link_s: float = 20.0
+    lidar_start_s: float = 180.0
     notice_s: float = 300.0
     default_mb_per_s: float = 0.5
 
@@ -62,6 +64,7 @@ class Config:
     recordings_must_be_mounted: bool = True
     throttled_file: str = ""
     temperature_file: str = "/sys/class/thermal/thermal_zone0/temp"
+    lidar_link_file: str = "/sys/class/net/eth0/carrier"
     power_off_file: str = "/run/mandeye-gateway/power-off"
     limits: Limits = field(default_factory=Limits)
     notes: Notes = field(default_factory=Notes)

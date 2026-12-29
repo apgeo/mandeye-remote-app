@@ -39,6 +39,7 @@ export const ALERT_TEXT: Record<Alert['code'], { text: string; advice: string }>
   save_failed: { text: 'Saving failed', advice: 'Data is being lost. Stop and check the USB stick.' },
   no_new_file: { text: 'No new files', advice: 'Nothing is being saved. Stop and check the USB stick.' },
   lidar_lost: { text: 'Lidar silent', advice: 'Check the lidar cable.' },
+  lidar_not_found: { text: 'Lidar not found', advice: 'Does it turn? Check the power supply first, then the plug of the lidar.' },
   imu_lost: { text: 'No motion data', advice: 'The recording cannot be used without it. Restart the scanner.' },
   storage_missing: { text: 'USB stick missing', advice: 'It is missing or cannot be written.' },
   storage_low: { text: 'Disk almost full', advice: 'Less than 15 minutes left.' },

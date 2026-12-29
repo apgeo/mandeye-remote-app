@@ -50,7 +50,7 @@ export function checklist(status: Status, w: Workflow, phoneMs: number): Check[]
     alert(lost) || lidars.some((l) => l[key] === false) ? 'bad' : lidars.length && lidars.every((l) => l[key]) ? 'ok' : 'unknown';
   const say = (s: Check['state'], ok: string, bad: string) => (s === 'ok' ? ok : s === 'unknown' ? 'not known' : bad);
 
-  const points = state === 'lidar_error' ? 'bad' : flow('points_ok', 'lidar_lost');
+  const points = state === 'lidar_error' || alert('lidar_not_found') ? 'bad' : flow('points_ok', 'lidar_lost');
   const motion = flow('imu_ok', 'imu_lost');
   const left = storage.minutes_left;
   const disk: Check['state'] = storage.writable === false || alert('storage_missing') || alert('storage_very_low') ? 'bad'

@@ -38,6 +38,7 @@ class Sample:
     free_bytes: Optional[int] = None
     total_bytes: Optional[int] = None
     cpu_temp_c: Optional[float] = None
+    lidar_link: Optional[bool] = None  # whether anything is at the other end of the lidar's cable
     under_voltage: Optional[bool] = None
     throttled: Optional[bool] = None
 

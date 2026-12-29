@@ -64,6 +64,21 @@ class Health(unittest.TestCase):
         self.expect(r)
         self.expect(r.step(3, files=False), "no_new_file")
 
+    def test_lidar_not_found_at_the_start(self):
+        """Seen with a weak battery: the computer ran, the lidar did not, and nothing said so"""
+        self.expect(Run().step(18, "starting", lidar_link=False))
+        r = Run().step(22, "starting", lidar_link=False)
+        self.expect(r, "lidar_not_found")
+        self.expect(r.step(5, "starting", lidar_link=True))  # waits for the lidar's clock from now on
+        self.expect(r.step(5, "idle", lidar_link=True))
+        self.expect(Run().step(170, "starting", lidar_link=True))
+        self.expect(Run().step(185, "starting", lidar_link=True), "lidar_not_found")
+        self.expect(Run().step(185, "starting"), "lidar_not_found")  # an original controller, or no way to see the link
+        self.expect(Run().step(185, "starting", writable=False), "storage_missing")  # that is what it waits for
+
+    def test_original_controller_does_not_tell_its_files(self):
+        self.expect(Run().step(5, "idle", limited=True, last_file=None).step(60, limited=True, last_file=None), "limited_status")
+
     def test_no_first_file(self):
         self.expect(Run().step(5, "idle").step(17, files=False), "no_new_file")
 
