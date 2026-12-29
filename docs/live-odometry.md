@@ -78,6 +78,8 @@ at which the calculation began to follow; a few seconds are normal, null: it nev
 
 `play` also takes a saved answer of `/v1/chunks`. It prints speed and errors, never coordinates.
 
+The app's Gradle build compiles the same sources with CMake 3.22.1 and the NDK of React Native; the first time it needs git and the internet.
+
 ## Speed trial
 
 Settings, "Speed trial of this phone". It makes an invented cave on the phone, calculates it with each preset without pauses, then at the pace of a recording for 30 minutes, also with the

@@ -196,7 +196,7 @@ struct Odometry::Inside
         const double now = m.t * 1e-9;
         const FusionVector gyro = { { static_cast<float>(m.gyro[0] * DEGREES - gyro_error.x()), static_cast<float>(m.gyro[1] * DEGREES - gyro_error.y()),
                                     static_cast<float>(m.gyro[2] * DEGREES - gyro_error.z()) } };
-        const FusionVector force = { m.force[0], m.force[1], m.force[2] };
+        const FusionVector force = { { m.force[0], m.force[1], m.force[2] } };
         double dt = tilt_begun ? now - last_motion : 1.0 / 200;
         if (dt <= 0 || dt > settings.number("calculation", "new_part_after_s"))
             dt = 1.0 / 200; // the clock has jumped, or nothing is known about the time between
