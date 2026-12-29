@@ -160,13 +160,18 @@ any other; the old map itself stays as it is.
 
 | | | recognised | wrong | after |
 |---|---|---|---|---|
-| R2, R3 (narrow) | 66 beginnings, 26 at an old place | 39 | 0 | 5 to 6 m |
-| R4 (wide, its walls repeat) | 102 beginnings, 19 at an old place | 17 | 0 | 11 to 12 m |
-| R1 (short, few walls) | 8 beginnings, 1 at an old place | 1, another taken back | 0 | 5 m |
-| another recording as the earlier map (tried with looser limits than now) | 102 beginnings | 0 | 0 | |
+| R2, R3 (narrow) | 66 beginnings, 27 at an old place | 40 | 0 | 5 to 6 m |
+| R4 (wide, its walls repeat) | 102 beginnings, 19 at an old place | 8, with a slightly different map of it 17 | 0 | 11 to 12 m |
+| R1 (short, few walls) | 9 beginnings, 2 at an old place | 2, another taken back | 0 | 6 m |
+| another recording, or the invented ring, as the earlier map | 176 beginnings | 0 | 0 | |
+| the invented ring, walked again on eight other days, elsewhere in the passage (`make_replay.py ring --visit`) | 40 beginnings | 40 | 0 | 4 m |
+| the same, tilted by 1, 2 and 4 degrees | 120 beginnings | 120 | 0 | 4 to 6 m, 7 m |
 
-What was recognised lay at most 7 cm off. Without comparing with the lidar's own exactness (`own_off`, `own_share`) 19 of 33 in R4 were wrong. The limits were chosen with these same recordings, so other caves with walls
-that repeat may still surprise. The first and second visit were always of the same day and the same hand; two visits on different days have not been tried.
+What was recognised lay at most 14 cm off, in the ring 4 cm. Without comparing with the lidar's own exactness (`own_off`, `own_share`) 19 of 33 in R4 were wrong; with the wide limit for the lean, but without asking for
+more when a map leans, 3 of 11. The limits were chosen with these same recordings, so other caves with walls that repeat may still surprise. Real recordings of one cave from two different days have not been
+tried, so in the app this is on trial.
+
+The numbers change a little with each change of the calculation. Where the earlier map itself is bent, it can be refused or put in the wrong place: with a map of R2 that was bent by 4 degrees, 4 to 6 of 34 were more than 1 m off.
 
 For the view: in `MPM1` and `MPM2` the last byte of a point is 1 for the earlier map and 0 otherwise. All of it comes with the `MPX1` that follows the recognition.
 
@@ -234,6 +239,9 @@ What was left: R1 63 %, R2 64 %, R3 and R4 100 % of the time, R5 nothing. For R5
 | R5a, R5b | precise | | | 8.4 / 13, 5.6 / 18° | | 2.7, 2.7 | 199 MB | 6, 12 |
 | | balanced | | | 8.3 / 12, 8.4 / 12° | | 3.7, 3.6 | 181 MB | 1, 4 |
 | | fast | | | 9.5 / 14, 4.3 / 15° | | 4.6, 4.4 | 176 MB | 5, 23 |
+
+**R1 hangs on trifles**, and so does R2 a little: when the length of the rests used for the gyroscope changes by a tenth of a second, the tilt at 90 % lies between 2 and 5° in R1 balanced, 2 and 14° in R1 fast, and once in
+nine times at 4 instead of 1.2° in R2 balanced. A single better or worse number there means nothing.
 
 "Before" for R1 precise and fast is with the first point below already mended.
 
