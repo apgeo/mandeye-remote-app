@@ -342,9 +342,11 @@ object Odometry {
     private var clock = LidarClock() // of the last chunk
 
     @Volatile private var keep: Pair<String, String?>? = null
+    @Volatile private var ended = 0L // when that recording did
 
     /** The map is kept for this recording as soon as all of its data is calculated. */
     fun keepFor(recording: Pair<String, String?>) {
+      ended = SystemClock.elapsedRealtime()
       keep = recording
       queue.wake()
     }
@@ -508,7 +510,8 @@ object Odometry {
             asked = true
           }
           if (asked) show(handle)
-          if (arrived == null && keep != null) keep(handle)
+          // the lidar sends on after a recording, so it must not be waited for silence
+          if (keep != null && (arrived == null || arrived.measured(SystemClock.elapsedRealtime()) > ended)) keep(handle)
           if (arrived == null) {
             if (wake.isHeld) wake.release() // nothing to do: LinkService keeps the phone awake during a recording
             continue

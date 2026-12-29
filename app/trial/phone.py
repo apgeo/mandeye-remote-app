@@ -130,7 +130,7 @@ def main_functions(s):
     adb("shell", "input", "text", "North")
     adb("shell", "input", "keyevent", "111")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     wait("North", 5)
     time.sleep(8)
     shot("recording")
@@ -158,7 +158,7 @@ def survey_steps(s):
     assert any(x.startswith(("All checks fine", "Fine, but")) for x in texts()), texts()
     write("name", "North 1")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     tap("mark-Junction")
     write("mark-text", "narrow left")
     saved = lambda: s.call("GET", "/v1/surveys")["surveys"][0]  # noqa: E731
@@ -193,7 +193,7 @@ def follow(s):
     shot("follow-settings")
     tap("tab-Scanner")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     tap("tab-View")
     tap("source")
     t = wait("Following", 40)
@@ -218,7 +218,7 @@ def laps(s):
     wait("Automatic", 5)
     tap("tab-Scanner")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     tap("tab-View")
     tap("source")
     wait("Following", 40)
@@ -242,7 +242,7 @@ def laps(s):
     wait("Goes on in the map of", 5)
     shot("laps-earlier")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     tap("tab-View")
     if "Show map" in texts():
         tap("source")
@@ -271,7 +271,7 @@ def stopped(s):
     wait("Automatic", 5)
     tap("tab-Scanner")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     time.sleep(12)
     adb("shell", "input", "keyevent", "223")
     live = lambda signal: subprocess.run(["docker", "exec", "-u", "0", s.name, "pkill", signal, "-f", "mandeye_gateway[.]live"], check=True)  # noqa: E731
@@ -417,7 +417,7 @@ def large_map(s):
 def link_loss(s):
     """Link lost, app closed and opened again, phone locked: the recording is untouched."""
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     subprocess.run(["docker", "exec", s.name, "pkill", "-STOP", "-f", "mandeye_gateway"], check=True)
     wait("Link lost", 25)
     wait("The recording continues on the scanner.", 3)
@@ -441,7 +441,7 @@ def link_loss(s):
 def locked(s):
     """An alert reaches the locked phone while the app is in the background."""
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     time.sleep(6)
     adb("shell", "input", "keyevent", "3")
     adb("shell", "input", "keyevent", "223")
@@ -484,7 +484,7 @@ def alerts(s):
 def other_tabs(s):
     """A critical alert shows on every tab, leads to the details, and does not spoil the time left."""
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     time.sleep(12)  # two files, so the rate is measured
     before = s.status()["storage"]["minutes_left"]
     tap("View")
@@ -567,7 +567,7 @@ def copy_files(s):
     """At 1 MB per second: the link breaks, a recording comes in between, the app is ended. In the end every byte is there."""
     write("name", "Hall 1")
     tap("Start")
-    wait("Recording", 10)
+    wait("Stop", 10)
     time.sleep(42)
     tap("Stop")
     wait("Hall 1 finished", 20)
