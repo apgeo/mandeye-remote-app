@@ -7,12 +7,11 @@ sums() { (cd / && find etc opt usr/local var/lib/mandeye-remote usr/sbin/policy-
 case $1 in
 install)
   useradd -m pi
-  mkdir -p /pkg/DEBIAN /pkg/opt/mandeye /pkg/usr/lib
-  cp /ctl/control_program /ctl/liblivox2_lib.so /pkg/opt/mandeye/
-  for f in /ctl/*.so*; do case $f in */liblivox2_lib.so) ;; *) cp -a "$f" /pkg/usr/lib/;; esac; done
-  printf 'Package: mandeye-multisensor\nVersion: 0.82-fd29b40-mandeye-direct-cm5.h-aarch64\nArchitecture: amd64\nMaintainer: trial\nDescription: trial\n' > /pkg/DEBIAN/control
-  dpkg-deb -b /pkg /pkg.deb >/dev/null; dpkg -i /pkg.deb >/dev/null; ldconfig
+  # as `make install` leaves it: no Debian package
+  mkdir -p /opt/mandeye; cp /ctl/control_program /ctl/liblivox2_lib.so /opt/mandeye/
+  for f in /ctl/*.so*; do case $f in */liblivox2_lib.so) ;; *) cp -a "$f" /usr/lib/;; esac; done; ldconfig
   printf '#!/bin/sh\necho "$@" >> /systemctl.log\ncase "$*" in *"-p User"*) echo pi;; esac\n' > /usr/local/bin/systemctl; chmod +x /usr/local/bin/systemctl
+  printf '#!/bin/sh\nprintf "type AP\\nchannel 36\\n"\n' > /usr/local/bin/iw; chmod +x /usr/local/bin/iw  # no radio here
   sums > /before
   ! sh /media/usb/bundle/setup.sh --country RO >/tmp/no 2>&1 || fail "ran without an adapter"
   ! sh /media/usb/bundle/setup.sh --interface eth0 --country Romania >/tmp/no 2>&1 || fail "accepted a wrong country"
@@ -23,7 +22,7 @@ install)
   grep -q '^mandeye://connect?url=http://10.55.0.1:8080&token=[0-9a-f]\{32\}&ssid=mandeye-....&password=[0-9a-f]\{16\}' /tmp/install || fail "no code printed"
   grep -q '█' /tmp/install || fail "no QR picture"
   sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install2 2>&1 || fail "second installation"
-  [ "$(tail -1 /tmp/install)" = "$(tail -1 /tmp/install2)" ] || fail "second installation changed the code"
+  [ "$(grep ^mandeye: /tmp/install)" = "$(grep ^mandeye: /tmp/install2)" ] || fail "second installation changed the code"
   if [ "$VERSION_CODENAME" = bookworm ]; then
     ! cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller not replaced"
     ! ldd /opt/mandeye/control_program | grep 'not found' || fail "controller misses libraries"

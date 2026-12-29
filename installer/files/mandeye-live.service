@@ -1,6 +1,8 @@
 [Unit]
 Description=MANDEYE live view for the phone
 After=network.target mandeye-ap-net.service
+# the WiFi adapter, and with it the address to listen on, may come much later
+StartLimitIntervalSec=0
 
 [Service]
 User=@USER@

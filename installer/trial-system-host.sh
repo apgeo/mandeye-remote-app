@@ -1,0 +1,58 @@
+#!/bin/bash
+# Runs in the container with qemu, see trial-system.sh: starts the virtual scanner and gives it one step after the other.
+set -eu
+image=debian-12-generic-amd64.qcow2; url=https://cloud.debian.org/images/cloud/bookworm/latest
+say() { echo "$(date +%T) $*"; }
+dir=/run/t; mkdir -p $dir; cd $dir
+[ -f /cache/key ] || ssh-keygen -q -t ed25519 -N '' -f /cache/key
+port=2222
+ssh_() { ssh -q -p $port -i /cache/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 root@127.0.0.1 "$@"; }
+boot() {
+  qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -serial file:$dir/console -daemonize -pidfile $dir/pid \
+    -drive file="$1",if=virtio -drive file=/run/t/seed.iso,if=virtio,format=raw,readonly=on -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22
+  answer
+}
+answer() { for _ in $(seq 120); do if ssh_ true 2>/dev/null; then return 0; fi; sleep 1; done; tail -5 $dir/console; say "FAIL: no answer from the virtual scanner"; exit 1; }
+off() { ssh_ 'sync; systemctl poweroff' || true; for _ in $(seq 60); do [ -f $dir/pid ] || return 0; sleep 1; done; kill "$(cat $dir/pid)"; }
+printf '#cloud-config\ndisable_root: false\nssh_authorized_keys: ["%s"]\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat /cache/key.pub)" "$(cat /cache/key.pub)" > user
+printf 'instance-id: trial\nlocal-hostname: scanner\n' > meta
+cloud-localds seed.iso user meta
+if [ ! -f /cache/base-3.qcow2 ]; then
+  say "preparing the virtual scanner"
+  curl -fsSL $url/SHA512SUMS | grep " $image\$" > sum
+  (cd /cache && sha512sum --quiet --status -c /run/t/sum) || curl -fsSL -o /cache/$image $url/$image
+  (cd /cache && sha512sum --quiet -c /run/t/sum)
+  qemu-img create -q -f qcow2 -F qcow2 -b /cache/$image /cache/new.qcow2 6G
+  boot /cache/new.qcow2
+  ssh_ 'cat > /root/inside.sh' < /inside.sh
+  ssh_ 'sh /root/inside.sh prepare' || { say "FAIL: prepare"; exit 1; }
+  off; mv /cache/new.qcow2 /cache/base-3.qcow2
+fi
+scenario() {  # NAME STEP... ; "reboot" is a step
+  name=$1; shift; code=0; say "== $name"
+  qemu-img create -q -f qcow2 -F qcow2 -b /cache/base-3.qcow2 $dir/run.qcow2
+  boot $dir/run.qcow2
+  ssh_ 'cat > /root/inside.sh' < /inside.sh
+  tar c -C / bundle ctl | ssh_ 'tar x -C /root'
+  ssh_ 'sh /root/inside.sh place'
+  for step in "$@"; do
+    if [ "$step" = reboot ]; then
+      before=$(ssh_ cat /proc/sys/kernel/random/boot_id); ssh_ reboot || true; sleep 3; answer
+      ssh_ "timeout 90 systemctl is-system-running --wait" >/dev/null || true; answer  # the network may still change while it starts
+      [ "$before" != "$(ssh_ cat /proc/sys/kernel/random/boot_id)" ] || { say "FAIL: no reboot"; code=1; break; }
+    else r=0; ssh_ "sh /root/inside.sh $step" || r=$?; [ $r = 0 ] || { say "FAIL: $name, $step ($r; 255: connection lost)"; code=1; break; }; fi
+  done
+  off; rm -f $dir/run.qcow2; return $code
+}
+n=0; jobs=
+start() {  # every scenario on its own virtual scanner, all at the same time
+  n=$((n + 1)); (dir=/run/t/$n; port=$((2222 + n)); mkdir -p $dir; scenario "$@") > $n.log 2>&1 & jobs="$jobs $!"
+}
+start "new access point" reboot old_works refuses replace own_works reboot own_works replug own_works again own_works uninstall old_works reboot old_works same
+start "5 GHz does not work" reboot no_5ghz replace own_works
+start "new access point does not work" reboot broken replace_fails kept_works uninstall old_works same
+start "keep the old access point" reboot keep kept_works uninstall old_works same
+code=0; for j in $jobs; do wait $j || code=1; done
+cat [0-9].log
+[ $code = 0 ] && say "PASS whole system" || say "FAIL whole system"
+exit $code

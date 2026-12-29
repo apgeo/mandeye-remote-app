@@ -1,11 +1,12 @@
 # Installation on the scanner
 
 Everything the scanner needs, for installation without internet. **Not yet tried on a real scanner** (plan, Part D);
-make a copy of the SD card first.
+make a backup of the scanner first.
 
 1. On a PC: `installer/bundle.sh CONTROLLER_BUILD_DIR` writes `dist/mandeye-remote-<version>/`. Copy that folder to a USB stick.
 2. On the scanner, with the stick plugged in: `sudo sh /media/usb/mandeye-remote-<version>/setup.sh --country XX`
-   (two letters of the country you are in; radio rules depend on it).
+   (two letters of the country you are in; radio rules depend on it). If the scanner already offers its own WiFi, setup stops and
+   lets you choose, see below.
 3. Scan the QR code it prints with the app. `sudo mandeye-remote qr` prints it again.
 
 | Command | Effect |
@@ -13,18 +14,31 @@ make a copy of the SD card first.
 | `setup.sh --check` | Only looks: system, controller, disk, WiFi adapter. Changes nothing |
 | `setup.sh --country XX` | Installs gateway, fixed controller program and access point |
 | `... --keep-controller` | Leaves the controller as it is; the app then shows only the state |
+| `... --replace-wifi` | The scanner already is an access point: switch that one off and start ours |
+| `... --keep-wifi` | Leave the existing access point as it is; the gateway listens there, `--country` is not needed |
+| `... --ssh-on-wifi` | Allow SSH over the new access point. Useful when WiFi is the only way to reach the scanner |
 | `... --no-wifi` | No access point |
 | `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
 
 What it changes:
 
 - **Controller:** only `/opt/mandeye/control_program` and `/opt/mandeye/liblivox2_lib.so` are replaced, and only when
-  version 0.82 is installed. The originals are kept in `/var/lib/mandeye-remote/original/`. The hardware profile is read
-  from the installed package.
+  version 0.82 is installed. Version and hardware profile are read from the program itself, so it does not matter whether it came
+  from a Debian package or was built on the scanner. The originals are kept in `/var/lib/mandeye-remote/original/`. A program that
+  somebody puts in later is not touched by `uninstall`.
 - **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller.
 - **Live view and map:** a second service from the same folder, which receives copies of the lidar's network packets. It works only while
   a phone shows the view, and for the map until two hours after that, with at most 60 % of one processor core. `mandeye-remote live off` switches it off for good.
 - **WiFi:** `hostapd` and `dnsmasq` with their own settings, for the USB adapter only: 5 GHz, WPA2, a random password,
-  addresses 10.55.0.x. NetworkManager is told to leave the adapter alone.
+  addresses 10.55.0.x. NetworkManager is told to leave the adapter alone. If 5 GHz does not start, 2.4 GHz is used. It starts whenever
+  the adapter is plugged in.
+- **An access point that was there before** (Debian's `hostapd` and `dnsmasq`, address from `dhcpcd`): with `--replace-wifi` its services
+  are switched off and one marked entry in `/etc/dhcpcd.conf` keeps the adapter free. Its settings stay. It comes back with
+  `uninstall`, and by itself when the new access point does not start. The switch is the last step and goes on when the
+  connection over the old WiFi breaks; the QR code is printed before it.
 - **Firewall:** on the WiFi side only address assignment, name lookup and the gateway are open. The controller's own ports
-  8003 and 5556, SSH and forwarding to the lidar's network are blocked. Other network connections are not touched.
+  8003 and 5556, SSH (unless `--ssh-on-wifi`) and forwarding to the lidar's network are blocked. Other network connections are not touched.
+  With `--keep-wifi` there is no firewall: everybody with that WiFi's password reaches all of the scanner.
+
+Trials without a scanner: `trial.sh` (containers, Bookworm and Trixie) and `trial-system.sh` (a whole virtual scanner with simulated
+WiFi: replacing and keeping an access point, restart, pulling the adapter, a radio that does not start, uninstalling).

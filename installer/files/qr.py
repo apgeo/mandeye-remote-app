@@ -12,9 +12,20 @@ def read(name):
     return path.read_text().strip() if path.exists() else ""
 
 
+def wifi():
+    """Name and password: ours, or those of the access point that was there before and is kept."""
+    kept = read("kept")
+    if not kept:
+        return read("ssid"), read("password")
+    lines = [line.split("=", 1) for line in pathlib.Path(kept).read_text().splitlines() if "=" in line and line[0] != "#"]
+    settings = dict(lines)
+    return settings.get("ssid", "").strip(), settings.get("wpa_passphrase", "").strip()
+
+
 text = f"mandeye://connect?url=http://{read('address')}:8080&token={quote(read('token'), safe='')}"
 if (state / "wifi").exists():
-    text += f"&ssid={quote(read('ssid'), safe='')}&password={quote(read('password'), safe='')}&name={quote(read('ssid'), safe='')}"
+    ssid, password = (quote(value, safe="") for value in wifi())
+    text += f"&ssid={ssid}&password={password}&name={ssid}"
 try:
     subprocess.run(["qrencode", "-t", "ANSIUTF8", text], check=True)
 except (OSError, subprocess.CalledProcessError):

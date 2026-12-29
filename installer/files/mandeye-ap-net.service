@@ -1,6 +1,9 @@
 [Unit]
 Description=MANDEYE access point: address and firewall
 Before=mandeye-ap.service mandeye-ap-dhcp.service
+# starts whenever the adapter is plugged in, stops when it is pulled out
+BindsTo=sys-subsystem-net-devices-@DEVICE@.device
+After=sys-subsystem-net-devices-@DEVICE@.device
 
 [Service]
 Type=oneshot
@@ -9,4 +12,4 @@ ExecStart=/etc/mandeye-remote/network.sh up
 ExecStop=/etc/mandeye-remote/network.sh down
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=sys-subsystem-net-devices-@DEVICE@.device

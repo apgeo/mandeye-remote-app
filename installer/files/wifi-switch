@@ -1,0 +1,73 @@
+#!/bin/sh
+# usage: wifi-switch own | old
+# own: starts the access point of the phone connection. An access point that was there before is switched off, not removed.
+#      If ours does not work, first 2.4 GHz is tried, then the old one comes back: it may be the only way to reach the scanner.
+# old: brings the old one back.
+set -u
+state=/var/lib/mandeye-remote
+conf=/etc/mandeye-remote/hostapd.conf
+iface=$(sed -n 's/^interface=//p' $conf)
+own="mandeye-ap-net.service mandeye-ap.service mandeye-ap-dhcp.service"
+mark='# mandeye-remote: this adapter belongs to the phone connection'
+
+works() {  # a radio that sends, still after three seconds, and the address
+  i=0; good=0
+  while [ $i -lt 20 ]; do
+    if iw dev "$iface" info 2>/dev/null | grep -q 'type AP' && iw dev "$iface" info | grep -q 'channel' \
+       && ip -4 address show dev "$iface" | grep -q "inet $1/"; then good=$((good + 1)); [ $good -lt 4 ] || return 0; else good=0; fi
+    sleep 1; i=$((i + 1))
+  done
+  return 1
+}
+band() {
+  case $1 in 5) mode=a channel=36 ac=1;; *) mode=g channel=6 ac=0;; esac
+  sed -i "s/^hw_mode=.*/hw_mode=$mode/; s/^channel=.*/channel=$channel/; s/^ieee80211ac=.*/ieee80211ac=$ac/" $conf
+}
+gateway_at() {
+  printf '%s\n' "$1" > $state/address
+  sed -i "s/^listen_address = .*/listen_address = \"$1\"/" /etc/mandeye-gateway.toml
+  systemctl restart mandeye-gateway.service mandeye-live.service
+}
+old() {
+  # shellcheck disable=SC2086
+  systemctl disable --now $own 2>/dev/null
+  if grep -qsxF "$mark" /etc/dhcpcd.conf; then
+    sed -i "/^$mark\$/,+1d" /etc/dhcpcd.conf
+    systemctl try-restart dhcpcd.service
+  fi
+  while read -r address; do ip address replace "$address" dev "$iface"; done < $state/old/addresses
+  while read -r service; do systemctl enable --now "$service"; done < $state/old/services
+  cp $state/old/hostapd-conf $state/kept
+}
+own() {
+  if [ -f $state/old/services ]; then
+    while read -r service; do systemctl disable --now "$service"; done < $state/old/services
+    if [ -f /etc/dhcpcd.conf ] && ! grep -qxF "$mark" /etc/dhcpcd.conf; then
+      # at the top: further down it would belong to the settings of one interface
+      sed -i "1i $mark\ndenyinterfaces $iface" /etc/dhcpcd.conf
+      systemctl try-restart dhcpcd.service  # it does not let go of an adapter it knows, whatever its settings say (9.4.1)
+    fi
+    ip -4 address flush dev "$iface"
+  fi
+  rm -f $state/kept
+  # shellcheck disable=SC2086
+  systemctl enable $own
+  for b in 5 2.4; do
+    band $b
+    # shellcheck disable=SC2086
+    systemctl restart $own
+    if works 10.55.0.1; then echo "access point runs, $b GHz"; return 0; fi
+    echo "access point does not start with $b GHz"
+  done
+  return 1
+}
+
+case ${1:-} in
+  own)
+    if own; then gateway_at 10.55.0.1; exit 0; fi
+    [ -f $state/old/services ] || { band 5; exit 1; }
+    echo "the old access point is switched on again"
+    old; address=$(head -1 $state/old/addresses | cut -d/ -f1); gateway_at "${address:-127.0.0.1}"; exit 1;;
+  old) [ ! -f $state/old/services ] || old;;
+  *) sed -n 2p "$0"; exit 2;;
+esac
