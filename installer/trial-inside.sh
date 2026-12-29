@@ -18,7 +18,8 @@ install)
   sh /media/usb/bundle/setup.sh --check > /tmp/check; sums | cmp - /before || fail "--check changed something"
   grep -E "Profile|Plan|Libraries" /tmp/check | sed 's/^/  /'
   ip address add 10.55.0.1/24 dev eth0
-  sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install 2>&1 || { tail -20 /tmp/install; fail install; }
+  (umask 077; sh /media/usb/bundle/setup.sh --interface eth0 --country RO) > /tmp/install 2>&1 || { tail -20 /tmp/install; fail install; }
+  [ -z "$(find /opt/mandeye-gateway ! -perm -o=r | head -3)" ] || fail "the services cannot read their files"
   grep -q '^mandeye://connect?url=http://10.55.0.1:8080&token=[0-9a-f]\{32\}&ssid=mandeye-....&password=[0-9a-f]\{16\}' /tmp/install || fail "no code printed"
   grep -q '█' /tmp/install || fail "no QR picture"
   sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install2 2>&1 || fail "second installation"

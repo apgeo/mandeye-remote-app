@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs the phone connection on a MANDEYE scanner. No internet needed. See README.md.
 set -eu
+umask 022  # the services run as another user and must be able to read their files
 here=$(cd "$(dirname "$0")" && pwd)
 state=/var/lib/mandeye-remote
 country= ; check= ; keep= ; wifi=1 ; iface= ; old_wifi= ; ssh=

@@ -1,5 +1,9 @@
+import os
+import tempfile
 import unittest
+from unittest import mock
 
+from mandeye_gateway import system
 from mandeye_gateway.config import Limits
 from mandeye_gateway.health import MESSAGES, Monitor
 from mandeye_gateway.sample import LidarSample, Sample, parse_status
@@ -189,3 +193,15 @@ class Parse(unittest.TestCase):
                     {"state": "IDLE", "lidar": {"multi": {"LivoxLidarInfo": [None]}}, "lastLazStatus": "x"}):
             parse_status(odd)
         self.assertEqual(parse_status({"state": "NEW_STATE"}).state, "offline")
+
+
+class Stick(unittest.TestCase):
+    def test_a_link_to_the_place_where_the_stick_is_mounted(self):
+        # usbmount: /media/usb is a link to /media/usb0
+        with tempfile.TemporaryDirectory() as folder:
+            os.mkdir(os.path.join(folder, "usb0"))
+            os.symlink("usb0", os.path.join(folder, "usb"))
+            path, real = os.path.join(folder, "usb"), os.path.realpath(os.path.join(folder, "usb0"))
+            self.assertFalse(system.disk(path, True)[0])  # no stick: a folder on the SD card
+            with mock.patch("os.path.ismount", lambda p: p == real):
+                self.assertTrue(system.disk(path, True)[0])

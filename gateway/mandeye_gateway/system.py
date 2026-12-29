@@ -41,7 +41,7 @@ def power(path):
 def disk(path, must_be_mounted):
     """@return (writable, free bytes, total bytes)"""
     try:
-        if must_be_mounted and not os.path.ismount(path):
+        if must_be_mounted and not os.path.ismount(os.path.realpath(path)):
             return False, None, None
         info = os.statvfs(path)
         writable = os.access(path, os.W_OK) and not info.f_flag & os.ST_RDONLY
