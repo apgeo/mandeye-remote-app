@@ -20,7 +20,10 @@ class ScannerLinkModule : Module() {
       Odometry.prepare(context)
       Link.listener = { event, value -> sendEvent(event, mapOf("value" to value)) }
     }
-    OnDestroy { Link.listener = null }
+    OnDestroy {
+      Whereabouts.follow(false)
+      Link.listener = null
+    }
 
     /** What is known right now, for a screen that has just opened. */
     Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status, "ageMs" to Link.statusAgeMs.toDouble()) }
@@ -46,6 +49,9 @@ class ScannerLinkModule : Module() {
     }
     Function("stopCopy") { Copier.stop() }
     AsyncFunction("deleteCopy") { page: String -> Copier.delete(context, page) }
+
+    Function("followWay") { on: Boolean -> Whereabouts.follow(on) }
+    Function("placeNow") { Whereabouts.place() }
 
     // The way and the map, calculated on this phone. Texts are JSON, see src/odometry.ts.
     Function("odometry") { Odometry.state() }

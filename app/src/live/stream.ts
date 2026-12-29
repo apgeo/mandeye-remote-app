@@ -6,7 +6,7 @@ const TELL_MS = 500;
 const RETRY_MS = 1500;
 const SILENCE_MS = { live: 3000, map: 6000 };
 
-export type Source = { url: string; token: string; map: boolean; begin: boolean; pointsPerSecond: number };
+export type Source = { url: string; token: string; map: boolean; begin: boolean; pointsPerSecond: number; onlyWay?: boolean };
 /** Where the messages go. pictures: how many have been drawn so far; map: number of the map that is shown, if it has one */
 export type Sink = { live(m: LiveMessage): void; map(m: MapMessage): void; readonly pictures: number; readonly mapNumber?: number };
 
@@ -26,7 +26,7 @@ export function follow(source: Source, sink: Sink, tell: (info: LiveInfo) => voi
     const wait = () => setTimeout(() => { silent = true; stop.abort(); }, source.map ? SILENCE_MS.map : SILENCE_MS.live);
     let timer = wait();
     try {
-      const path = source.map ? `/v1/map?large=1${begin ? '&new=1' : ''}` : `/v1/live?points_per_second=${source.pointsPerSecond}`;
+      const path = source.map ? `/v1/map?large=1${begin ? '&new=1' : ''}${source.onlyWay ? '&points=0' : ''}` : `/v1/live?points_per_second=${source.pointsPerSecond}`;
       const answer = await fetch(liveAddress(source.url) + path, { headers: { 'X-Mandeye-Token': source.token }, signal: stop.signal, cache: 'no-store' });
       if (!answer.ok || !answer.body) return 'unavailable';
       begin = false; // a new map is wanted once, not after every lost link

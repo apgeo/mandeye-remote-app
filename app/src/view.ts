@@ -147,3 +147,6 @@ export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: 
   if (info.tracking === 0) return { text: 'Waiting for the lidar. Hold the scanner still for a moment.', tone: 'quiet' };
   return { text: `Following, ${Math.round(info.walked)} m walked.${broken}`, tone: broken ? 'warning' : 'good' };
 }
+
+/** Marks of this recording that the map cannot show, so that nobody looks for them. */
+export const marksWithoutPlace = (n: number) => `${n} ${n === 1 ? 'mark is' : 'marks are'} not on this map. ${n === 1 ? 'It is' : 'They are'} kept in the list, with the time.`;

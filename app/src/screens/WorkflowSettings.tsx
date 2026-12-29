@@ -3,7 +3,7 @@ import { Platform, Text, TextInput, View } from 'react-native';
 import { Button, color, s } from '../ui.tsx';
 import { kinds, type Workflow, WORKFLOW } from '../workflow.ts';
 
-const SWITCHES = [['checklist', 'Checks before the start'], ['suggestNames', 'Suggest the next name'], ['summary', 'Summary after a recording']] as const;
+const SWITCHES = [['checklist', 'Checks before the start'], ['suggestNames', 'Suggest the next name'], ['summary', 'Summary after a recording'], ['mapFromStart', 'Map from the start of the recording']] as const;
 
 export function WorkflowSettings({ value, onChange }: { value: Workflow; onChange: (w: Workflow) => void }) {
   const [marks, setMarks] = useState(value.marks.join(', '));

@@ -393,7 +393,7 @@ components:
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, power-off] }
+          items: { type: string, enum: [copy, power-off, way] }
     CommandResult:
       type: object
       required: [result, state, reason, message]

@@ -334,7 +334,7 @@ export interface components {
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "power-off")[];
+            can?: ("copy" | "power-off" | "way")[];
         };
         CommandResult: {
             /** @enum {string} */

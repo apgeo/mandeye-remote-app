@@ -402,4 +402,32 @@ class OdometryTest {
     val text = TrialReport.text(JSONObject().put("races", JSONArray().put(nothing())).put("slices", JSONArray().put(nothing().put("at_s", 15))).put("total", nothing()))
     assertTrue(text, text.contains("fast: – times") && text.contains("median –, 95 % –, worst – ms") && text.contains("0.3  –  –  –"))
   }
+
+  @Test fun `the place is known only while the calculation follows`() {
+    fun message(kind: String, vararg v: Number): ByteArray {
+      val b = java.nio.ByteBuffer.allocate(8 + 4 * v.size).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(kind.toByteArray()).putInt(4 * v.size)
+      v.forEach { if (it is Float) b.putFloat(it) else b.putInt(it.toInt()) }
+      return b.array()
+    }
+    fun pose(status: Int, x: Float) = message("MPP1", 0, 0, status, 0, x, 2f, 3f, 0f, 0f, 0f, 1f, 9f)
+    fun read(m: ByteArray) = MapMessage.read(DataInputStream(m.inputStream()))
+    val all = message("MPX1") + pose(1, 5f) + message("MPM1", 1, 2) + pose(1, 6f) + message("MPM1")
+    assertEquals(pose(1, 6f).toList(), Messages.last(all, "MPP1")!!.toList())
+    assertNull(Messages.last(message("MPM1", 1, 2), "MPP1"))
+    assertNull(Messages.last(ByteArray(5), "MPP1"))
+    assertNull(Messages.last(pose(1, 1f).copyOf(30), "MPP1"))
+    val here = Here(3000)
+    assertNull(here.now(0))
+    here.step(read(pose(1, 5f)), 1000)
+    assertEquals(listOf(5.0, 2.0, 3.0), here.now(3999))
+    assertNull("too old", here.now(4000))
+    here.step(read(pose(1, 7f)), 5000)
+    here.step(read(message("MPM1", 1, 2)), 5000)
+    assertEquals(7.0, here.now(5000)!![0], 0.0)
+    here.step(read(pose(3, 7f)), 5100)
+    assertNull("lost", here.now(5100))
+    here.step(read(pose(1, 7f)), 5200)
+    here.step(read(message("MPX1")), 5200)
+    assertNull("a new map", here.now(5200))
+  }
 }

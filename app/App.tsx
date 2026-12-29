@@ -3,8 +3,9 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-// Without extension: in a browser link.web.ts and opened.web.ts take the place of these two.
+// Without extension: in a browser link.web.ts, opened.web.ts and way.web.ts take the place of these three.
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
+import { followWay } from './src/way';
 import { OdometryBanner } from './src/OdometryMessages.tsx';
 import { onOpened, opened } from './src/opened';
 import type { Connection } from './src/connect.ts';
@@ -50,6 +51,8 @@ export default function App() {
   const recording = now.status?.recording ?? null;
   const current = recording?.survey_id ?? null;
   const running = useRef<string | null>(null);
+  const followed = recording && workflow.mapFromStart && mode?.kind === 'scanner' && info?.can?.includes('way') ? mode.connection : null;
+  useEffect(() => (followed ? followWay(followed) : undefined), [followed]);
   const leaving = useRef<Connection | null>(null); // the scanner in use, while it is recording
   leaving.current = recording && mode?.kind === 'scanner' ? mode.connection : null;
 
@@ -79,14 +82,15 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
+      let unread = false; // what could not be read just now must not be written over
       const [savedMode, savedWait, connection] = await Promise.all([AsyncStorage.getItem('mode'), AsyncStorage.getItem('lostAfter'), opened()])
-        .catch(() => [null, null, null]);
+        .catch(() => { unread = true; return [null, null, null]; });
       if (savedWait) setLostAfter(Number(savedWait));
-      const [steps, last, list] = await Promise.all([AsyncStorage.getItem('workflow'), AsyncStorage.getItem('remembered'), AsyncStorage.getItem('scanners')]).catch(() => [null, null, null]);
+      const [steps, last, list] = await Promise.all([AsyncStorage.getItem('workflow'), AsyncStorage.getItem('remembered'), AsyncStorage.getItem('scanners')]).catch(() => { unread = true; return [null, null, null]; });
       setWorkflow(readWorkflow(steps));
       if (last) setRemembered(JSON.parse(last));
       const saved: Mode = savedMode ? JSON.parse(savedMode) : { kind: 'none' };
-      if (Platform.OS !== 'web') keepScanners(readScanners(list, saved.kind === 'scanner' ? saved.connection : null));
+      if (Platform.OS !== 'web' && !unread) keepScanners(readScanners(list, saved.kind === 'scanner' ? saved.connection : null));
       if (connection) change({ kind: 'scanner', connection });
       else {
         setMode(saved);

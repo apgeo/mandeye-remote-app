@@ -186,13 +186,15 @@ class Trajectory(unittest.TestCase):
         async def main():
             m = live.Map()
             m.command = (sys.executable, "-c", code)
-            old, new, late = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
+            old, new, late, way = asyncio.Queue(), asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
+            await m.add(way, False, True, False)
             await m.add(old, False)
             await m.add(new, False, True)
             number = m.number
             while not m.step or old.qsize() < 3:
                 await asyncio.sleep(0.02)
             await m.add(late, False, True)
+            self.assertEqual(kinds(way), [("MPX2", 16), ("MPS1", 12)])
             self.assertEqual(kinds(old), [("MPX1", 8), ("MPM1", 808), ("MPM1", 808)])
             self.assertEqual(kinds(new), [("MPX2", 16), ("MPM1", 808), ("MPM2", 820), ("MPS1", 12), ("MPM1", 808)])
             told = []

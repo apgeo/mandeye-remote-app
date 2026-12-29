@@ -9,6 +9,19 @@ import java.nio.ByteOrder
 object Messages {
   private const val MAX_BYTES = 4_000_000
 
+  /** The last message of this kind among several, with its head. */
+  fun last(all: ByteArray, kind: String): ByteArray? {
+    var found: ByteArray? = null
+    var at = 0
+    while (at + 8 <= all.size) {
+      val end = at + 8 + number(all, at + 4)
+      if (end !in at + 8..all.size) break
+      if (String(all, at, 4, Charsets.US_ASCII) == kind) found = all.copyOfRange(at, end)
+      at = end
+    }
+    return found
+  }
+
   /** One message with its head, whatever its kind. */
   fun read(input: DataInputStream): ByteArray {
     val head = ByteArray(8)

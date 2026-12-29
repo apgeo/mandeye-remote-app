@@ -14,7 +14,8 @@ GET /v1/map answers with the messages described in track.py: first the whole map
 calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
 With ?large=1 it begins with  4s "MPX2"  I 8  I number of the map  I points so far  instead of "MPX1", so that a phone that comes
 back knows whether it is still the same map, and how much of it is still to come: the newest points come first. And it can have
-the messages "MPM2" and "MPS1". Older apps know none of these.
+the messages "MPM2" and "MPS1". Older apps know none of these. ?points=0 leaves the points out: only the way, half a kilobyte per second,
+so that the map begins with the recording and the app always knows the place in it.
 
 GET /v1/chunks sends points and motion data without gaps, for a phone that calculates the way itself: see chunks.py.
 
@@ -246,13 +247,13 @@ class Map:
 
     def __init__(self, most=configuration.Map.points_most):
         self.most = most
-        self.watchers = {}  # queue: whether it knows the messages of large maps
+        self.watchers = {}  # queue: whether it knows the messages of large maps, and wants points
         self.child = self.task = self.ending = None
         self.changing = asyncio.Lock()  # two phones, or one that comes back quickly, must not start two
         self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
         self.number = 0
 
-    async def add(self, queue, new, large=False):
+    async def add(self, queue, new, large=False, with_points=True):
         if self.ending:
             self.ending.cancel()
             self.ending = None
@@ -262,21 +263,21 @@ class Map:
             if self.task is None or self.task.done():
                 self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
                 self.number = random.getrandbits(32)
-                for other, large_too in self.watchers.items():
+                for other, (large_too, _) in self.watchers.items():
                     if large_too:
                         other.put_nowait(b"MPX2" + struct.pack("<III", 8, self.number, 0))
                 self.child = await asyncio.create_subprocess_exec(*self.command, str(self.most), stdout=asyncio.subprocess.PIPE, limit=1 << 20)
                 self.task = asyncio.create_task(self.read(self.child))
         if large:
-            points = self.points[::-1]  # around the scanner first
+            points = self.points[::-1] if with_points else []  # around the scanner first
             count = sum(len(m) - (8 if m[:4] == b"MPM1" else 20) for m in points) // 8
             begin = b"MPX2" + struct.pack("<III", 8, self.number, count) + self.step
         else:
-            points = [m for m in self.points if m[:4] == b"MPM1"]
+            points = [m for m in self.points if m[:4] == b"MPM1" and with_points]
             begin = b"MPX1" + bytes(4)
         for message in (begin + b"".join(self.path), *points, self.pose):  # the points are the same for every phone, not a copy
             queue.put_nowait(message)
-        self.watchers[queue] = large
+        self.watchers[queue] = large, with_points
 
     def remove(self, queue):
         self.watchers.pop(queue, None)
@@ -301,8 +302,8 @@ class Map:
                     if not self.path or abs(struct.unpack_from("<Q", message, 8)[0] - struct.unpack_from("<Q", self.path[-1], 8)[0]) >= 1_000_000_000:
                         self.path.append(message)
                     self.pose = message
-                for queue, large in list(self.watchers.items()):
-                    if large or head[:4] not in (b"MPM2", b"MPS1"):
+                for queue, (large, with_points) in list(self.watchers.items()):
+                    if (large or head[:4] not in (b"MPM2", b"MPS1")) and (with_points or head[:4] not in (b"MPM1", b"MPM2")):
                         queue.put_nowait(message)
         except asyncio.IncompleteReadError:
             logging.warning("the trajectory calculation has ended")
@@ -379,7 +380,7 @@ def build(live, token, limits=configuration.Chunks(), most=configuration.Map.poi
         queue = Backlog()
         streams.add(asyncio.current_task())
         try:
-            await tracked.add(queue, request.query.get("new") == "1", request.query.get("large") == "1")
+            await tracked.add(queue, request.query.get("new") == "1", request.query.get("large") == "1", request.query.get("points") != "0")
             queue.settle()
             while (message := await queue.get()) is not None and not queue.too_long():
                 for i in range(0, len(message), PIECE):

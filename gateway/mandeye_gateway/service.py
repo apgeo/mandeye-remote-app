@@ -144,7 +144,7 @@ class Service:
                 "controller": {"version": c.get("version"), "hash": c.get("hash"), "hardware": c.get("hardware"),
                                "lidar_sdk": None},
                 "features": self.controller.features,
-                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("power-off", self._can_power_off())) if yes]}
+                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("power-off", self._can_power_off()), ("way", True)) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()

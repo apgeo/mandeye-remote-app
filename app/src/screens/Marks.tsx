@@ -7,7 +7,7 @@ import { duration, type NewMark } from '../view.ts';
 const PAUSE_MS = 1500;
 
 /** One tap keeps the moment; the text can follow, or not. Whatever is typed is kept, also when another tab is opened. */
-export function Marks(p: { kinds: string[]; at: () => number | null; onMark: (id: string, mark: NewMark | null) => void; count: number; unsent: number; unsafe: number }) {
+export function Marks(p: { kinds: string[]; at: () => number | null; place: () => number[] | null; onMark: (id: string, mark: NewMark | null) => void; count: number; unsent: number; unsafe: number }) {
   const [last, setLast] = useState<{ id: string; mark: NewMark } | null>(null);
   const [text, setText] = useState('');
   const kept = !!last && text.trim() === (last.mark.text ?? '');
@@ -28,7 +28,7 @@ export function Marks(p: { kinds: string[]; at: () => number | null; onMark: (id
 
   const add = (kind: string) => {
     keep();
-    const made = newMark(kind, p.at());
+    const made = newMark(kind, p.at(), p.place());
     setLast(made);
     setText('');
     p.onMark(made.id, made.mark);
@@ -41,7 +41,7 @@ export function Marks(p: { kinds: string[]; at: () => number | null; onMark: (id
       </View>
       {last && (
         <>
-          <Text testID="last-mark" accessibilityLiveRegion="polite" style={s.text}>{last.mark.kind} at {duration(last.mark.at_s)}{kept ? ' kept' : ''}</Text>
+          <Text testID="last-mark" accessibilityLiveRegion="polite" style={s.text}>{last.mark.kind} at {duration(last.mark.at_s)}{kept ? ` kept${last.mark.place ? '' : ', without a place on the map'}` : ''}</Text>
           <TextInput testID="mark-text" style={s.input} value={text} maxLength={500} placeholder="What is here? (optional)" placeholderTextColor={color.dim}
             onChangeText={setText} onSubmitEditing={keep} />
           <Button testID="mark-undo" label="Remove this mark" onPress={() => { p.onMark(last.id, null); setLast(null); }} />

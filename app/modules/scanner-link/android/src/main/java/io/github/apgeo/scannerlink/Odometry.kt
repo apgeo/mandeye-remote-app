@@ -52,6 +52,7 @@ object Odometry {
   @Volatile var state = "off"
     private set
   @Volatile private var numbers = "{}"
+  private val placed = Here()
   @Volatile private var mapSince = 0L // ms, time of the phone
   private val open = LinkedHashMap<String, JSONObject>() // problems that have begun and not ended, by kind
   /** Names of stored settings that this version does not take, until somebody has read them. */
@@ -285,6 +286,9 @@ object Odometry {
     String(Native.moved(handle, all.toString().toByteArray()))
   }
 
+  /** Where the scanner is in the map that this phone calculates; null: not known */
+  fun place(): List<Double>? = placed.now(SystemClock.elapsedRealtime())
+
   private fun iso(ms: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
   private fun store() {
     stored = SystemClock.elapsedRealtime()
@@ -386,6 +390,7 @@ object Odometry {
       state = "connecting"
       follow.anew()
       mapSince = System.currentTimeMillis()
+      placed.clear()
       mine = kept.clear()
     }
 
@@ -479,8 +484,9 @@ object Odometry {
       queue.clear()
     }
 
-    private fun show(handle: Long): String {
+    private fun show(handle: Long, at: Long? = null): String {
       val new = Native.messages(handle)
+      if (at != null) Messages.last(new, "MPP1")?.let { placed.step(MapMessage.read(java.io.DataInputStream(it.inputStream())), at) }
       if (new.size >= 8 && Messages.kind(new) == "MPX1") mine = kept.replace(mine, new) else kept.add(mine, new)
       return String(Native.numbers(handle)).also { numbers = it }
     }
@@ -536,8 +542,8 @@ object Odometry {
           stopped.calculated()
           state = "live"
           clock = arrived.clock
-          val text = show(handle)
           val at = arrived.measured(SystemClock.elapsedRealtime())
+          val text = show(handle, at)
           val events = JSONArray(String(Native.events(handle)))
           for (i in 0 until events.length()) {
             val e = events.getJSONObject(i)

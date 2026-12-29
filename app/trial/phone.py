@@ -159,6 +159,7 @@ def survey_steps(s):
     write("name", "North 1")
     tap("Start")
     wait("Stop", 10)
+    time.sleep(8)  # the scanner's map begins with the recording, although nobody looks at it
     tap("mark-Junction")
     write("mark-text", "narrow left")
     saved = lambda: s.call("GET", "/v1/surveys")["surveys"][0]  # noqa: E731
@@ -174,6 +175,13 @@ def survey_steps(s):
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
     wait("Recording", 40)
     s.until("the other mark after the app was opened again", lambda _: len(saved()["marks"]) == 2, 25)
+    assert [(m["kind"], len(m["place"] or [])) for m in saved()["marks"]] == [("Junction", 3), ("Problem", 0)], saved()["marks"]
+    tap("tab-View")
+    tap("source")
+    wait("Following", 40)
+    wait("1 mark is not on this map", 10)
+    shot("steps-map-after")
+    tap("tab-Scanner")
     tap("Stop")
     wait("North 1 finished", 20)
     wait("All files saved, no problems noticed", 25)
@@ -646,7 +654,7 @@ if __name__ == "__main__":
     failed = False
     for name in names:  # one phone, so one after the other
         port, start, more = two_ports(), time.time(), {}
-        if name in ("follow", "stopped", "measuring"):
+        if name in ("follow", "stopped", "measuring", "survey_steps"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
         if name == "laps":  # make_replay.py ring
             more = {"LIVE_PORT": port + 1, "REPLAY": str(pathlib.Path(os.environ["REPLAY"]).with_name("ring.replay"))}

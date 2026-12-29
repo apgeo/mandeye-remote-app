@@ -9,8 +9,9 @@ import { ProblemList, useProblems } from '../OdometryMessages.tsx';
 import type { Drawn } from '../live/measuring.ts';
 import { mapBegan } from '../odometryTypes.ts';
 import { Button, color, s, TONE } from '../ui.tsx';
-import { liveHint, type LiveInfo, mapHint } from '../view.ts';
+import { liveHint, type LiveInfo, mapHint, marksWithoutPlace } from '../view.ts';
 import { DistancePanel, useDistances } from './Distances.tsx';
+import { placeNow } from '../way'; // without extension: way.web.ts takes its place in a browser
 import { useViewLimits } from './MapSettings.tsx';
 import { ViewNotes } from './ViewNotes.tsx';
 
@@ -33,7 +34,8 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const problems = useProblems().filter((e) => Date.parse(e.time) >= since); // an earlier map has other places
   const { recording } = p;
   // Places of an earlier map would be shown in the wrong spot.
-  const marks = !recording ? [] : p.book.marks(recording.page).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= since).map((m) => ({ time: m.phone_time!, place: m.place! }));
+  const set = recording ? p.book.marks(recording.page) : [];
+  const marks = set.filter((m) => m.place && Date.parse(m.phone_time ?? '') >= since).map((m) => ({ time: m.phone_time!, place: m.place! }));
   const found = problems.flatMap((e) => (e.x === null || e.y === null || e.z === null ? [] : [{ time: e.time, place: [e.x, e.y, e.z] }]));
   const places = useMoved([...marks, ...found]).map((place, i) => (i < marks.length ? place : [...place, 1]));
   const distances = useDistances(`${since} ${useLoop()?.changes ?? 0}`, info.map, source === 'map');
@@ -41,7 +43,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
   const mark = (kind: string) => {
-    const made = newMark(kind, recording!.at(), source === 'map' && info.state === 'live' && info.tracking === 1 ? info.place ?? null : null);
+    const made = newMark(kind, recording!.at(), source === 'map' ? (info.state === 'live' && info.tracking === 1 && info.place) || null : p.online ? placeNow() : null);
     p.onMark(made.id, made.mark);
     setSaid(`${kind} kept${made.mark.place ? '' : ', without a place on the map'}`);
     setMarking(false);
@@ -59,6 +61,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
           limits={limits} onDrawn={setDrawn} measuring={distances.on} measured={distances.places} onPick={distances.pick} followNumber={followNumber} />
         {source === 'map' && <ViewNotes drawn={drawn} onFollow={() => setFollowNumber(followNumber + 1)} />}
       </View>
+      {source === 'map' && set.length > marks.length && <Text testID="no-place" style={[s.text, v.hint]}>{marksWithoutPlace(set.length - marks.length)}</Text>}
       {source === 'map' && <ProblemList seen={problems} />}
       {!!said && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{said}</Text>}
       {marking && recording && <View style={v.buttons}>{p.kinds.map((k) => <Button key={k} testID={`mark-${k}`} tone="active" label={k} onPress={() => mark(k)} />)}</View>}
