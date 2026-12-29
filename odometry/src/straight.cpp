@@ -1,29 +1,48 @@
 #include "straight.h"
 
 #include <Eigen/SparseCholesky>
+#include <algorithm>
 
 namespace live
 {
 using Eigen::Matrix3d;
 using Eigen::Vector3d;
 
-namespace
-{
 double yaw_of(const Matrix3d& r)
 {
     return std::atan2(r(1, 0) - r(0, 1), r(0, 0) + r(1, 1));
 }
+
+namespace
+{
 Matrix3d turn(double yaw)
 {
     return Eigen::AngleAxisd(yaw, Vector3d::UnitZ()).toRotationMatrix();
 }
 } // namespace
 
+Matrix3d level_of(const Matrix3d& r)
+{
+    return turn(-yaw_of(r)) * r;
+}
+
 Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>& loops, const Settings& s, int old)
 {
     if (places.empty() || loops.empty())
         return;
     const double step_m = s.number("loops", "error_m"), step_up = s.number("loops", "error_up_m"), step_yaw = s.number("loops", "error_deg") * M_PI / 180;
+    Vector3d lean = Vector3d::Zero();
+    int count = 0;
+    for (const Loop& l : loops)
+        if (l.before < old && l.now >= old)
+        {
+            const Eigen::AngleAxisd by(level_of(l.move.linear()));
+            lean += by.angle() * by.axis(), count++;
+        }
+    if (count && lean.norm() > 0)
+        level_ = Eigen::AngleAxisd(lean.norm() / count, lean.normalized());
+    const auto level = [&](int k) { return k < old ? Matrix3d::Identity() : level_; };
+    const auto from = [&](int k) -> Vector3d { return level(k) * places[k]->pose.translation(); };
     struct Edge
     {
         int a, b; // b seen from a
@@ -34,25 +53,25 @@ Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>&
     std::vector<Edge> edges;
     for (int k = 0; k + 1 < static_cast<int>(places.size()); k++)
     {
-        const Vector3d d = places[k + 1]->pose.translation() - places[k]->pose.translation();
+        const Vector3d d = from(k + 1) - from(k);
         // the error grows with the root of the way; where the way broke, next to nothing is known
         const double w = (k + 1 < old ? 100 : k + 1 == old ? 1e-6 : 1) / std::sqrt(std::max(0.1, d.norm())) / (places[k]->part == places[k + 1]->part ? 1 : 30);
         edges.push_back({ k, k + 1, d, 0, w / step_m, w / step_up, w / step_yaw, false });
     }
     for (const Loop& l : loops)
-        edges.push_back({ l.before, l.now, l.move.translation(), yaw_of(l.move.linear()), 1 / 0.03, 1 / 0.03, 1 / 0.005, true });
+        edges.push_back({ l.before, l.now, level(l.before) * l.move.translation(), yaw_of(level(l.before) * l.move.linear() * level(l.now).transpose()), 1 / 0.03, 1 / 0.03, 1 / 0.005, true });
 
     const int n = static_cast<int>(places.size());
     std::vector<Vector3d> at(n);
     std::vector<double> yaw(n, 0);
     for (int k = 0; k < n; k++)
-        at[k] = places[k]->pose.translation();
+        at[k] = from(k);
     for (const Loop& l : loops)
         if (l.before < old && l.now >= old) // begins from there
         {
-            const Matrix3d r = l.move.linear();
+            const double r = yaw_of(l.move.linear() * level_.transpose());
             for (int k = old; k < n; k++)
-                at[k] = places[l.before]->pose.translation() + l.move * (at[k] - places[l.now]->pose.translation()), yaw[k] = yaw_of(r);
+                at[k] = places[l.before]->pose.translation() + l.move.translation() + turn(r) * (at[k] - from(l.now)), yaw[k] = r;
             break;
         }
     using Sparse = Eigen::SparseMatrix<double>;
@@ -105,7 +124,19 @@ Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>&
             break;
     }
     for (int k = 0; k < n; k++)
-        nodes_.push_back({ places[k]->now, places[k]->pose.translation(), at[k], yaw[k] });
+        nodes_.push_back({ places[k]->now, from(k), at[k], yaw[k] });
+}
+
+Straight Straight::during(double from, double to) const
+{
+    const auto after = [&](double t) { return std::upper_bound(nodes_.begin(), nodes_.end(), t, [](double v, const Node& n) { return v < n.now; }); };
+    auto first = after(from), last = after(to);
+    first -= first != nodes_.begin();
+    last += last != nodes_.end();
+    Straight out;
+    out.nodes_.assign(first, last);
+    out.level_ = level_;
+    return out;
 }
 
 Eigen::Isometry3d Straight::at(double now) const
@@ -124,6 +155,8 @@ Eigen::Isometry3d Straight::at(double now) const
     const Vector3d to = between(a.to + turn(a.yaw) * (from - a.from), b.to + turn(b.yaw) * (from - b.from));
     m.linear() = turn(yaw);
     m.translation() = to - m.linear() * from;
+    if (now >= 0)
+        m.linear() = m.linear() * level_;
     return m;
 }
 } // namespace live

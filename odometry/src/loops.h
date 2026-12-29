@@ -19,7 +19,8 @@ struct Look
     std::string why; // not
 };
 //! @param own how well the walls of now fit themselves; unknown: never "surely"
-Look judge(const std::optional<Fit>& fit, const std::optional<Same>& own, const Settings& settings);
+//! @param earlier the first look at an earlier map, whose up may be another
+Look judge(const std::optional<Fit>& fit, const std::optional<Same>& own, const Settings& settings, bool earlier = false);
 
 class Loops
 {
@@ -101,18 +102,19 @@ private:
     static Result search(std::vector<PlacePtr> places, std::vector<Candidate> candidates, int old, const Settings& settings, const std::atomic<bool>& stop);
     void recognised(const Loop& loop);
     bool confirming() const { return earlier_ == Earlier::Found && places_.back()->walked - recognised_at_ < settings_.number("loops", "earlier_confirm_m"); }
-    void confirm(const Result& result);
+    bool confirm(const Result& result); // false: it was the wrong map
+    void show(const Straight& straight);
 
     const Settings settings_;
     const bool on_, beside_; // beside_: in a thread of its own; without it the result does not depend on the time
     const double least_, drift_, drift_share_, pause_, again_, agree_, offer_;
-    const size_t most_;
+    const size_t most_, undo_;
     PlaceMaker maker_;
     std::vector<PlacePtr> places_;
     std::vector<Loop> loops_;
     std::vector<Hit> perhaps_; // waiting for a second one
-    std::vector<std::pair<double, Straight>> versions_{ { -1, {} } }; // from when on
-    std::vector<std::pair<double, Straight>> shown_{ { -1, {} } }; // the same, with every change in order
+    std::vector<std::pair<double, Straight>> versions_{ { -1, {} } }; // the first, and the last few for undoing them
+    std::vector<std::pair<double, Straight>> shown_{ { -1, {} } }; // every change in order and from when on: only the part of the way made until the next
     std::future<Result> job_;
     std::atomic<bool> stop_{ false };
     Check check_ = Check::None;
@@ -123,6 +125,7 @@ private:
     Earlier earlier_ = Earlier::None;
     int old_ = 0, against_ = 0; // against_: how often the earlier map did not fit since it was recognised
     double recognised_at_ = 0; // m of way
+    Eigen::Matrix3d lean_ = Eigen::Matrix3d::Identity(); // of the new map against the earlier one where they were last seen to fit: either may bend
     double first_look_ = 5; // s
     bool remade_ = false;
 };

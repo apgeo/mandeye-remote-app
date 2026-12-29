@@ -48,9 +48,12 @@ for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream`, `tri
 - `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps,
   `level_s` for finding the way up again after a longer one.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
-- `loops`: finding old places again and straightening, see [Coming back](#coming-back-to-an-old-place).
+- `loops`: finding old places again and straightening, see [Coming back](#coming-back-to-an-old-place). `undo_most` (5): how many times straightening can be undone. `earlier_tilt_deg` (5):
+  how far an earlier map may lean against the new one, see [Going on](#going-on-in-an-earlier-map).
 - `maps`: maps kept for later, see [Going on](#going-on-in-an-earlier-map).
 - `rest`: when the scanner counts as still, see [Standing still](#standing-still).
+- Together: `reach_m` at most 200 times `wall_m`, and `(reach_m / wall_m)² · places_most` at most 40 million; `way_least_m` at least 8 times `place_every_m`; `shown.points_most` at most 8 million.
+  Anything else is refused, with the reason.
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
 How far the limits can be trusted: [Limits checked with real recordings](#limits-checked-with-real-recordings). By default only "tracking lost", "map tilted", "phone stopped", gaps and
@@ -141,10 +144,15 @@ When a recording ends and all of its data is calculated, the phone keeps its map
 compressed (`EarlierMaps.kt`, folder `odometry-maps` of the app). `maps.keep` (10) and `maps.megabytes` (100) limit it, the oldest goes first; 0 keeps none. If Android ends the app during a
 recording, there is no map of it. `odometry()?.forgetMap(survey)` deletes one.
 
-"Go on in an earlier map" above the Start button chooses one for the next recording. While walking, the surroundings are compared with the twelve places of it that look most alike (distances,
+The file is written beside the old one, put on the disk and only then renamed, so a full disk or a crash leaves the map before it. It begins with its version; a map of another version, a damaged one
+or one too large for the phone's memory is not used. Then the app says before and during the recording that this becomes a new map.
+
+"Go on in an earlier map (on trial)" above the Start button chooses one for the next recording. While walking, the surroundings are compared with the twelve places of it that look most alike (distances,
 heights and directions of the walls, however the scanner is turned), with its beginning and with its end, by the same signs as for a loop, and again two parts of the way must say the same; a
-second spot that fits nearly as well counts against it. Until then the new map grows as always. Then the app says "Recognised", and the new way and map move into the old one, whose walls the view
-gets as points of their own kind. For `loops.earlier_confirm_m` (15 m) more every look can count against it; when it does not fit after all, the new map stands alone again. After
+second spot that fits nearly as well counts against it. Each map found out by itself what is up, by 0.5 to 0.9 degrees, so the two may lean against each other by up to `loops.earlier_tilt_deg`
+(5). All looks must agree on that lean to `perhaps_tilt_deg`, and above `sure_tilt_deg` (1) three must say the same instead of two, two of them surely, because what only looks alike leans in any way. The new
+map is turned by the whole lean. Loops within one map keep their narrow limits. Until then the new map grows as always. Then the app says "Recognised", and the new way and map move into the old one, whose walls the view
+gets as points of their own kind. For `loops.earlier_confirm_m` (15 m) more every look can count against it; when it does not fit after all, the new map stands alone again, and nothing more is compared with the old one. After
 `loops.earlier_give_up_m` (20 m) without success it stays a new map, and the app says so. The recording is the same in every case. A loop with the old map later on is told and straightened like
 any other; the old map itself stays as it is.
 

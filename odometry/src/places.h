@@ -106,6 +106,7 @@ struct Fit
     double hold = 0; // how well the walls determine the worst direction, 0 to 1/3
     double second = 0; // the best other position, compared with this one: near 1 means that it could as well be there
     double off = 0; // m, how far the walls that fit are apart, median
+    double tilt = 0; // degrees, from the up that was expected
 };
 
 struct Range
@@ -113,6 +114,7 @@ struct Range
     double yaw = 0, yaw_most = 180; // degrees, around which and how far
     Eigen::Vector3d at = Eigen::Vector3d::Zero(); // the same for the middle
     double side_most = 4, height_most = 2.5; // m
+    Eigen::Matrix3d level = Eigen::Matrix3d::Identity(); // before turning by yaw: from the up of now to that of before, as far as it is known
 };
 
 //! How well two views of the same walls agree that need no moving, because they follow each other: the best that fit() can reach here.

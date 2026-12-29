@@ -80,7 +80,6 @@ int pairs(const std::vector<std::string>& files, const Settings& settings, const
                                      const Eigen::Vector3d truth = all[t.a][t.i]->pose.translation() - all[t.b][t.j]->pose.translation();
                                      const Eigen::AngleAxisd turn(f->move.linear());
                                      const double yaw = std::atan2(f->move.linear()(1, 0), f->move.linear()(0, 0)) * 180 / M_PI;
-                                     const double tilt = std::acos(std::min(1.0, f->move.linear()(2, 2))) * 180 / M_PI;
                                      const double error = t.a == t.b ? (f->move.translation() - truth).norm() : 1000;
                                      const Same own = same(Around(some(all[t.a], t.i - 1, t.i), now.middle()), Around(some(all[t.a], t.i - 4, t.i - 3), now.middle()));
                                      const Look::How how = judge(f, own, settings).how;
@@ -88,7 +87,7 @@ int pairs(const std::vector<std::string>& files, const Settings& settings, const
                                      wrong[how] += error > 0.6;
                                      char line[300];
                                      std::snprintf(line, sizeof line, "%d,%d,%d,%d,%.2f,%.3f,%.3f,%.3f,%.4f,%.3f,%.4f,%.2f,%.2f,%.3f,%.1f,%zu,%zu,%.4f,%.3f", t.a, t.i, t.b, t.j, t.apart, f->share, f->back, f->through, f->hold, f->second,
-                                                   f->off, tilt, yaw, error, ms, now.walls().size(), before.walls().size(), own.off, own.share);
+                                                   f->off, f->tilt, yaw, error, ms, now.walls().size(), before.walls().size(), own.off, own.share);
                                      lines[n] = line;
                                  }
                              });
@@ -171,7 +170,7 @@ int drift(const std::string& file, const Settings& settings, double turn, double
     return wrong;
 }
 
-int again(const std::vector<std::string>& files, const Settings& settings, int every)
+int again(const std::vector<std::string>& files, const Settings& settings, int every, double tilt, double aside)
 {
     std::vector<std::vector<PlacePtr>> all;
     for (const std::string& f : files)
@@ -197,7 +196,8 @@ int again(const std::vector<std::string>& files, const Settings& settings, int e
                 near += std::any_of(old.begin(), old.end(), [&](const PlacePtr& p) { return (p->pose.translation() - all[b][from]->pose.translation()).norm() < 1.5; });
             }
             loops.earlier(old);
-            const Eigen::AngleAxisd turned(from * 2.4, Eigen::Vector3d::UnitZ());
+            const Eigen::Quaterniond turned = Eigen::AngleAxisd(from * 2.4, Eigen::Vector3d::UnitZ()) *
+                Eigen::AngleAxisd(tilt * M_PI / 180, Eigen::Vector3d(std::cos(from), std::sin(from), 0));
             const Eigen::Vector3d away(30, -20, 5);
             bool was = false;
             int k = from;
@@ -221,7 +221,7 @@ int again(const std::vector<std::string>& files, const Settings& settings, int e
             if (now) // only right if both files share their map
             {
                 const auto& last = loops.places().back();
-                const double off = (loops.straight().at(last->now) * last->pose.translation() - all[b][k - 1]->pose.translation()).norm();
+                const double off = (loops.straight().at(last->now) * last->pose.translation() - all[b][k - 1]->pose.translation() - Eigen::Vector3d(0, aside, -0.1 * std::abs(aside))).norm();
                 wrong += off > 1;
                 if (off <= 1)
                     off_most = std::max(off_most, off);

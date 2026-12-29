@@ -17,8 +17,9 @@
 //       looks for places again: near ones that should be found and far ones, also of other recordings, that must not be. No coordinates
 //   mandeye-odometry drift FILE.places [--turn DEGREES] [--up M] [--wave DEGREES]
 //       bends the way (per 100 m; "wave" to and fro), looks for loops as while walking, and tells how well straightening takes it back
-//   mandeye-odometry again OLD.places NEW.places... [--every N]
-//       begins at every Nth place of the others and looks whether that is recognised in the first map; with one map only, where it comes back to itself
+//   mandeye-odometry again OLD.places NEW.places... [--every N] [--tilt DEGREES] [--aside M]
+//       begins at every Nth place of the others and looks whether that is recognised in the first map; with one map only, where it comes back to itself.
+//       --tilt tilts the new way; --aside: for a --visit N of make_replay.py ring, -0.35 * sin(2.4 * N), so that its true place is known
 //   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
 //   mandeye-odometry faults [--only NAME]                causes every fault and shows what is reported, and after how long
 //   mandeye-odometry settings                all settings with their defaults
@@ -527,7 +528,7 @@ int main(int n, char** v)
         nlohmann::json waits = a.settings; // for commands whose places come faster than while walking
         waits["loops"]["beside"] = false;
         if (a.command == "again" && !a.files.empty())
-            return again(a.files, Settings(waits.dump()), static_cast<int>(number(a, "every", 3)));
+            return again(a.files, Settings(waits.dump()), static_cast<int>(number(a, "every", 3)), number(a, "tilt", 0), number(a, "aside", 0));
         if (a.command == "drift" && !a.file.empty())
             return drift(a.file, Settings(waits.dump()), number(a, "turn", 0), number(a, "up", 0), number(a, "wave", 0));
         if (a.command == "speed")

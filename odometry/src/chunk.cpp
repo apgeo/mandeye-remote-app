@@ -73,6 +73,9 @@ Chunk read_chunk(const uint8_t* data, size_t size)
         Motion m{ static_cast<int64_t>(h.begin) + s.after };
         std::copy(s.gyro, s.gyro + 3, m.gyro.begin());
         std::copy(s.force, s.force + 3, m.force.begin());
+        for (int k = 0; k < 3; k++)
+            if (!std::isfinite(s.gyro[k]) || !std::isfinite(s.force[k])) // it would never leave the calculation again
+                throw std::runtime_error("damaged chunk");
         c.motion.push_back(m);
     }
     c.points.reserve(h.points);
