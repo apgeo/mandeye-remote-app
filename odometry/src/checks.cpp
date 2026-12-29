@@ -190,7 +190,8 @@ double Tilt::add(const Chunk& chunk, const Step& step, double now)
 Checks::Checks(const Settings& s) : settings_(s), walls_(s), methods_(s), tilt_(s)
 {
     for (const auto& [kind, v] : s.all()["checks"].items())
-        watches_[kind] = { v["min_s"], v["clear_s"], v["repeat_s"], v["on"] };
+        if (v.contains("min_s")) // "loop" is told by Live
+            watches_[kind] = { v["min_s"], v["clear_s"], v["repeat_s"], v["on"] };
 }
 
 void Checks::gone(double seconds)
@@ -359,6 +360,8 @@ std::string message(const std::string& kind, double value)
         return with("Walls do not fit: drift about %.0f cm.", value * 100);
     if (kind == "tilt")
         return with("Map tilted by %.0f degrees. Stand still for a moment. If it stays, begin a new map. The recording is not affected.", value);
+    if (kind == "loop")
+        return value >= 1 ? with("Loop closed, %.1f m off.", value) : with("Loop closed, %.0f cm off.", value * 100);
     if (kind == "methods")
         return with("Position uncertain: the two calculations differ by %.1f m.", value);
     if (kind == "behind")

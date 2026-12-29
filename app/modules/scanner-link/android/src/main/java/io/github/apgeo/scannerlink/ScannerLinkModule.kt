@@ -57,6 +57,12 @@ class ScannerLinkModule : Module() {
         throw CodedException("ERR_SETTINGS", e.message ?: "Wrong settings", e)
       }
     }
+    Function("odometryBeforeStart") { open: Boolean -> Odometry.beforeStart(open) }
+    Function("odometryMaps") { Odometry.maps() }
+    Function("odometryForgetMap") { survey: String -> Odometry.forgetMap(survey) }
+    Function("odometryContinue") { survey: String? -> Odometry.continueMap(survey) }
+    Function("odometryLoop") { what: Int -> Odometry.loop(what) }
+    AsyncFunction("odometryMoved") { places: String -> Odometry.moved(places) }
     Function("odometryDroppedRead") { Odometry.droppedRead() }
     Function("odometryEvents") { Odometry.events() }
     Function("odometryRecording") { survey: String -> Odometry.recording(survey) }

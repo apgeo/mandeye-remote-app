@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { odometry } from './odometry'; // without extension: odometry.web.ts takes its place in a browser
 import { KINDS, type OdometryEvent, openAfter, problems } from './odometryTypes.ts';
+import { EarlierLine } from './EarlierMap.tsx';
+import { LoopPanel } from './LoopPanel.tsx';
+import { StillHint } from './StillHint.tsx';
 import { Button, s, TONE } from './ui.tsx';
 
 /** What is wrong with the way right now, on every tab. */
@@ -19,9 +22,11 @@ export function OdometryBanner() {
   return (
     <>
       {open.filter((e) => e.show).map((e) => {
-        const tone = TONE[KINDS[e.kind].bad ? 'bad' : 'warning'];
+        const tone = TONE[KINDS[e.kind].bad ? 'bad' : KINDS[e.kind].good ? 'good' : 'warning'];
         return <Text key={e.kind} testID={`odometry-${e.kind}`} accessibilityLiveRegion="assertive" style={[v.banner, { backgroundColor: tone.back, color: tone.text }]}>{e.text}</Text>;
       })}
+      <StillHint />
+      <EarlierLine />
       {dropped.length > 0 && (
         <Pressable testID="odometry-dropped" accessibilityRole="button" onPress={() => { odometry()?.droppedRead(); setDropped([]); }}>
           <Text style={[v.banner, { backgroundColor: TONE.warning.back, color: TONE.warning.text }]}>Way and map: some settings do not fit this version of the app and are back to their defaults: {dropped.join(', ')}. Tap to close.</Text>
@@ -47,11 +52,13 @@ export function useProblems(): OdometryEvent[] {
   return seen;
 }
 
+/** Below the map: what went wrong, and what can be done where the way meets itself. */
 export function ProblemList({ seen }: { seen: OdometryEvent[] }) {
   const [open, setOpen] = useState(false);
-  if (!seen.length) return null;
+  if (!seen.length) return <LoopPanel />;
   return (
     <View style={v.list}>
+      <LoopPanel />
       {open && (
         <ScrollView style={v.lines}>
           {seen.map((e) => <Text key={`${e.time}${e.id}`} style={s.text}>{new Date(e.time).toLocaleTimeString()}  {e.text}</Text>)}

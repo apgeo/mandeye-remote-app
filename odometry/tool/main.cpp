@@ -4,6 +4,7 @@
 //       a recording made for simulator/livox_sim.py; the true path is found beside it by itself. Also a stream saved from
 //       the scanner's /v1/chunks.
 //       --way writes the calculated path (t x y z qx qy qz qw) for other tools: with a real recording this is private
+//       --straight FILE straightens the map at the end, as the person can on the phone, and writes the way as --way does
 //       --numbers FILE.csv writes what every check measured in every chunk, for finding good limits; no coordinates
 //       --save FILE keeps the chunks that the phone would have got: a tenth of the size, and "play" takes them too. FILE.replay
 //       may be a pipe (mkfifo), so that a converted recording never lies on the disk
@@ -11,6 +12,13 @@
 //       --fault KIND:BEGIN:LENGTH,... spoils a .replay from BEGIN on for LENGTH seconds: gap (nothing arrives), nopoints,
 //       nomotion, cover (all points at 5 to 20 cm), blind (no echo), thin (one point of ten is left),
 //       clock (jumps by LENGTH seconds, also back), turn (turns 200 degrees per second faster)
+//       --places FILE writes the walls around every metre of the way, for the next two: private, like the way
+//   mandeye-odometry pairs FILE.places... [--table FILE.csv] [--every N] [--jobs N]
+//       looks for places again: near ones that should be found and far ones, also of other recordings, that must not be. No coordinates
+//   mandeye-odometry drift FILE.places [--turn DEGREES] [--up M] [--wave DEGREES]
+//       bends the way (per 100 m; "wave" to and fro), looks for loops as while walking, and tells how well straightening takes it back
+//   mandeye-odometry again OLD.places NEW.places... [--every N]
+//       begins at every Nth place of the others and looks whether that is recognised in the first map; with one map only, where it comes back to itself
 //   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
 //   mandeye-odometry faults [--only NAME]                causes every fault and shows what is reported, and after how long
 //   mandeye-odometry settings                all settings with their defaults
@@ -18,6 +26,8 @@
 // For all: --settings FILE.json, and --set group.name=value as often as needed, for example
 //   --set quality=precise --set presets.precise.repetitions=50
 #include "chunker.h"
+#include "pairs.h"
+#include "places.h"
 #include "trial.h"
 
 #include <cstdio>
@@ -35,6 +45,7 @@ namespace
 struct Arguments
 {
     std::string command, file;
+    std::vector<std::string> files; // all of them
     std::map<std::string, std::string> options;
     nlohmann::json settings = nlohmann::json::object();
 };
@@ -47,6 +58,8 @@ Arguments read(int n, char** v)
         const std::string s = v[i];
         if (s.rfind("--", 0))
         {
+            if (!a.command.empty())
+                a.files.push_back(s);
             (a.command.empty() ? a.command : a.file) = s;
             continue;
         }
@@ -122,14 +135,14 @@ public:
         const Step& s = live.last();
         if (!begun_)
         {
-            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed,wide";
+            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed,wide,rest";
             for (const auto& [kind, v] : live.checks().values())
                 file_ << ",check_" << kind;
             file_ << "\n";
             begun_ = true;
         }
         file_ << t << ',' << (s.state == State::Lost ? 2 : s.placed) << ',' << s.wall_ms << ',' << s.repetitions << ',' << s.settled << ',' << s.out_of_time << ','
-              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed << ',' << s.wide;
+              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed << ',' << s.wide << ',' << live.resting();
         for (const auto& [kind, v] : live.checks().values())
             file_ << ',' << v;
         file_ << "\n";
@@ -217,6 +230,15 @@ int play(const Arguments& a)
     std::ofstream saved;
     if (a.options.count("save"))
         saved.open(a.options.at("save"), std::ios::binary);
+    struct Passed
+    {
+        double t, now;
+        Eigen::Isometry3d pose;
+    };
+    std::vector<Passed> passed; // for --straight
+    PlaceMaker maker(settings);
+    std::vector<PlacePtr> places;
+    int part = 0;
     const auto calculate = [&](const std::vector<uint8_t>& message, int64_t end)
                     {
                         if (saved.is_open())
@@ -225,11 +247,17 @@ int play(const Arguments& a)
                         live.take_messages();
                         const Step& s = live.last();
                         record.add(s, 0, nullptr);
+                        part += s.state == State::Lost;
+                        if (a.options.count("places"))
+                            if (const PlacePtr p = maker.add(s, part, (end - START) * 1e-9))
+                                places.push_back(p);
                         table.add((end - START) * 1e-9, live);
                         for (size_t k = 0; k < s.poses.size(); k++)
                         {
                             Eigen::Vector3d p;
                             const double t = (s.times[k] - START) * 1e-9;
+                            if (a.options.count("straight") && k % 10 == 0)
+                                passed.push_back({ t, live.now(), s.poses[k] });
                             if (k % 10 == 0 && at(t, p))
                                 record.add_truth(s.poses[k].translation(), p);
                             if (way.is_open())
@@ -343,6 +371,28 @@ int play(const Arguments& a)
                 chunker.add(RawPoint{ t + static_cast<int64_t>(i) * 10'000, at.x(), at.y(), at.z(), static_cast<uint8_t>(p.bright >> 3) });
             }
     }
+    if (a.options.count("places"))
+    {
+        const auto data = write_places(places);
+        std::ofstream(a.options.at("places"), std::ios::binary).write(reinterpret_cast<const char*>(data.data()), data.size());
+    }
+    const Loops& loops = live.loops();
+    std::printf("%zu places, %.0f m; came back to an old one %zu times, last gap %.0f cm; search took %.1f s of processor time\n", loops.places().size(),
+                loops.places().empty() ? 0 : loops.places().back()->walked, loops.loops().size(), loops.gap() * 100, loops.searched_s());
+    if (a.options.count("straight"))
+    {
+        live.loop(Live::Loop::Straighten);
+        std::ofstream out(a.options.at("straight"));
+        out.precision(9);
+        out << std::fixed;
+        for (const Passed& p : passed)
+        {
+            const Eigen::Isometry3d m = loops.straight().at(p.now) * p.pose;
+            const Eigen::Vector3d x = m.translation();
+            const Eigen::Quaterniond q(m.linear());
+            out << p.t << ' ' << x.x() << ' ' << x.y() << ' ' << x.z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w() << '\n';
+        }
+    }
     nlohmann::json n = record.numbers();
     n["map_cells"] = live.last().map_cells;
     print(settings.text("quality"), n);
@@ -423,6 +473,8 @@ int faults(const Arguments& a)
         Live live(settings);
         Record record;
         std::string said;
+        int loops = 0;
+        double gap = 0;
         const bool any = !std::strcmp(c.expected, "any");
         bool found = !*c.expected || any;
         for (int64_t i = 0; i < c.seconds * 10; i++)
@@ -435,7 +487,9 @@ int faults(const Arguments& a)
             table.add(t, live);
             record.add(live.last(), c.fault.kind == Fault::Clock && t >= c.fault.begin ? 1000 + c.fault.length : 1000, &cave);
             for (const auto& e : nlohmann::json::parse(live.take_events()))
-                if (e["phase"] == "begin")
+                if (e["kind"] == "loop") // good news, no fault
+                    loops += e["phase"] == "begin", gap = std::max(gap, e["value"].get<double>());
+                else if (e["phase"] == "begin")
                 {
                     char text[80];
                     std::snprintf(text, sizeof text, "  %s at %.1f s (%.2f)", e["kind"].get<std::string>().c_str(), t + 0.1, e["value"].get<double>());
@@ -445,9 +499,13 @@ int faults(const Arguments& a)
         }
         // a gap and a clock jump are told once, not also as something else
         const bool once = c.fault.kind == Fault::Gap || c.fault.kind == Fault::Clock;
-        const bool wrong = !found || (!*c.expected && !said.empty()) || (once && std::count(said.begin(), said.end(), '(') != 1);
+        // nothing repeats in the straight passage, and the ring comes back to its start after 99 s
+        const bool closed = c.straight ? loops == 0 : c.seconds < 150 || (loops > 0 && (c.fault.kind == Fault::None ? gap < 0.1 : gap < c.fault.length + 0.3));
+        const bool wrong = !closed || !found || (!*c.expected && !said.empty()) || (once && std::count(said.begin(), said.end(), '(') != 1);
         missing += wrong;
         std::printf("%s %-14s caused at %.0f s:%s\n     ", wrong ? "FAIL" : "ok  ", c.name, c.fault.begin, said.empty() ? "  nothing reported" : said.c_str());
+        if (loops)
+            std::printf("came back to an old place, told %d times, at most %.0f cm off\n     ", loops, gap * 100);
         print("", record.numbers());
         std::fflush(stdout);
     }
@@ -464,6 +522,12 @@ int main(int n, char** v)
         const Arguments a = read(n, v);
         if (a.command == "play" && !a.file.empty())
             return play(a);
+        if (a.command == "pairs" && !a.files.empty())
+            return pairs(a.files, Settings(a.settings.dump()), option(a, "table"), static_cast<int>(number(a, "jobs", 4)), static_cast<int>(number(a, "every", 1)));
+        if (a.command == "again" && !a.files.empty())
+            return again(a.files, Settings(a.settings.dump()), static_cast<int>(number(a, "every", 3)));
+        if (a.command == "drift" && !a.file.empty())
+            return drift(a.file, Settings(a.settings.dump()), number(a, "turn", 0), number(a, "up", 0), number(a, "wave", 0));
         if (a.command == "speed")
             return speed(a);
         if (a.command == "faults")

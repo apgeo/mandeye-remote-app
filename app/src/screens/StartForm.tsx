@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { EarlierMap } from '../EarlierMap.tsx';
+import { StillHint } from '../StillHint.tsx';
 import { Button, Card, s } from '../ui.tsx';
 import type { Command, Details } from '../view.ts';
 import { type Check, checkSummary } from '../workflow.ts';
@@ -38,6 +40,8 @@ export function StartForm(p: {
         {more && <DetailsForm fields={['project', 'team', 'note']} value={value} onChange={(next) => setTyped({ ...next, name: typed.name })} />}
       </Card>
       {confirm && summary.tone === 'bad' && <Text testID="confirm" accessibilityLiveRegion="assertive" style={[s.text, { color: '#ffd180' }]}>{summary.text}. The recording may be useless. Press again to start anyway.</Text>}
+      <EarlierMap />
+      <StillHint before />
       <View style={s.buttons}>
         <Button testID="start" big tone={confirm === 'start' ? 'warning' : 'good'} label={confirm === 'start' ? 'Start anyway' : 'Start'} disabled={p.busy || !p.can.start} onPress={() => press('start')} />
         <Button testID="still" big tone={confirm === 'still' ? 'warning' : 'active'} label={confirm === 'still' ? 'Scan anyway' : 'Still scan'} disabled={p.busy || !p.can.still} onPress={() => press('still')} />

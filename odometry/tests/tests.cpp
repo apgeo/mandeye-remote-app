@@ -2,11 +2,14 @@
 #include "chunker.h"
 #include "cave.h"
 #include "live.h"
+#include "loops.h"
+#include "shown.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <set>
 
 using namespace live;
 
@@ -398,6 +401,50 @@ void larger_cells()
     CHECK(least > 0.8);
 }
 
+//! At rest or not: a warming gyroscope is at rest, a hand that carries is not, and neither is a scanner that glides or turns evenly.
+void resting()
+{
+    const Settings s;
+    Rest rest(s);
+    int64_t t = 1'000'000'000;
+    double now = 0, at = 0, turned = 0;
+    const auto run = [&](int chunks, double shake, double speed, double turn = 0, double error = 0, State state = State::Following)
+    {
+        double seconds = 0;
+        for (int i = 0; i < chunks; i++, now += 0.1)
+        {
+            Chunk c = quiet(t, 0);
+            Step step;
+            step.state = state, step.placed = state != State::Lost;
+            for (Motion& m : c.motion)
+            {
+                m.force[0] = static_cast<float>(shake * std::sin(t * 1e-9 * 12));
+                m.gyro[1] = static_cast<float>((error + turn) * M_PI / 180);
+                t += 5'000'000;
+            }
+            turned += turn * M_PI / 180 * 0.1;
+            Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+            pose.linear() = Eigen::AngleAxisd(turned, Eigen::Vector3d::UnitY()).toRotationMatrix();
+            pose.translation().x() = at += speed * 0.1;
+            step.poses = { pose };
+            seconds = rest.add(c, step, now + 0.1);
+        }
+        return seconds;
+    };
+    CHECK(run(5, 0, 0) == 0); // too early to say
+    CHECK(std::abs(run(45, 0, 0) - 5) < 0.15);
+    CHECK(run(20, 0.2, 0.7) == 0);
+    const double again = run(20, 0, 0);
+    CHECK(again > 0.8 && again < 2.1); // counted anew
+    CHECK(run(30, 0, 0.1) == 0); // glides without any shaking
+    run(20, 0, 0);
+    CHECK(run(30, 0, 0, 10) == 0); // turns evenly
+    CHECK(run(40, 0, 0, 0, 12) > 2); // only the gyroscope's error
+    CHECK(run(1, 0, 0, 0, 0, State::Lost) == 0);
+    now += 5; // nothing is known about the time between
+    CHECK(run(5, 0, 0) == 0);
+}
+
 void two_methods()
 {
     Methods m{ Settings() };
@@ -432,6 +479,7 @@ void scanner_messages()
     live.add(m.data(), m.size(), 0); // twice
     CHECK(nlohmann::json::parse(live.numbers())["chunks"] == 1);
     CHECK(nlohmann::json::parse(live.numbers())["placed"] == 0);
+    CHECK(nlohmann::json::parse(live.numbers())["rest_s"] == 0);
     const uint32_t gone[] = { 0x31474C4D, 12, 0, 11, 40 }; // "MLG1"
     live.add(reinterpret_cast<const uint8_t*>(gone), sizeof gone, 0);
     c = quiet(4'100'000'000, 41);
@@ -526,6 +574,399 @@ void other_grid()
     CHECK(step.placed && step.matched > 0.9);
     CHECK(step.map_cells > before); // the cells are smaller, and the older walls are still there
 }
+//! The way through the cave as it would be calculated with an error that grows. @param turn degrees in 100 m  @param up m in 100 m
+//! @param first chunk; the map begins there, turned by `about` degrees
+std::vector<PlacePtr> walk(const Cave& cave, const Settings& s, int chunks, double turn, double up, std::vector<Eigen::Vector3d>* truth = nullptr, int first = 0, double about = 0)
+{
+    PlaceMaker maker(s);
+    std::vector<PlacePtr> out;
+    Eigen::Vector3d last = cave.truth(first * 0.1).translation(), at = first ? Eigen::Vector3d(0, 0, 0) : last;
+    double way = 0;
+    for (int i = first; i < first + chunks; i++)
+    {
+        const Chunk c = cave.chunk(i);
+        Step step;
+        step.state = State::Following, step.placed = true;
+        Eigen::Isometry3d pose = cave.truth(c.motion.back().t * 1e-9 - 1000);
+        const Eigen::Vector3d d = pose.translation() - last;
+        last = pose.translation();
+        const Eigen::Matrix3d r = Eigen::AngleAxisd((about + turn * way / 100) * M_PI / 180, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+        way += d.norm();
+        at += r * d + Eigen::Vector3d(0, 0, up * d.norm() / 100);
+        pose.linear() = r * pose.linear();
+        pose.translation() = at;
+        step.poses = { pose };
+        for (const Point& p : c.points)
+            step.seen.push_back((pose * Eigen::Vector3d(p.x, p.y, p.z)).cast<float>());
+        if (const PlacePtr p = maker.add(step, 0, (i - first) * 0.1))
+            out.push_back(p);
+        if (truth && way > 0 && out.size() == truth->size()) // the next one begins here
+            truth->push_back(last);
+    }
+    return out;
+}
+
+//! Coming round to the start again: found, measured, and taken out of the way. A passage without any return is never taken for one.
+void coming_back()
+{
+    std::atomic<float> progress{ 0 };
+    const std::atomic<bool> stop{ false };
+    const Settings s(R"({"loops":{"beside":false}})");
+    Cave ring(0.1);
+    ring.prepare(Cave::BEGIN + Cave::LAP, 4, progress, stop);
+    for (const auto& [turn, up] : { std::pair{ 0.0, 0.0 }, { 4.0, 1.0 }, { -8.0, -2.0 } })
+    {
+        std::vector<Eigen::Vector3d> truth;
+        const auto places = walk(ring, s, 1150, turn, up, &truth);
+        Loops loops(s);
+        int told = 0;
+        for (const PlacePtr& p : places)
+        {
+            loops.add(p, p->now);
+            told += loops.closed().has_value();
+        }
+        const auto off = [&]
+        {
+            double most = 0;
+            for (size_t k = 0; k < places.size(); k++)
+                most = std::max(most, (loops.straight().at(places[k]->now) * places[k]->pose.translation() - truth[k]).norm());
+            return most;
+        };
+        const double before = off(), gap = loops.gap();
+        CHECK(told >= 1);
+        CHECK(turn == 0 ? gap == 0 : gap > 0.3);
+        const double now = places.back()->now;
+        const Eigen::Vector3d mark = places.back()->pose.translation() + Eigen::Vector3d(1, 0, 0), first = places[0]->pose.translation();
+        CHECK(loops.straighten());
+        const double after = off();
+        CHECK(turn == 0 ? after < 0.06 : after < 0.35 * before);
+        CHECK(loops.gap() == 0);
+        // marks go along, wherever they were placed
+        CHECK((loops.moved(now - 1, mark) - truth[places.size() - 1]).norm() < 1.1 + after);
+        CHECK((loops.moved(0, first) - first).norm() < 0.02);
+        const Eigen::Vector3d late = loops.moved(now + 5, mark); // placed after it was straightened
+        loops.add(nullptr, now + 10);
+        CHECK((late - mark).norm() < 1e-9);
+        CHECK(loops.undo() && !loops.undo());
+        CHECK(std::abs(off() - before) < 1e-9 && loops.straight().nothing());
+        CHECK((loops.moved(now - 1, mark) - mark).norm() < 1e-9);
+        CHECK(turn == 0 || (loops.moved(now + 5, mark) - mark).norm() > 0.1); // back again, too
+        if (std::getenv("SHOW"))
+            std::printf("coming back: %zu places, %zu loops, gap %.2f m, off by at most %.2f m, straightened %.2f m, search %.1f s\n", places.size(), loops.loops().size(), gap, before, after,
+                        loops.searched_s());
+        if (turn != 4)
+            continue;
+        // asked for at the start
+        Loops asked(Settings(R"({"loops":{"beside":false,"way_least_m":1000}})")); // does not look by itself
+        for (const PlacePtr& p : places)
+            if (p->now < Cave::BEGIN + Cave::LAP + 2)
+                asked.add(p, p->now);
+        CHECK(asked.loops().empty());
+        asked.check(true);
+        CHECK(asked.checking());
+        for (const PlacePtr& p : places)
+            if (p->now >= Cave::BEGIN + Cave::LAP + 2)
+                asked.add(p, p->now);
+        CHECK(!asked.checking() && !asked.loops().empty() && asked.closed().value_or(0) > 0.3);
+        // kept and read again
+        const auto kept = write_places(places);
+        const auto back = read_places(kept.data(), kept.size());
+        CHECK(back.size() == places.size() && back[5]->walls.size() == places[5]->walls.size() && (back[5]->walls[7].at() - places[5]->walls[7].at()).norm() < 1e-6f);
+        CHECK(error([&] { read_places(kept.data(), kept.size() - 1); }) != "" && error([&] { read_places(kept.data(), 3); }) != "");
+    }
+    Cave open(0.1, true);
+    open.prepare(80, 4, progress, stop);
+    Loops none(Settings(R"({"loops":{"beside":false,"drift_m":10,"drift_share":0.5,"way_least_m":32}})")); // wants to find something everywhere; nothing is seen from 32 m away
+    const auto places = walk(open, s, 800, 0, 0);
+    for (const PlacePtr& p : places)
+    {
+        none.check(false); // twice as far
+        none.add(p, p->now);
+    }
+    CHECK(places.size() > 20 && none.searched_s() > 0);
+    CHECK(none.loops().empty());
+    none.check(true);
+    none.add(nullptr, 81);
+    CHECK(none.loops().empty() && none.said().size() > 10);
+}
+
+//! A new way that begins somewhere in an earlier map goes on in that map. In another cave it does not, and a mistake is taken back.
+void earlier_map()
+{
+    std::atomic<float> progress{ 0 };
+    const std::atomic<bool> stop{ false };
+    const Settings s(R"({"loops":{"beside":false}})");
+    Cave ring(0.1), open(0.1, true);
+    ring.prepare(Cave::BEGIN + Cave::LAP, 4, progress, stop);
+    open.prepare(70, 4, progress, stop);
+    const auto old = walk(ring, s, 1000, 0, 0);
+    std::vector<Eigen::Vector3d> truth;
+    const auto again = walk(ring, s, 350, 0, 0, &truth, 400, 140);
+    const auto elsewhere = walk(open, s, 700, 0, 0);
+    Loops found(s);
+    found.earlier(old);
+    CHECK(found.earlier() == Loops::Earlier::Looking);
+    int remade = 0;
+    double after = 0;
+    for (const PlacePtr& p : again)
+    {
+        found.add(p, p->now);
+        if (found.remade())
+            remade++, after = p->walked;
+    }
+    const auto off = [&](size_t k) { return (found.straight().at(again[k]->now) * again[k]->pose.translation() - truth[k]).norm(); };
+    CHECK(remade == 1 && found.earlier() == Loops::Earlier::Found && after < 8);
+    CHECK(off(0) < 0.1 && off(again.size() - 1) < 0.1);
+    CHECK((found.straight().at(-1010) * old[3]->pose.translation() - old[3]->pose.translation()).norm() < 0.01);
+    CHECK(!found.undo()); // there is no map without it
+    if (std::getenv("SHOW"))
+        std::printf("earlier map: recognised after %.1f m, off by %.2f m at the start, %.2f m at the end, search %.1f s\n", after, off(0), off(again.size() - 1), found.searched_s());
+
+    Loops other(s);
+    other.earlier(old);
+    for (const PlacePtr& p : elsewhere)
+        other.add(p, p->now);
+    CHECK(!other.remade() && other.earlier() == Loops::Earlier::Not && other.straight().nothing());
+
+    // recognised, and then it goes on quite differently
+    Loops mistaken(s);
+    mistaken.earlier(old);
+    size_t k = 0;
+    for (; k < again.size() && !mistaken.remade(); k++)
+        mistaken.add(again[k], again[k]->now);
+    CHECK(mistaken.earlier() == Loops::Earlier::Found);
+    for (size_t j = 10; j < 25; j++) // other walls along the same way
+    {
+        auto p = std::make_shared<Place>(*again[k + j - 10]);
+        p->walls = elsewhere[j]->walls;
+        mistaken.add(p, p->now);
+    }
+    CHECK(mistaken.earlier() == Loops::Earlier::Not && mistaken.remade() && mistaken.straight().nothing());
+}
+
+//! What the views make of the messages, as tiles.ts and MapTiles.kt of the app do: they thin by themselves what they have.
+struct View
+{
+    std::vector<Eigen::Vector3i> points;
+    size_t of_old = 0, far = 0, most = 0;
+    int step = 0;
+
+    void read(std::vector<uint8_t>& messages)
+    {
+        for (size_t at = 0; at + 8 <= messages.size();)
+        {
+            const uint8_t* m = messages.data() + at;
+            const std::string kind(m, m + 4);
+            uint32_t size;
+            std::memcpy(&size, m + 4, 4);
+            CHECK(size <= 4'000'000 && at + 8 + size <= messages.size());
+            if (kind == "MPX1")
+                *this = {};
+            else if (kind == "MPS1")
+            {
+                std::memcpy(&step, m + 8, 4);
+                std::erase_if(points, [&](const Eigen::Vector3i& p) { return rank(p) >= 256 >> step; });
+            }
+            else if (kind == "MPM1" || kind == "MPM2")
+            {
+                const uint32_t head = kind == "MPM1" ? 0 : 12;
+                Eigen::Vector3i place = Eigen::Vector3i::Zero();
+                std::memcpy(place.data(), m + 8, head);
+                CHECK((size - head) % 8 == 0);
+                far += head ? (size - head) / 8 : 0;
+                for (uint32_t i = head; i < size; i += 8)
+                {
+                    int16_t v[4];
+                    std::memcpy(v, m + 8 + i, 8);
+                    of_old += v[3] >> 8 == Shown::EARLIER;
+                    points.push_back(place + Eigen::Vector3i(v[0], v[1], v[2]));
+                    CHECK(rank(points.back()) < 256 >> step);
+                }
+            }
+            at += 8 + size;
+        }
+        most = std::max(most, points.size());
+        messages.clear();
+    }
+};
+
+//! The numbers of gateway/tests/test_track.py, tiles.test.ts and MapTilesTest.kt
+void ranks()
+{
+    const std::pair<Eigen::Vector3i, int> known[] = { { { 0, 0, 0 }, 0 }, { { 8, 0, 0 }, 228 }, { { 7, 7, 7 }, 0 }, { { -1, -1, -1 }, 50 }, { { 100, -250, 30 }, 21 },
+                                                      { { 31999, -32000, 5 }, 17 }, { { 123456, -98765, 4321 }, 29 } };
+    for (const auto& [at, r] : known)
+        CHECK(rank(at) == r);
+}
+
+//! An invented passage, 1200 m long and 10 x 6 m wide, through the origin: more points than the views keep, and further away than 16 bits reach.
+void large_map()
+{
+    constexpr int HALF = 600, PLACE = 5; // m
+    const Settings settings;
+    const size_t limit = static_cast<size_t>(settings.number("shown", "points_most"));
+    CHECK(limit == 4'000'000);
+    std::vector<uint8_t> out;
+    Shown shown(settings, out, true);
+    View view;
+    const auto straight = [](size_t) { return Eigen::Isometry3d::Identity(); };
+    // bent like a way that drifts: after straightening every place is elsewhere
+    const auto bent = [](size_t place) -> Eigen::Isometry3d
+    { return Eigen::Translation3d(0, 0.013 * place, 0.007 * place) * Eigen::AngleAxisd(0.0003 * place, Eigen::Vector3d::UnitZ()); };
+    size_t all = 0;
+    const auto walk = [&](int from, int to, const Shown::Moves& move)
+    {
+        for (int m = from; m < to; m += PLACE)
+        {
+            std::vector<Eigen::Vector3f> seen;
+            for (float x = m * 100 + 4; x < (m + PLACE) * 100; x += 8)
+                for (float a = 0; a < 3200; a += 8) // round the passage
+                    seen.push_back(Eigen::Vector3f(x, a < 1000 ? a : a < 1600 ? 1000 : a < 2600 ? 2600 - a : 0, a < 1000 ? 0 : a < 1600 ? a - 1000 : a < 2600 ? 600 : 3200 - a) / 100);
+            all += seen.size();
+            const size_t place = (m + HALF) / PLACE;
+            shown.add(seen, move(place), place);
+            shown.add(seen, move(place), place); // seen again
+            view.read(out);
+            CHECK(view.points.size() == shown.count() && shown.count() <= limit);
+        }
+    };
+    //! how even: the fewest and the most points in 100 m
+    const auto even = [&]
+    {
+        std::vector<size_t> n(2 * HALF / 100);
+        for (const Eigen::Vector3i& p : view.points)
+            if (p.x() >= -HALF * 100 && p.x() < HALF * 100)
+                n[(p.x() + HALF * 100) / 10000]++;
+        const auto [least, most] = std::minmax_element(n.begin(), n.end());
+        return static_cast<double>(*least) / *most;
+    };
+    walk(-HALF, HALF, straight);
+    if (std::getenv("SHOW"))
+        std::printf("large map: %zu points, step %d, %zu in the view, %zu far away, even %.2f\n", all, view.step, view.points.size(), view.far, even());
+    CHECK(all > limit && view.step == 1 && view.most > limit * 9 / 10);
+    CHECK(view.points.size() > all * 45 / 100 && view.points.size() < all * 55 / 100);
+    CHECK(view.far > 1'000'000);
+    CHECK(even() > 0.95);
+
+    // straightened: as many points in their new places, not thinned a second time
+    const size_t before = view.points.size();
+    const auto again = [&](const Shown::Moves& move, bool earlier)
+    {
+        out = { 'M', 'P', 'X', '1', 0, 0, 0, 0 };
+        shown.again(move, earlier);
+        view.read(out);
+        CHECK(view.points.size() == shown.count());
+    };
+    again(bent, false);
+    const size_t after = view.points.size();
+    CHECK(after > before * 99 / 100 && after < before * 101 / 100 && view.step == 0 && even() > 0.9);
+    const Eigen::Vector3i last = view.points.back();
+    again(straight, false); // undone: every point where it was seen
+    CHECK(view.points.size() == after && view.points.back() != last);
+    CHECK(std::all_of(view.points.begin(), view.points.end(), [](const auto& p) { return p.x() % 4 == 0 && p.y() % 8 == 0 && p.z() % 8 == 0; }));
+
+    // what is new now is as dense as the rest, and what was given up does not come back
+    const size_t sofar = all;
+    walk(HALF - 50, HALF, straight);
+    CHECK(view.points.size() == after);
+    walk(HALF, HALF + 100, straight);
+    const double share = static_cast<double>(view.points.size() - after) / (all - sofar - (all - sofar) / 3);
+    CHECK(share > 0.45 && share < 0.55);
+
+    // an earlier map counts, too
+    std::vector<Eigen::Vector3i> old;
+    for (int x = 0; x < 3000; x++)
+        for (int y = 0; y < 1000; y++)
+            old.emplace_back(8 * x - 70000, 8 * y - 90000, -5000);
+    shown.earlier(old);
+    again(straight, true);
+    if (std::getenv("SHOW"))
+        std::printf("with an earlier map: step %d, %zu points, %zu of %zu old ones\n", view.step, view.points.size(), view.of_old, old.size());
+    CHECK(view.step == 1 && view.points.size() <= limit && view.of_old > old.size() * 45 / 100 && view.of_old < old.size() * 55 / 100);
+}
+
+//! The same through everything: told once, the whole map comes again, and marks go with it.
+void straightened_map()
+{
+    Cave cave(0.2, false, { Fault::Shift, 90, 1.2 });
+    std::atomic<float> progress{ 0 };
+    cave.prepare(125, 4, progress, std::atomic<bool>{ false });
+    Live live(Settings(R"({"quality":"fast","loops":{"beside":false},"calculation":{"time_limit_s":10,"wide_load":0}})"));
+    std::string said;
+    size_t points = 0;
+    int64_t t = 0;
+    const auto count = [](const std::vector<uint8_t>& m, size_t& poses, Eigen::Vector3f& last)
+    {
+        size_t n = 0;
+        poses = 0;
+        for (size_t i = 0; i + 8 <= m.size();)
+        {
+            uint32_t size;
+            std::memcpy(&size, m.data() + i + 4, 4);
+            if (!std::memcmp(m.data() + i, "MPM1", 4))
+                n += size / 8;
+            else if (!std::memcmp(m.data() + i, "MPP1", 4))
+                poses++, std::memcpy(last.data(), m.data() + i + 24, 12);
+            i += 8 + size;
+        }
+        return n;
+    };
+    size_t poses;
+    Eigen::Vector3f end, now;
+    for (int i = 0; i < 1250; i++)
+    {
+        const Chunk c = cave.chunk(i);
+        t = c.motion.back().t;
+        live.add(c, 0);
+        points += count(live.take_messages(), poses, end);
+        for (const auto& e : nlohmann::json::parse(live.take_events()))
+            if (e["kind"] == "loop" || e["kind"] == "lost")
+                said += e["kind"].get<std::string>() + ":" + e["phase"].get<std::string>() + " ";
+    }
+    CHECK(said == "loop:begin loop:end " || said == "loop:begin ");
+    const double gap = nlohmann::json::parse(live.numbers())["loop"]["gap_m"];
+    if (std::getenv("SHOW"))
+        std::printf("straightened map: %zu points, gap %.2f m\n", points, gap);
+    CHECK(gap > 0.8 && gap < 1.4);
+    live.loop(Live::Loop::Straighten);
+    auto m = live.take_messages();
+    CHECK(m.size() > 8 && !std::memcmp(m.data(), "MPX1", 4));
+    CHECK(count(m, poses, now) == points && poses > 100);
+    CHECK(std::abs((now - end).norm() - gap) < 0.15);
+    const nlohmann::json marks = { { t, end.x(), end.y(), end.z() }, { t - 122'000'000'000, 0, 0, 0 } };
+    const auto moved = nlohmann::json::parse(live.moved(marks.dump()));
+    CHECK((Eigen::Vector3f(moved[0][0], moved[0][1], moved[0][2]) - now).norm() < 0.05f && std::abs(moved[1][2].get<double>()) < 0.05);
+    live.loop(Live::Loop::Undo);
+    m = live.take_messages();
+    CHECK(count(m, poses, now) == points && (now - end).norm() < 1e-4f);
+    CHECK(nlohmann::json::parse(live.numbers())["loop"]["gap_m"] == gap);
+
+    // the next recording begins at the same place
+    const std::vector<uint8_t> kept = live.kept();
+    CHECK(kept.size() > 10'000);
+    Live next(Settings(R"({"quality":"fast","loops":{"beside":false},"calculation":{"time_limit_s":10,"wide_load":0},"shown":{"points_most":30000}})"));
+    CHECK(error([&] { next.earlier(kept.data(), kept.size() / 2); }) == "damaged map");
+    next.earlier(kept.data(), kept.size());
+    CHECK(nlohmann::json::parse(next.numbers())["loop"]["earlier"] == "looking");
+    View view;
+    std::string standing;
+    for (int i = 0; i < 260; i++)
+    {
+        next.add(cave.chunk(i), 0);
+        if (nlohmann::json::parse(next.numbers())["walked_m"] == 0)
+            standing = nlohmann::json::parse(next.numbers())["loop"]["said"];
+        auto now = next.take_messages();
+        view.read(now);
+        CHECK(view.points.size() == next.shown().count() && view.points.size() <= 30'000);
+    }
+    const auto events = nlohmann::json::parse(next.take_events());
+    CHECK(nlohmann::json::parse(next.numbers())["loop"]["earlier"] == "found");
+    CHECK(events.size() >= 1 && events[0]["kind"] == "loop" && events[0]["text"].get<std::string>().find("Recognised") == 0);
+    CHECK(view.step > 0 && view.of_old > 3000);
+    CHECK(standing.find("Not recognised here yet") == 0 || standing.find("This looks right") == 0 || standing.find("Comparing") == 0);
+    if (std::getenv("SHOW"))
+        std::printf("before walking: %s; at the end step %d, %zu points, %zu sent of the earlier map\n", standing.c_str(), view.step, view.points.size(), view.of_old);
+}
 } // namespace
 
 //! A large room is noticed, a passage is not taken for one, and in both the way stays right. Without "wide_load", so that it does not depend
@@ -587,7 +1028,13 @@ int main()
     losing();
     poor_view();
     tilting();
+    resting();
     two_methods();
+    coming_back();
+    earlier_map();
+    straightened_map();
+    ranks();
+    large_map();
     scanner_messages();
     gyro_error();
     levelling();

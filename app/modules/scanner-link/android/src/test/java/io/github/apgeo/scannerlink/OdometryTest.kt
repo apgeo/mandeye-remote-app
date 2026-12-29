@@ -195,16 +195,95 @@ class OdometryTest {
     assertEquals(2000L, a.pause(3_000_000L)) // it went well for a while
   }
 
-  private val settings = JSONObject("""{"where": "phone", "quality": "fast", "stream": {"linger_s": 5}, "trial": {"minutes": 30},
+  private val settings = JSONObject("""{"where": "phone", "quality": "fast", "stream": {"linger_s": 5}, "trial": {"minutes": 30}, "rest": {"spread_dps": 5, "enough_s": 3, "hints": true}, "loops": {"automatic": false, "agree_m": 0.25}, "maps": {"keep": 10},
     "checks": {"lost": {"on": true, "speed_mps": 4, "min_s": 0, "show": true, "sound": true, "vibrate": true, "notify": false},
       "stopped": {"on": true, "min_s": 10, "show": true, "sound": true, "vibrate": true, "notify": true}}}""")
   private fun with(change: (JSONObject) -> Unit) = JSONObject(settings.toString()).also(change)
+
+  @Test fun `a straightened map takes the place of the old one`() {
+    val kept = Kept()
+    val mine = kept.clear()
+    val reader = kept.Reader()
+    kept.add(mine, message("MPX1"))
+    kept.add(mine, message("MPP1", 1))
+    assertEquals(listOf("MPX1", "MPP1"), listOf(reader.next(0)!!, reader.next(0)!!).map { Messages.kind(it) })
+    val then = kept.replace(mine, message("MPX1") + message("MPP1", 2))
+    kept.add(mine, message("MPP1", 3)) // of the old one
+    kept.add(then, message("MPP1", 4))
+    assertArrayEquals(message("MPX1") + message("MPP1", 2), reader.next(0))
+    assertArrayEquals(message("MPP1", 4), reader.next(0))
+    assertNull(reader.next(1))
+    assertEquals("ended meanwhile", mine, kept.replace(mine, message("MPX1")))
+  }
+
+  @Test fun `a map that became too large is kept without the points it gave up`() {
+    val kept = Kept()
+    val mine = kept.clear()
+    fun points(kind: String, place: List<Int>, vararg at: List<Int>) = message(kind, *place.toIntArray(), *at.flatMap { (x, y, z) -> listOf((x and 0xFFFF) or (y shl 16), (z and 0xFFFF) or (255 shl 16)) }.toIntArray())
+    // the ranks that the scanner and the views calculate: 0, 228, 50, 21; and far away 29
+    val near = points("MPM1", emptyList(), listOf(0, 0, 0), listOf(8, 0, 0), listOf(-1, -1, -1), listOf(100, -250, 30))
+    val far = points("MPM2", listOf(120000, -100000, 0), listOf(3456, 1235, 4321))
+    kept.add(mine, message("MPX1") + near + message("MPP1", 1))
+    kept.add(mine, far)
+    val reader = kept.Reader()
+    reader.next(0)
+    kept.add(mine, near + message("MPS1", 1))
+    val less = points("MPM1", emptyList(), listOf(0, 0, 0), listOf(-1, -1, -1), listOf(100, -250, 30))
+    assertArrayEquals("one that reads goes on where it was", far, reader.next(0))
+    assertArrayEquals(less + message("MPS1", 1), reader.next(0))
+    kept.add(mine, message("MPS1", 3))
+    val late = kept.Reader()
+    assertArrayEquals(message("MPX1") + points("MPM1", emptyList(), listOf(0, 0, 0), listOf(100, -250, 30)) + message("MPP1", 1), late.next(0))
+    assertArrayEquals(far, late.next(0))
+    kept.add(mine, message("MPS1", 4))
+    assertArrayEquals(message("MPM2", 120000, -100000, 0), kept.Reader().run { next(0); next(0) })
+  }
+
+  @Test fun `a time of the phone is found on the lidar's clock`() {
+    val clock = LidarClock()
+    assertNull(clock.lidar(5000))
+    clock.arrived(100, 5300)
+    clock.arrived(200, 5230) // the quickest
+    assertEquals(170L, clock.lidar(5200))
+    assertEquals(5200L, clock.at(170, 9000))
+  }
+
+  @Test fun `maps are kept, limited, and forgotten with their recording`() {
+    val folder = File(System.getProperty("java.io.tmpdir"), "maps-${System.nanoTime()}")
+    val maps = EarlierMaps(folder)
+    assertEquals("[]", maps.list())
+    fun save(survey: String, size: Int, keep: Int = 10, bytes: Long = 100_000) {
+      maps.save(JSONObject().put("survey", survey).put("name", "Left / right").put("metres", 12.5), ByteArray(size) { (it * 31 % 251).toByte() }, keep, bytes)
+      File(folder, java.net.URLEncoder.encode(survey, "UTF-8") + ".map").setLastModified(1_000_000_000L + 10_000 * survey.last().code)
+    }
+    save("a/1", 1000)
+    save("a/2", 2000)
+    assertEquals(2000, maps.read("a/2")!!.size)
+    assertArrayEquals(ByteArray(1000) { (it * 31 % 251).toByte() }, maps.read("a/1"))
+    val list = JSONArray(maps.list())
+    assertEquals(listOf("a/2", "a/1"), (0..1).map { list.getJSONObject(it).getString("survey") })
+    assertEquals("Left / right", list.getJSONObject(0).getString("name"))
+    save("a/3", 1000, keep = 2)
+    assertNull("the oldest went", maps.read("a/1"))
+    assertTrue(maps.forget("a/2"))
+    assertNull(maps.read("a/2"))
+    File(folder, "x.map").writeBytes(byteArrayOf(0, 90, 1))
+    assertEquals(1, JSONArray(maps.list()).length())
+    assertNull(maps.read("x"))
+    save("a/4", 1000, bytes = 1)
+    assertEquals("too large", "[]", maps.list())
+    folder.deleteRecursively()
+  }
 
   @Test fun `only what the calculation uses begins a new map`() {
     val now = Values.calculation(settings)
     fun lost(o: JSONObject) = o.getJSONObject("checks").getJSONObject("lost")
     assertEquals(now, Values.calculation(with { lost(it).put("sound", false).put("on", false) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("trial").put("minutes", 2) }))
+    assertEquals(now, Values.calculation(with { it.getJSONObject("rest").put("hints", false).put("enough_s", 5) }))
+    assertEquals(now, Values.calculation(with { it.getJSONObject("loops").put("automatic", true); it.getJSONObject("maps").put("keep", 0) }))
+    assertFalse(now == Values.calculation(with { it.getJSONObject("rest").put("spread_dps", 3) }))
+    assertFalse(now == Values.calculation(with { it.getJSONObject("loops").put("agree_m", 0.1) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("checks").getJSONObject("stopped").put("min_s", 30) }))
     assertFalse(now == Values.calculation(with { it.put("quality", "precise") }))
     assertFalse(now == Values.calculation(with { lost(it).put("speed_mps", 5) }))

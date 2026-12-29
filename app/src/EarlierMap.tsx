@@ -1,0 +1,54 @@
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { odometry } from './odometry'; // without extension: odometry.web.ts takes its place in a browser
+import type { OdometryState } from './odometryTypes.ts';
+import { Button, s } from './ui.tsx';
+
+function useCalculation(): OdometryState | null {
+  const [state, setState] = useState<OdometryState | null>(null);
+  useEffect(() => {
+    const look = () => {
+      const now = odometry()?.state() ?? null;
+      setState(now?.available && now.where !== 'scanner' ? now : null);
+    };
+    look();
+    const timer = setInterval(look, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return state;
+}
+
+/** Before a recording: go on in the map of an earlier one. */
+export function EarlierMap() {
+  const state = useCalculation();
+  const [open, setOpen] = useState(false);
+  const o = odometry();
+  if (!o || !state || !o.settings().all.loops.on) return null;
+  const maps = open || state.earlier ? o.maps() : [];
+  const chosen = maps.find((m) => m.survey === state.earlier);
+  const title = (m: { name: string | null; time: string; metres: number }) => `${m.name ?? new Date(m.time).toLocaleString()}, ${Math.round(m.metres)} m`;
+  if (chosen) return (
+    <View style={v.all}>
+      <Text testID="earlier-chosen" style={v.text}>Goes on in the map of {title(chosen)}. Begin at a place you walked through then, best where the walls are uneven.</Text>
+      <Text testID="earlier-said" accessibilityLiveRegion="polite" style={v.text}>{state.numbers.loop?.said || 'Waiting for the lidar.'}</Text>
+      <Button testID="earlier-none" label="Begin a new map instead" onPress={() => { o.continueMap(null); setOpen(false); }} />
+    </View>
+  );
+  return (
+    <View style={v.all}>
+      <Button testID="earlier" label={open ? 'Begin a new map' : 'Go on in an earlier map'} onPress={() => setOpen(!open)} />
+      {open && !maps.length && <Text style={v.text}>There is none yet. The phone keeps the map of each recording that it has calculated itself.</Text>}
+      {open && maps.map((m) => <Button key={m.survey} testID={`earlier-${m.survey}`} tone="active" label={title(m)} onPress={() => o.continueMap(m.survey)} />)}
+    </View>
+  );
+}
+
+/** During a recording, until it is decided: is this the earlier map? The answer itself comes as a message. */
+export function EarlierLine() {
+  const state = useCalculation();
+  const loop = state?.numbers.loop;
+  if (state?.state !== 'live' || state.recording_s === null || loop?.earlier !== 'looking') return null;
+  return <Text testID="earlier-line" style={v.text}>{loop.said}</Text>;
+}
+
+const v = StyleSheet.create({ all: { gap: 8 }, text: { ...StyleSheet.flatten(s.text), textAlign: 'center' } });
