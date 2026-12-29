@@ -12,6 +12,8 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
 
 GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
 calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
+With ?large=1 it begins with  4s "MPX2"  I 4  I number of the map  instead of "MPX1", so that a phone that comes back knows
+whether it is still the same map, and it can have the messages "MPM2" and "MPS1". Older apps know neither.
 
 GET /v1/chunks sends points and motion data without gaps, for a phone that calculates the way itself: see chunks.py.
 
@@ -20,6 +22,7 @@ For a browser this port is another origin than the web page, so it has to be tol
 import argparse
 import asyncio
 import logging
+import random
 import socket
 import struct
 import sys
@@ -39,6 +42,7 @@ FORMATS = {MILLIMETRES: ("iiiBB", 14), CENTIMETRES: ("hhhBB", 8)}
 FRAME_S = 0.05
 RATES = (1_000, 200_000)
 KEEP_S = 7200  # the phone may be in a pocket for a long time
+PIECE, PIECE_S = 1 << 18, 10  # bytes written at once and the time for them, because a large map may take a minute
 
 
 def _filter():
@@ -191,18 +195,30 @@ class Live:
         return MESSAGE.pack(b"MPC1", len(out), lidar.time, lidar.index, 0, min(lidar.missed, 65535), *gravity, 0) + b"".join(out)
 
 
+def joined(messages):
+    """The same points in as few messages as possible"""
+    bodies = {}
+    for m in messages:
+        head = 8 if m[:4] == b"MPM1" else 20
+        bodies.setdefault((m[:4], m[8:head]), []).append(m[head:])
+    return [kind + struct.pack("<I", len(place) + len(part)) + place + part for (kind, place), found in bodies.items()
+            for body in [b"".join(found)] for i in range(0, len(body), 400_000) if (part := body[i:i + 400_000])]
+
+
 class Map:
     """Runs track.py while it is wanted, and remembers what it said for phones that come later or come back."""
 
     command = (sys.executable, "-m", "mandeye_gateway.track")
 
-    def __init__(self):
-        self.watchers = set()
+    def __init__(self, most=configuration.Map.points_most):
+        self.most = most
+        self.watchers = {}  # queue: whether it knows the messages of large maps
         self.child = self.task = self.ending = None
         self.changing = asyncio.Lock()  # two phones, or one that comes back quickly, must not start two
-        self.points, self.path, self.pose = [], [], b""
+        self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
+        self.number = 0
 
-    async def add(self, queue, new):
+    async def add(self, queue, new, large=False):
         if self.ending:
             self.ending.cancel()
             self.ending = None
@@ -210,14 +226,17 @@ class Map:
             if new:
                 await self.end()
             if self.task is None or self.task.done():
-                self.points, self.path, self.pose = [], [], b""
-                self.child = await asyncio.create_subprocess_exec(*self.command, stdout=asyncio.subprocess.PIPE, limit=1 << 20)
+                self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
+                self.number = random.getrandbits(32)
+                self.child = await asyncio.create_subprocess_exec(*self.command, str(self.most), stdout=asyncio.subprocess.PIPE, limit=1 << 20)
                 self.task = asyncio.create_task(self.read(self.child))
-        queue.put_nowait(b"".join((b"MPX1" + bytes(4), *self.path, *self.points, self.pose)))  # in one piece, however long the way was
-        self.watchers.add(queue)
+        begin = b"MPX2" + struct.pack("<II", 4, self.number) + self.step if large else b"MPX1" + bytes(4)
+        points = self.points if large else [m for m in self.points if m[:4] == b"MPM1"]
+        queue.put_nowait(b"".join((begin, *self.path, *points, self.pose)))  # in one piece, however long the way was
+        self.watchers[queue] = large
 
     def remove(self, queue):
-        self.watchers.discard(queue)
+        self.watchers.pop(queue, None)
         if not self.watchers and self.task:
             self.ending = asyncio.get_running_loop().call_later(KEEP_S, lambda: asyncio.ensure_future(self.end()))
 
@@ -226,17 +245,23 @@ class Map:
             while True:
                 head = await child.stdout.readexactly(8)
                 message = head + await child.stdout.readexactly(struct.unpack("<4sI", head)[1])
-                if head[:4] == b"MPM1":
+                if head[:4] in (b"MPM1", b"MPM2"):
                     self.points.append(message)
-                    if len(self.points) >= 600:  # many small pieces cost more than one large one
-                        body = b"".join(m[8:] for m in self.points)
-                        self.points = [b"MPM1" + struct.pack("<I", len(part)) + part for i in range(0, len(body), 400_000) if (part := body[i:i + 400_000])]
+                    if len(self.points) >= self.join_at:  # many small pieces cost more than one large one
+                        self.points = joined(self.points)
+                        self.join_at = len(self.points) + 600
+                elif head[:4] == b"MPS1":
+                    from .track import thin
+                    self.points = await asyncio.to_thread(lambda old, step: joined([thin(m, step) for m in old]), self.points, message[8])
+                    self.join_at = len(self.points) + 600
+                    self.step = message
                 elif head[:4] == b"MPP1":
                     if not self.path or abs(struct.unpack_from("<Q", message, 8)[0] - struct.unpack_from("<Q", self.path[-1], 8)[0]) >= 1_000_000_000:
                         self.path.append(message)
                     self.pose = message
-                for queue in list(self.watchers):
-                    queue.put_nowait(message)
+                for queue, large in list(self.watchers.items()):
+                    if large or head[:4] not in (b"MPM2", b"MPS1"):
+                        queue.put_nowait(message)
         except asyncio.IncompleteReadError:
             logging.warning("the trajectory calculation has ended")
             for queue in list(self.watchers):
@@ -277,12 +302,12 @@ async def allow_own_page(request, response):
         response.headers["Access-Control-Allow-Origin"] = page
 
 
-def build(live, token, limits=configuration.Chunks()):
+def build(live, token, limits=configuration.Chunks(), most=configuration.Map.points_most):
     app = web.Application(middlewares=[answer_preflight, check_token])
     app[TOKEN] = token
     app.on_response_prepare.append(allow_own_page)
     streams = set()
-    tracked = Map()
+    tracked = Map(most)
     collected = None  # chunks.Chunks, made with the first request because it needs numpy
 
     async def stream(request):
@@ -312,9 +337,10 @@ def build(live, token, limits=configuration.Chunks()):
         queue = asyncio.Queue()  # nothing may be left out here; a phone that is too slow is cut off and starts again
         streams.add(asyncio.current_task())
         try:
-            await tracked.add(queue, request.query.get("new") == "1")
+            await tracked.add(queue, request.query.get("new") == "1", request.query.get("large") == "1")
             while (message := await queue.get()) is not None and queue.qsize() < 5000:
-                await asyncio.wait_for(response.write(message), 10)
+                for i in range(0, len(message), PIECE):
+                    await asyncio.wait_for(response.write(message[i:i + PIECE]), PIECE_S)
         except (ConnectionError, asyncio.TimeoutError):
             pass
         finally:
@@ -375,4 +401,4 @@ if __name__ == "__main__":
     config = configuration.load(parser.parse_args().config)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     capture().close()  # fail at once without the right to do this
-    web.run_app(build(Live(), config.token, config.chunks), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)
+    web.run_app(build(Live(), config.token, config.chunks, config.map.points_most), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)

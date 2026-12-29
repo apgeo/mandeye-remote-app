@@ -38,3 +38,6 @@ max_problems = 200
 keep_s = 120.0                              # how long a WiFi gap may last without losing data
 keep_mb = 64.0                              # at most; the live view may use 400 MB together with the calculation on the scanner
 linger_s = 300.0                            # how long to go on collecting when no phone listens
+
+[map]                                       # the map calculated on the scanner
+points_most = 4000000                       # with more, every second point is given up, evenly; 8 bytes each
