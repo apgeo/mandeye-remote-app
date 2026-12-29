@@ -40,7 +40,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
     <View style={v.all}>
       <Text testID="live" accessibilityLiveRegion="polite" style={[s.text, v.hint, source === 'map' && { backgroundColor: TONE[hint.tone].back, color: TONE[hint.tone].text }]}>{hint.text}</Text>
       <LiveView source={source} mapNumber={mapNumber} pointsPerSecond={40000} seconds={1} from={from} onInfo={setInfo}
-        marks={[...marks, ...problems.map((e) => [e.x, e.y, e.z])]} pictureNumber={pictureNumber} onPicture={keep} />
+        marks={[...marks, ...problems.map((e) => [e.x, e.y, e.z, 1])]} pictureNumber={pictureNumber} onPicture={keep} />
       {source === 'map' && <ProblemList seen={problems} />}
       {!!said && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{said}</Text>}
       {marking && recording && <View style={v.buttons}>{p.kinds.map((k) => <Button key={k} testID={`mark-${k}`} tone="active" label={k} onPress={() => mark(k)} />)}</View>}

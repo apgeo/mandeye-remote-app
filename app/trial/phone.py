@@ -1,6 +1,6 @@
 """The real app on an Android emulator, against gateway, real controller and simulated lidar.
 
-usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb  SERIAL=emulator-5594  SHOTS=folder
+usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb  SERIAL=emulator-5594  SHOTS=folder  REPLAY=cave.replay
 Shows what a person would see: it reads the screen and the notifications, and taps buttons by their label.
 """
 import os
@@ -12,7 +12,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
-from trial import TOKEN, Scanner  # noqa: E402
+from trial import TOKEN, Scanner, two_ports  # noqa: E402
 
 ADB = [os.environ.get("ADB", "adb"), "-s", os.environ.get("SERIAL", "emulator-5594")]
 APP = "io.github.apgeo.mandeyeremote"
@@ -63,8 +63,17 @@ def wait(label, limit=30, gone=False):
     raise AssertionError(f"{'still' if gone else 'not'} on screen after {limit} s: {label!r}; screen: {texts()}")
 
 
+def swipe(up=True):
+    """Move the page, away from the edges where the system listens"""
+    adb("shell", "input", "swipe", "500", *(("1500", "500", "700") if up else ("700", "500", "1500")), "400")
+
+
 def tap(label):
-    for _ in range(40):
+    for i in range(40):
+        if i in (8, 13, 18):  # perhaps it is further down
+            swipe()
+        if i in (23, 26, 29):
+            swipe(up=False)
         for x, y, enabled, *names in screen():
             if label in names and enabled:
                 adb("shell", "input", "tap", str(x), str(y))
@@ -132,6 +141,70 @@ def main_functions(s):
     wait("Do not move", 12)
     wait("Ready", 60)
     assert len(s.files()) >= 3, s.files()
+
+
+def write(field, text):
+    tap(field)
+    adb("shell", "input", "text", text.replace(" ", "%s"))
+    adb("shell", "input", "keyevent", "111")  # closes the keyboard
+
+
+def survey_steps(s):
+    """Name, marks with and without a link, the app is killed meanwhile, summary, details."""
+    assert any(x.startswith(("All checks fine", "Fine, but")) for x in texts()), texts()
+    write("name", "North 1")
+    tap("Start")
+    wait("Recording", 10)
+    tap("mark-Junction")
+    write("mark-text", "narrow left")
+    saved = lambda: s.call("GET", "/v1/surveys")["surveys"][0]  # noqa: E731
+    s.until("mark with its text on the scanner", lambda _: [m["text"] for m in saved()["marks"]] == ["narrow left"], 15)
+    shot("steps-marks")
+    subprocess.run(["docker", "exec", s.name, "pkill", "-STOP", "-f", "mandeye_gateway --config"], check=True)
+    wait("Link lost", 25)
+    tap("mark-Problem")
+    wait("not yet on the scanner", 5)
+    adb("shell", "am", "force-stop", APP)  # the phone ends the app before the link is back
+    subprocess.run(["docker", "exec", s.name, "pkill", "-CONT", "-f", "mandeye_gateway --config"], check=True)
+    assert len(saved()["marks"]) == 1
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("Recording", 40)
+    s.until("the other mark after the app was opened again", lambda _: len(saved()["marks"]) == 2, 25)
+    tap("Stop")
+    wait("North 1 finished", 20)
+    wait("All files saved, no problems noticed", 25)
+    shot("steps-summary")
+    tap("summary-details")
+    wait("narrow left", 10)
+    shot("steps-details")
+    assert len(saved()["notes_files"]) == 2, saved()["notes_files"]
+    return "both marks and the notes are on the stick"
+
+
+def follow(s):
+    """The phone calculates the way itself; the summary tells how far it went."""
+    tap("Settings")
+    tap("where-phone")
+    wait("Automatic", 5)
+    shot("follow-settings")
+    tap("Scanner")
+    tap("Start")
+    wait("Recording", 10)
+    tap("View")
+    tap("source")
+    t = wait("Following", 40)
+    time.sleep(45)
+    shot("follow-map")
+    walked = max(int(m[1]) for x in texts() if (m := re.search(r"(\d+) m walked", x)))
+    assert walked >= 8, walked
+    tap("Scanner")
+    tap("Stop")
+    wait("Tracking", 25)
+    shot("follow-summary")
+    now = texts()
+    way = next(x for x in now if re.fullmatch(r"(about|at least) \d+ m", x))
+    assert "not lost" in now, now
+    return f"followed after {t} s, {walked} m on the map, in the summary: {way}"
 
 
 def link_loss(s):
@@ -241,7 +314,7 @@ def refused(s):
     wait("Access refused", 30)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, link_loss, locked, alerts, other_tabs, refused)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, follow, link_loss, locked, alerts, other_tabs, refused)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -250,7 +323,11 @@ if __name__ == "__main__":
     READER = reader()
     failed = False
     for name in names:  # one phone, so one after the other
-        s, start = Scanner(f"app-{name.replace('_', '-')}", ctl, DISK_MB=2500), time.time()
+        port, start, more = two_ports(), time.time(), {}
+        if name == "follow":
+            more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
+        s = Scanner(f"app-{name.replace('_', '-')}", ctl, DISK_MB=2500, GATEWAY_PORT=port, **more)
+        s.url = f"http://127.0.0.1:{port}"
         try:
             s.state("recording", 45)  # this scanner starts by itself when switched on
             time.sleep(1)

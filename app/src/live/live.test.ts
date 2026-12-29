@@ -155,7 +155,7 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
 });
 
 test('marks and size of the picture', () => {
-  assert.deepEqual([...markPlaces([[1, -2.5, 0.009], [NaN, 0, 0], [0, Infinity, 0], [1, 2], [999, -999, 1]])], [100, -250, 0, 0, 32000, -32000, 100, 0]);
+  assert.deepEqual([...markPlaces([[1, -2.5, 0.009], [NaN, 0, 0], [0, Infinity, 0], [1, 2], [999, -999, 1], [1, 1, 1, 1]])], [100, -250, 0, 0, 32000, -32000, 100, 0, 100, 100, 100, 255]);
   assert.equal(markPlaces([]).length, 0);
   assert.deepEqual(pictureSize(1080, 1920), [450, 800]);
   assert.deepEqual(pictureSize(1600, 900), [800, 450]);

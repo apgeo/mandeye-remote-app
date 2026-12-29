@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { Book, Page } from '../book.ts';
 import type { ScannerLink } from '../link.ts';
+import { odometry } from '../odometry'; // without extension: odometry.web.ts takes its place in a browser
 import { Button, Card, Row, s, TONE } from '../ui.tsx';
 import { duration, size } from '../view.ts';
-import { verdict } from '../workflow.ts';
+import { followedRows, verdict } from '../workflow.ts';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
 /** After a recording: is it good, or should this part be repeated while we are still here? */
@@ -29,6 +30,7 @@ export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; o
       {!survey.active && <Row name="Duration" value={duration(survey.duration_s)} />}
       <Row name="Saved" value={`${survey.files ?? 0} files, ${size(survey.bytes)}`} />
       <Row name="Marks" value={`${survey.marks.length}${p.page.waiting ? `, ${p.page.waiting} not sent` : ''}`} />
+      {!survey.active && followedRows(odometry()?.recording(survey.id) ?? null, survey).map((r) => <Row key={r.name} {...r} />)}
       <DetailsForm fields={['name', 'note']} value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
       {message && <Text style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <View style={s.buttons}>

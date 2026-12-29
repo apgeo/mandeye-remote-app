@@ -9,7 +9,6 @@ import io
 import os
 import pathlib
 import re
-import socket
 import subprocess
 import sys
 import time
@@ -18,24 +17,12 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
-from trial import TOKEN, Scanner  # noqa: E402
+from trial import TOKEN, Scanner, two_ports  # noqa: E402
 
 SHOTS = pathlib.Path(os.environ.get("SHOTS", "/tmp"))
 BROWSER = os.environ.get("BROWSER", "chromium")
 HOST = "scanner.test" if BROWSER == "chromium" else "127.0.0.1"
 PHONE = {"viewport": {"width": 412, "height": 915}, "device_scale_factor": 2}
-
-
-def two_ports():
-    while True:
-        with socket.socket() as a, socket.socket() as b:
-            a.bind(("127.0.0.1", 0))
-            port = a.getsockname()[1]
-            try:
-                b.bind(("127.0.0.1", port + 1))
-                return port
-            except OSError:
-                pass
 
 
 class WebScanner(Scanner):
@@ -58,9 +45,9 @@ class WebScanner(Scanner):
         return self
 
     def viewers(self):
-        """Open connections to the live view, seen by the scanner"""
-        out = subprocess.run(["docker", "exec", self.name, "ss", "-Htn", "state", "established", "sport", "=", ":8081"], capture_output=True, text=True, check=True).stdout
-        return len(out.splitlines())
+        """Connections to the live view on which something was sent just now, seen by the scanner. A browser also keeps unused ones."""
+        out = subprocess.run(["docker", "exec", self.name, "ss", "-Htni", "state", "established", "sport", "=", ":8081"], capture_output=True, text=True, check=True).stdout
+        return sum(int(ms) < 2000 for ms in re.findall(r"lastsnd:(\d+)", out))
 
     def freeze(self, on=True):
         subprocess.run(["docker", "exec", self.name, "pkill", "-STOP" if on else "-CONT", "-f", "mandeye_gateway --config"], check=True)
@@ -162,6 +149,84 @@ def main_functions(b, s):
     assert TOKEN not in b.page.evaluate("JSON.stringify(localStorage)")
     b.clean()
     return f"{len(s.files())} files"
+
+
+def survey_steps(b, s):
+    """Checks, name, marks (also without a link and from the map), picture, summary, details and the notes on the stick."""
+    b.open()
+    b.see("Safe to switch off", 15, "safe")
+    b.see("Lidar: sends points", 10) if b.id("check-lidar").count() else b.tap("checks")
+    for check in ("program", "lidar", "motion", "disk", "clock"):
+        assert re.search("ready|sends points|arrives|left|right", b.id(f"check-{check}").inner_text()), b.id(f"check-{check}").inner_text()
+    b.id("name").fill("Gang 9")
+    b.tap("more")
+    b.id("project").fill("Höhle")
+    b.id("team").fill("Ana, Ben")
+    b.tap("tab-Settings")
+    b.tap("tab-Scanner")
+    assert b.id("name").input_value() == "Gang 9", "what was typed is lost after a look at another tab"
+    b.shot("steps-before")
+    b.tap("start")
+    b.see("Recording", 10, "state")
+    b.tap("mark-Junction")
+    b.id("mark-text").fill("links eng, 日本")
+    b.see("kept", 5, "last-mark")
+    saved = lambda: s.call("GET", "/v1/surveys")["surveys"][0]  # noqa: E731
+    s.until("mark with its text on the scanner", lambda _: [m["text"] for m in saved()["marks"]] == ["links eng, 日本"], 8)
+    s.freeze()
+    b.see("Link lost", 12, "state")
+    b.tap("mark-Problem")
+    b.see("not yet on the scanner", 5)
+    b.shot("steps-no-link")
+    s.freeze(False)
+    s.until("the other mark after the link is back", lambda _: len(saved()["marks"]) == 2, 25)
+    b.tap("tab-View")
+    b.tap("source")
+    b.see("Following", 25, "live")
+    time.sleep(3)
+    white = picture(b)[0]
+    b.tap("mark")
+    b.tap("mark-Station")
+    b.see("Station", 5, "said")
+    b.tap("take-picture")
+    b.see("icture", 8, "said")
+    time.sleep(1)
+    b.shot("steps-map")
+    assert white > 0.02
+    b.tap("tab-Scanner")
+    b.tap("stop")
+    b.see("Gang 9 finished", 15)
+    b.see("All files saved, no problems noticed", 25, "summary")
+    assert b.id("name").first.input_value() == "Gang 9"
+    b.id("note").first.fill("Seil 20 m\nnochmal bei Trockenheit")
+    b.shot("steps-summary")
+    b.tap("summary-done")
+    b.id("summary").wait_for(state="detached", timeout=8000)
+    assert b.id("name").input_value() == "Gang 10", b.id("name").input_value()
+    b.tap("tab-Surveys")
+    b.page.get_by_role("button", name="Gang 9, details").click()
+    b.see("links eng, 日本", 5)
+    b.id("picture").wait_for(timeout=5000)
+    b.shot("steps-details")
+    with b.page.expect_download(timeout=8000) as got:
+        b.tap("share")
+    text = pathlib.Path(got.value.path()).read_text("utf-8")
+    assert got.value.suggested_filename == "Gang 9.txt" and all(x in text for x in ("Höhle", "Ana, Ben", "Seil 20 m", "links eng, 日本", "Station")), text
+    s.freeze()  # readable without the scanner
+    b.tap("tab-Scanner")
+    b.see("Link lost", 12, "state")
+    b.tap("tab-Surveys")
+    b.see("links eng, 日本", 5)
+    s.freeze(False)
+    survey = saved()
+    assert (survey["name"], survey["project"], survey["team"], len(survey["marks"])) == ("Gang 9", "Höhle", "Ana, Ben", 3), survey
+    assert len(survey["notes_files"]) == 2, survey["notes_files"]
+    for f in survey["notes_files"]:
+        inside = subprocess.run(["docker", "exec", s.name, "sh", "-c", f'cat "$(find /data -path "*{f}")"'], capture_output=True, check=True).stdout.decode("utf-8")
+        assert "links eng, 日本" in inside and "Station" in inside, (f, inside)
+    b.asked = [u for u in b.asked if not u.startswith("blob:")]
+    b.clean(*GONE)
+    return f"{len(survey['marks'])} marks, notes in {', '.join(survey['notes_files'])}"
 
 
 def link_loss(b, s):
@@ -319,7 +384,11 @@ def live_view(b, s):
 
 def map_view(b, s):
     """Map and way, moving the view, a lost graphics memory, a hidden page, a new map."""
-    walked = lambda: int(re.search(r"(\d+) m walked", b.id("live").inner_text())[1])  # noqa: E731
+
+    def walked():
+        b.see(re.compile(r"\d+ m walked"), 20, "live")  # on a busy computer the way can be lost for a moment
+        return int((re.search(r"(\d+) m walked", b.id("live").inner_text()) or [0, -1])[1])
+
     b.open()
     b.see("Ready", 15, "state")
     b.tap("tab-View")
@@ -377,7 +446,7 @@ def map_view(b, s):
     time.sleep(4)
     b.page.evaluate(hide % "visible")
     b.see("Following", 10, "live")
-    assert walked() >= way + 1, (way, walked())
+    s.until("the way went on while hidden", lambda _: walked() >= way + 1, 5)  # the old text stands until the first message
     b.tap("new")
     b.see("Following, 0 m", 20, "live")
     b.tap("source")
@@ -437,7 +506,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):

@@ -19,6 +19,19 @@ sys.path.insert(0, str(HERE.parent / "gateway/tests"))
 from schema import check  # noqa: E402
 
 
+def two_ports():
+    """Two free ports in a row, as gateway and live view need them"""
+    while True:
+        with socket.socket() as a, socket.socket() as b:
+            a.bind(("127.0.0.1", 0))
+            port = a.getsockname()[1]
+            try:
+                b.bind(("127.0.0.1", port + 1))
+                return port
+            except OSError:
+                pass
+
+
 class Scanner:
     def __init__(self, name, ctl, **env):
         self.name = f"mandeye-trial-{name}"

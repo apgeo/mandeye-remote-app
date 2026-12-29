@@ -108,7 +108,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     surface.requestRender()
   }
 
-  /** x, y, z in m, in the map */
+  /** x, y, z in m, in the map, and 1 for a problem */
   fun setMarks(value: List<List<Double>>) {
     renderer.marks = markPlaces(value)
     surface.requestRender()
@@ -132,7 +132,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     val out = ByteBuffer.allocateDirect(good.size * LiveMessage.POINT_BYTES).order(ByteOrder.nativeOrder())
     for (m in good) {
       for (k in 0..2) out.putShort((m[k] * 100).toInt().coerceIn(-32000, 32000).toShort())
-      out.putShort(0)
+      out.putShort(if (m.size > 3 && m[3] > 0) 255 else 0) // red
     }
     out.flip()
     return out
@@ -535,7 +535,7 @@ private class PointRenderer(private val markSize: Float, private val taken: (Byt
         gl_PointSize = fade < -1.5 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0); // below -1: a mark of that size
         float h = clamp((p.z - middle + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
         vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-        color = fade < -1.5 ? vec3(1.0, 0.95, 0.0) : fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+        color = fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
       }"""
     const val FRAGMENT = """
       precision mediump float;

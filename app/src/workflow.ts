@@ -1,4 +1,5 @@
 // The steps of a survey: checks before the start, name, marks, summary, notes. No React here, so it can be checked directly.
+import type { Followed } from './odometryTypes.ts';
 import { ALERT_TEXT, duration, type Mark, minutes, size, type Status, type Survey, type Tone } from './view.ts';
 
 /** Everything here can be changed in the settings, because every cave and every team is different. */
@@ -121,12 +122,27 @@ export function verdict(s: Survey): { text: string; tone: Tone } {
   return { text: 'All files saved, no problems noticed', tone: 'good' };
 }
 
+const EDGE_S = 15; // the calculation needs a few seconds to begin, and is a little behind at the end
+
+/** What the phone's calculation knows about a recording. Says so when it followed only a part. Empty: it never followed. */
+export function followedRows(f: Followed | null, s: Survey): { name: string; value: string; bad?: boolean }[] {
+  if (!f || f.sinceS === null || f.untilS === null) return [];
+  const part = f.sinceS > EDGE_S || f.anew > 0 || (s.duration_s != null && f.untilS < s.duration_s - EDGE_S);
+  const rows = [
+    { name: 'Walked', value: `${part ? 'at least' : 'about'} ${Math.round(f.walkedM)} m` },
+    { name: 'Tracking', value: f.losses ? `lost ${f.losses === 1 ? 'once' : `${f.losses} times`}` : 'not lost', bad: f.losses > 0 },
+  ];
+  if (part) rows.push({ name: 'Followed', value: `${duration(f.sinceS)} to ${duration(f.untilS)}${f.anew ? `, begun again ${f.anew === 1 ? 'once' : `${f.anew} times`}` : ''}`, bad: true });
+  return rows;
+}
+
 export const markLine = (m: Mark) => `${duration(m.at_s)}  ${m.kind}${m.text ? `: ${m.text}` : ''}`;
 
 /** To send to somebody. The gateway writes nearly the same beside the recording, see notes.py. */
-export function notesText(s: Survey): string {
+export function notesText(s: Survey, followed: Followed | null = null): string {
   const facts = [['Project', s.project], ['Team', s.team], ['Started', when(s)], ['Duration', duration(s.duration_s)], ['Size', `${s.files ?? 0} files, ${size(s.bytes)}`],
-    ['Files', s.segments.map((g) => `${g.folder} ${g.first}${g.last === null ? '' : ` to ${g.last}`}`).join(', ')]];
+    ['Files', s.segments.map((g) => `${g.folder} ${g.first}${g.last === null ? '' : ` to ${g.last}`}`).join(', ')],
+    ...followedRows(followed, s).map((r) => [r.name, r.value])];
   const out = [s.name ?? 'Unnamed', ...facts.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`)];
   if (s.note) out.push('', s.note);
   if (s.marks.length) out.push('', 'Marks', ...s.marks.map(markLine));

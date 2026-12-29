@@ -7,9 +7,10 @@ import { DetailsForm, type Drafts, type Filled } from './DetailsForm.tsx';
 
 export type Remembered = { project: string; team: string };
 
-/** Name and circumstances of the next recording. Nothing here is required. */
+/** Name and circumstances of the next recording. Nothing here is required.
+ *  @param after the summary of the last one is above, which has a name too */
 export function StartForm(p: {
-  can: Record<Command, boolean>; busy: boolean; checks: Check[]; suggest: (project: string) => string; remembered: Remembered; drafts: Drafts;
+  after: boolean; can: Record<Command, boolean>; busy: boolean; checks: Check[]; suggest: (project: string) => string; remembered: Remembered; drafts: Drafts;
   onStart: (command: 'start' | 'still', details: Details) => void;
 }) {
   const typed = p.drafts.get('start') ?? {};
@@ -29,6 +30,7 @@ export function StartForm(p: {
   return (
     <>
       <Card>
+        {p.after && <Text style={s.heading}>Next recording</Text>}
         <DetailsForm fields={['name']} value={value} onChange={({ name }) => setTyped({ ...typed, name })} />
         <Pressable testID="more" accessibilityRole="button" accessibilityState={{ expanded: more }} style={{ minHeight: 40, justifyContent: 'center' }} onPress={() => setMore(!more)}>
           <Text style={s.dim}>{more ? 'Less' : about ? `${about}. Change` : 'Add cave, team or a note'}</Text>

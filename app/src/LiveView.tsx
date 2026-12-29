@@ -7,7 +7,7 @@ export type LiveViewProps = {
   /** Every new mapNumber begins a new map. */
   source: 'now' | 'map'; mapNumber: number; pointsPerSecond: number; seconds: number; from: 'behind' | 'top'; onInfo: (info: LiveInfo) => void;
   /** Places in the map, x, y, z in m. Only the map shows them. */
-  marks: number[][];
+  marks: number[][]; // x, y, z in m, and 1 for a problem (red)
   /** Every new value but 0 takes one picture of the view, a JPEG data URL. None comes when none can be made. */
   pictureNumber: number; onPicture: (data: string) => void;
 };

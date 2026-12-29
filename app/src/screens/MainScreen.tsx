@@ -104,7 +104,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
           )}
           {workflow.checklist && status?.state === 'idle' && !!checks.length && <Checklist checks={checks} />}
           {workflow.summary && p.finished && !recording && !p.checking && !done && <Text style={[s.text, m.message]}>The recording that has just ended is not in the scanner's list. Check the USB stick.</Text>}
-          <StartForm drafts={p.drafts} can={view.can} busy={busy} checks={workflow.checklist ? checks : []} remembered={p.remembered} onStart={run}
+          <StartForm after={workflow.summary && !!done} drafts={p.drafts} can={view.can} busy={busy} checks={workflow.checklist ? checks : []} remembered={p.remembered} onStart={run}
             suggest={(project) => (workflow.suggestNames ? nextName(pages.map((x) => x.survey), project) : '')} />
         </>
       )}

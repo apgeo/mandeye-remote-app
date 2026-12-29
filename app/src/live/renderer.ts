@@ -23,7 +23,7 @@ const VERTEX = `
     gl_PointSize = fade < 0.0 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0); // below 0: a mark of that size
     float h = clamp((p.z - middle + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
     vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-    color = fade < 0.0 ? vec3(1.0, 0.95, 0.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+    color = fade < 0.0 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
   }`;
 const FRAGMENT = `
   precision mediump float;
@@ -80,11 +80,11 @@ export function cameraMatrix(turn: number, height: number, distance: number, [x,
   return multiply(new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]), view);
 }
 
-/** Marks as points of the buffers, in cm. A mark with a value that is not a finite number is left out. */
+/** Marks as points of the buffers, in cm; a fourth value of 1 makes it red, for a problem. A mark with a value that is not a finite number is left out. */
 export function markPlaces(marks: number[][]): Int16Array<ArrayBuffer> {
   const good = marks.filter((m) => [0, 1, 2].every((i) => Number.isFinite(m[i])));
   const out = new Int16Array(4 * good.length);
-  good.forEach((m, k) => out.set([0, 1, 2].map((i) => Math.max(-32000, Math.min(32000, Math.trunc(m[i] * 100)))), 4 * k));
+  good.forEach((m, k) => out.set([...[0, 1, 2].map((i) => Math.max(-32000, Math.min(32000, Math.trunc(m[i] * 100)))), m[3] ? 255 : 0], 4 * k));
   return out;
 }
 

@@ -4,8 +4,8 @@ import { Book, memory, newMark, type Storage } from './book.ts';
 import { calls } from './calls.ts';
 import { DemoScanner } from './demo.ts';
 import type { ScannerLink } from './link.ts';
-import type { NewMark, Status, Survey } from './view.ts';
-import { type Check, checklist, checkSummary, kinds, nextName, notesText, readWorkflow, verdict, WORKFLOW } from './workflow.ts';
+import { duration, type NewMark, type Status, type Survey } from './view.ts';
+import { type Check, checklist, checkSummary, followedRows, kinds, nextName, notesText, readWorkflow, verdict, WORKFLOW } from './workflow.ts';
 
 const base = new DemoScanner().status();
 const now = Date.parse(base.system.time!);
@@ -236,4 +236,18 @@ test('marks made before the stored ones are read, and after another scanner was 
   const next = open(storage);
   await next.load();
   assert.equal(next.unsent, 2);
+});
+
+test('what the calculation followed is told honestly', () => {
+  const s = survey({ duration_s: 300 });
+  const f = { survey: s.id, walkedM: 84.4, losses: 0, sinceS: 3, untilS: 298, anew: 0 };
+  const text = (over: object) => followedRows({ ...f, ...over }, s).map((r) => `${r.name} ${r.value}`).join('; ');
+  assert.equal(text({}), 'Walked about 84 m; Tracking not lost');
+  assert.equal(text({ losses: 2 }), 'Walked about 84 m; Tracking lost 2 times');
+  assert.equal(text({ untilS: 100 }), `Walked at least 84 m; Tracking not lost; Followed ${duration(3)} to ${duration(100)}`);
+  assert.match(text({ anew: 1 }), /begun again once$/);
+  assert.equal(text({ sinceS: null, untilS: null }), '');
+  assert.deepEqual(followedRows(null, s), []);
+  assert.match(notesText(s, f), /Walked: about 84 m/);
+  assert.doesNotMatch(notesText(s), /Walked/);
 });

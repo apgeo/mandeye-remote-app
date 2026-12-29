@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Book, Page } from '../book.ts';
 import type { ScannerLink } from '../link.ts';
+import { odometry } from '../odometry'; // like share
 import { share } from '../share'; // without extension: share.web.ts takes its place in a browser
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
 import { duration, type Mark, size } from '../view.ts';
-import { markLine, notesText, problemText, verdict, when } from '../workflow.ts';
+import { followedRows, markLine, notesText, problemText, verdict, when } from '../workflow.ts';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
 /** Everything about one survey. Readable without the scanner; only changing the texts needs it. */
@@ -18,6 +19,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
   const [forget, setForget] = useState(false);
   const can = p.online && here && !!p.link;
   const v = verdict(survey);
+  const followed = survey.active ? null : odometry()?.recording(survey.id) ?? null;
 
   useEffect(() => {
     let open = true;
@@ -51,7 +53,8 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
         <Row name="Duration" value={survey.active ? 'running' : duration(survey.duration_s)} />
         <Row name="Files" value={`${survey.files ?? 0}, ${size(survey.bytes)}`} />
         {survey.segments.map((g) => <Row key={g.folder + g.first} name={g.folder} value={g.last === null ? `from ${g.first}` : `${g.first} to ${g.last}`} />)}
-        {survey.notes_files?.map((f) => <Row key={f} name="Notes file" value={f} />)}
+        {!!survey.notes_files?.length && <Text style={s.dim}>Notes on the stick: {survey.notes_files.join(', ')}</Text>}
+        {followedRows(followed, survey).map((r) => <Row key={r.name} {...r} />)}
       </Card>
       {picture && <Image testID="picture" accessibilityLabel="Picture of the map" source={{ uri: picture }} style={d.picture} resizeMode="contain" />}
 
@@ -98,7 +101,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
       )}
       {!can && <Text style={s.dim}>Name and note can be changed while the scanner with this recording is connected.</Text>}
       {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
-      <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey)).catch((e) => setMessage(String(e?.message ?? e)))} />
+      <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget
         ? <Button testID="forget-yes" tone="bad" label={p.page.waiting ? `Remove, with ${p.page.waiting} marks that are only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); p.onBack(); }} />
         : <Button testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
