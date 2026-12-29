@@ -33,7 +33,7 @@ const char* const DEFAULTS = R"({
   "shown": { "grid_m": 0.08, "points_most": 1500000 },
   "checks": {
     "lost":      { "on": true, "speed_mps": 4, "matched_share": 0.1,
-                   "min_s": 0, "clear_s": 3, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
+                   "min_s": 0, "clear_s": 1, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
     "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12, "grace_s": 3,
                    "min_s": 1, "clear_s": 2, "repeat_s": 30, "show": true, "sound": true, "vibrate": false, "notify": false },
     "direction": { "on": true, "hold": 0.045,
@@ -44,7 +44,7 @@ const char* const DEFAULTS = R"({
                    "min_s": 1.5, "clear_s": 2, "repeat_s": 20, "show": true, "sound": true, "vibrate": false, "notify": false },
     "gap":       { "on": true, "gap_s": 0.3, "missed_packets": 50,
                    "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
-    "clock":     { "on": true, "jump_s": 5,
+    "clock":     { "on": true, "jump_s": 600,
                    "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
     "walls":     { "on": true, "apart_m": 0.1, "apart_most_m": 1.5, "grid_m": 0.2, "not_seen_for_s": 30, "window_s": 6, "votes_least": 60,
                    "cells_most": 300000,
@@ -62,14 +62,29 @@ struct Limits
     const char* name;
     double low, high;
 };
-// Outside these the calculation cannot work, or a phone runs out of memory. Everything else may be 0 to a million.
+// Every number needs an entry (the tests look). Wide enough to try things out; outside, the calculation cannot work, never ends,
+// says nothing or without pause, or the phone runs out of memory.
 const Limits LIMITS[] = {
+    { "version", 1, 1 },
+    // presets
     { "thin_m", 0.01, 1 }, { "grid_near_m", 0.05, 2 }, { "grid_far_m", 0.1, 5 }, { "repetitions", 1, 1000 }, { "good_enough", 1e-12, 1 },
-    { "threads", 1, 16 }, { "time_limit_s", 0.01, 100 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 100000 },
-    { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 }, { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 },
-    { "near_m", 0, 10 }, { "far_m", 1, 130 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 },
-    { "tilt_gain", 0, 10 }, { "points_most", 1000, 1600000 }, { "grid_m", 0.02, 2 }, { "cells_most", 1000, 2000000 },
-    { "linger_s", 0, 7200 }, { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 1, 600 }, { "minutes", 0, 600 }, { "slice_s", 1, 60 }, { "race_s", 0, 600 },
+    // automatic
+    { "load_down", 0.05, 5 }, { "load_up", 0.01, 5 }, { "wait_down_s", 0.5, 600 }, { "wait_up_s", 1, 3600 }, { "wait_up_most_s", 1, 36000 },
+    { "heat_down", 1, 7 }, { "heat_up", 0, 6 },
+    // calculation
+    { "threads", 1, 16 }, { "time_limit_s", 0.01, 10 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 5000 }, { "near_m", 0, 10 }, { "far_m", 1, 130 },
+    { "settle_s", 0, 60 }, { "rest_dps", 0, 100 }, { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 },
+    { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 }, { "bridge_s", 0.05, 5 }, { "new_part_after_s", 0.1, 10 },
+    { "new_part_unmatched_s", 0.1, 60 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 }, { "tilt_gain", 0, 10 },
+    // stream, shown
+    { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 1600000 },
+    // checks
+    { "min_s", 0, 60 }, { "clear_s", 0, 60 }, { "repeat_s", 5, 3600 }, { "speed_mps", 0.5, 50 }, { "matched_share", 0, 1 }, { "off_wall_m", 0.01, 2 },
+    { "grace_s", 0, 60 }, { "hold", 0, 0.34 }, { "turn_dps", 10, 5000 }, { "near_share", 0, 1 }, { "empty_share", 0, 1 }, { "gap_s", 0.02, 60 },
+    { "missed_packets", 1, 65535 }, { "jump_s", 5, 1e9 }, { "apart_m", 0.02, 100 }, { "apart_most_m", 0.1, 10 }, { "not_seen_for_s", 5, 600 },
+    { "window_s", 1, 300 }, { "votes_least", 5, 10000 }, { "cells_most", 1000, 2000000 }, { "apart_share", 0, 1 }, { "behind_s", 0.5, 600 },
+    // trial
+    { "minutes", 0, 600 }, { "race_s", 0, 600 }, { "slice_s", 1, 60 },
 };
 
 [[noreturn]] void wrong(const std::string& where, const std::string& what)
@@ -93,13 +108,12 @@ void merge(nlohmann::json& into, const nlohmann::json& from, const std::string& 
         {
             if (!value.is_number())
                 wrong(here, "must be a number");
-            double low = 0, high = 1e6;
-            for (const Limits& l : LIMITS)
-                if (name == l.name)
-                    low = l.low, high = l.high;
+            const Limits* l = std::find_if(std::begin(LIMITS), std::end(LIMITS), [&](const Limits& one) { return name == one.name; });
+            if (l == std::end(LIMITS))
+                wrong(here, "has no limits in settings.cpp");
             const double v = value.get<double>();
-            if (!(v >= low && v <= high))
-                wrong(here, "must be between " + nlohmann::json(low).dump() + " and " + nlohmann::json(high).dump());
+            if (!(v >= l->low && v <= l->high))
+                wrong(here, "must be between " + nlohmann::json(l->low).dump() + " and " + nlohmann::json(l->high).dump());
             old = value;
         }
         else if (old.type() != value.type())
@@ -139,6 +153,22 @@ Settings::Settings(const std::string& text) : all_(nlohmann::json::parse(DEFAULT
     }
     if (all_["version"] != 1)
         wrong("version", "only 1 is known");
+    const auto less = [&](const char* group, const char* one, const char* other)
+    {
+        const nlohmann::json& g = all_[nlohmann::json::json_pointer(group)];
+        if (!(g[one].get<double>() < g[other].get<double>()))
+        {
+            std::string where = std::string(group).substr(1) + "." + one;
+            std::replace(where.begin(), where.end(), '/', '.');
+            wrong(where, "must be less than " + std::string(other) + ", which is " + g[other].dump());
+        }
+    };
+    less("/calculation", "near_m", "far_m");
+    less("/automatic", "load_up", "load_down");
+    less("/automatic", "heat_up", "heat_down");
+    const nlohmann::json& walls = all_["checks"]["walls"];
+    if (walls["apart_most_m"].get<double>() > 50 * walls["grid_m"].get<double>()) // that many places are looked at for every point
+        wrong("checks.walls.apart_most_m", "must be at most 50 times grid_m, which is " + walls["grid_m"].dump());
     one_of(all_["where"], "where", { "phone", "scanner", "both" });
     std::vector<std::string> names = presets();
     one_of(all_["automatic"]["start"], "automatic.start", names);

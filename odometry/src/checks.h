@@ -89,9 +89,12 @@ private:
     Methods methods_;
     double now_ = 0; // s of data so far; the lidar's clock may jump
     int64_t last_t_ = 0;
-    double gone_ = 0;
+    double gone_ = 0, pointless_ = 0; // s
     Eigen::Vector3d place_ = Eigen::Vector3d::Zero();
-    double lost_until_ = -1, part_since_ = -1e9;
+    double part_since_ = -1e9;
+    bool lost_ = false; // and no new part has a place yet
+    double cause_told_ = -1e9, lost_quiet_until_ = -1; // the gap or the clock that ended the part has been told already
+    bool anew_ = false; // for the text
 };
 
 std::string message(const std::string& kind, double value);

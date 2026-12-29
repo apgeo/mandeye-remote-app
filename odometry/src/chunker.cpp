@@ -6,12 +6,13 @@
 namespace live
 {
 constexpr int64_t LATEST = 10'000'000; // ns, a point after its motion sample; as in HDMapping
+constexpr int64_t HOLE = 500'000'000; // ns without motion data end a chunk
 
 void Chunker::add(const Motion& m)
 {
     if (!motion_.empty() && m.t <= motion_.back().t)
         motion_.clear(), points_.clear(); // the clock was set back
-    if (static_cast<int>(motion_.size()) == samples_)
+    if (static_cast<int>(motion_.size()) == samples_ || (!motion_.empty() && m.t - motion_.back().t > HOLE))
         finish(m.t);
     motion_.push_back(m);
 }

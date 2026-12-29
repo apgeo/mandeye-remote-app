@@ -121,6 +121,45 @@ std::vector<uint8_t> write_chunk(const Chunk& c)
     return out;
 }
 
+std::vector<Chunk> pieces(Chunk chunk, double longest)
+{
+    constexpr int64_t MIXED_UP = 20'000'000; // ns; samples that only arrived in the wrong order
+    std::vector<Chunk> out;
+    std::vector<std::pair<size_t, uint8_t>> place; // of every motion sample: piece and number there
+    for (const Motion& m : chunk.motion)
+    {
+        const int64_t passed = place.empty() ? 0 : m.t - out.back().motion.back().t;
+        if (place.empty() || passed < -MIXED_UP || passed > longest * 1e9)
+            out.emplace_back();
+        if (out.back().motion.empty() || passed > 0)
+            out.back().motion.push_back(m);
+        place.emplace_back(out.size() - 1, static_cast<uint8_t>(out.back().motion.size() - 1));
+    }
+    if (out.size() < 2 && (out.empty() || out[0].motion.size() == chunk.motion.size()))
+    {
+        out.assign(1, std::move(chunk));
+        return out;
+    }
+    for (const Point& p : chunk.points)
+        if (p.sample < place.size())
+        {
+            out[place[p.sample].first].points.push_back(p);
+            out[place[p.sample].first].points.back().sample = place[p.sample].second;
+        }
+    for (size_t i = 0; i < out.size(); i++)
+    {
+        Chunk& c = out[i];
+        // what was counted before thinning is not known per piece
+        const double part = chunk.points.empty() ? static_cast<double>(c.motion.size()) / chunk.motion.size() : static_cast<double>(c.points.size()) / chunk.points.size();
+        c.run = chunk.run, c.number = chunk.number, c.thin = chunk.thin;
+        c.clock_jumped = i == 0 && chunk.clock_jumped, c.missed = i == 0 ? chunk.missed : 0;
+        c.returns = static_cast<uint32_t>(chunk.returns * part), c.empty = static_cast<uint32_t>(chunk.empty * part);
+        for (size_t k = 0; k < c.near.size(); k++)
+            c.near[k] = static_cast<uint16_t>(chunk.near[k] * part);
+    }
+    return out;
+}
+
 void thin(std::vector<Point>& points, float cell)
 {
     if (cell <= 0)

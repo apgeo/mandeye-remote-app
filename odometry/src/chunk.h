@@ -42,6 +42,10 @@ struct Chunk
 Chunk read_chunk(const uint8_t* data, size_t size);
 std::vector<uint8_t> write_chunk(const Chunk& chunk);
 
+//! The pieces of a chunk between holes in its motion data longer than `longest` seconds, or where its clock goes back. Almost
+//! always the chunk itself. Nothing is known about the time in a hole, so a chunk must not be calculated across it.
+std::vector<Chunk> pieces(Chunk chunk, double longest);
+
 //! Keeps one point of every cell.
 void thin(std::vector<Point>& points, float cell);
 } // namespace live
