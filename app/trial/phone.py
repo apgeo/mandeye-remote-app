@@ -74,8 +74,10 @@ def tap(label):
             swipe()
         if i in (23, 26, 29):
             swipe(up=False)
-        for x, y, enabled, *names in screen():
-            if label in names and enabled:
+        now = screen()
+        bar = min((n[1] for n in now if n[3].startswith("tab-")), default=1 << 20) - 80
+        for x, y, enabled, *names in now:
+            if label in names and enabled and (y < bar or names[0].startswith("tab-")):  # not what lies behind the tabs
                 adb("shell", "input", "tap", str(x), str(y))
                 return
         time.sleep(0.25)
@@ -207,6 +209,41 @@ def follow(s):
     return f"followed after {t} s, {walked} m on the map, in the summary: {way}"
 
 
+def stopped(s):
+    """The phone calculates, locked, and its data stops coming: it says so, and says when it goes on. A lost link is told once only."""
+    tap("Settings")
+    tap("where-phone")
+    wait("Automatic", 5)
+    tap("tab-Scanner")
+    tap("Start")
+    wait("Recording", 10)
+    time.sleep(12)
+    adb("shell", "input", "keyevent", "223")
+    live = lambda signal: subprocess.run(["docker", "exec", "-u", "0", s.name, "pkill", signal, "-f", "mandeye_gateway[.]live"], check=True)  # noqa: E731
+    live("-STOP")
+    t = notice("The way is not calculated", 40)
+    live("-CONT")
+    again = notice("it goes on again", 30)
+    adb("shell", "input", "keyevent", "224")
+    adb("shell", "wm", "dismiss-keyguard")
+    shot("stopped-after")
+    gateway = lambda signal: subprocess.run(["docker", "exec", s.name, "pkill", signal, "-f", "mandeye_gateway --config"], check=True)  # noqa: E731
+    gateway("-STOP")
+    live("-STOP")
+    wait("Link lost", 25)
+    time.sleep(20)
+    texts_now = [x for _, _, x in notices()]
+    gateway("-CONT")
+    live("-CONT")
+    wait("Recording", 25)
+    assert not any("The way is not calculated" in x for x in texts_now), texts_now
+    shot("stopped-link-back")
+    time.sleep(4)  # the banners go, and the page moves
+    tap("Stop")
+    wait("Ready", 20)
+    return f"told after {t} s with the phone locked, and {again} s after the data came again"
+
+
 def link_loss(s):
     """Link lost, app closed and opened again, phone locked: the recording is untouched."""
     tap("Start")
@@ -314,7 +351,7 @@ def refused(s):
     wait("Access refused", 30)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, follow, link_loss, locked, alerts, other_tabs, refused)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, follow, stopped, link_loss, locked, alerts, other_tabs, refused)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -324,7 +361,7 @@ if __name__ == "__main__":
     failed = False
     for name in names:  # one phone, so one after the other
         port, start, more = two_ports(), time.time(), {}
-        if name == "follow":
+        if name in ("follow", "stopped"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
         s = Scanner(f"app-{name.replace('_', '-')}", ctl, DISK_MB=2500, GATEWAY_PORT=port, **more)
         s.url = f"http://127.0.0.1:{port}"
