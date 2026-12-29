@@ -7,7 +7,12 @@ to=${1:-$(dirname "$0")/third_party}
 mkdir -p "$to"
 to=$(cd "$to" && pwd)
 # Gradle may prepare several processor types at once.
-while ! mkdir "$to/lock" 2>/dev/null; do sleep 1; done
+tries=0
+while ! mkdir "$to/lock" 2>/dev/null; do
+  tries=$((tries + 1))
+  [ $tries -lt 600 ] || { echo "$to/lock is still there. Remove it if no other build is running."; exit 1; }
+  sleep 1
+done
 trap 'rmdir "$to/lock"' EXIT
 trap 'exit 1' INT TERM
 

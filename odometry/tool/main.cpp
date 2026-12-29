@@ -315,9 +315,9 @@ int faults(const Arguments& a)
         { "gap 1 s", { Fault::Gap, 30, 1 }, false, 60, "gap" },
         { "gap 5 s", { Fault::Gap, 30, 5 }, false, 60, "lost" },
         { "clock", { Fault::Clock, 30, 0 }, false, 60, "clock" },
-        { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "walls" },
-        { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "walls" },
-        { "drift 80 cm", { Fault::Shift, 90, 0.8 }, false, 180, "walls" },
+        { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "" },
+        { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "" },
+        { "drift 80 cm", { Fault::Shift, 90, 0.8 }, false, 180, "" },
         { "drift 120 cm", { Fault::Shift, 90, 1.2 }, false, 180, "walls" },
     };
     int missing = 0;

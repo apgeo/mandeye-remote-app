@@ -6,12 +6,27 @@ plugins {
 group = 'io.github.apgeo.scannerlink'
 version = '1.0.0'
 
+// The way is calculated on 64 bit processors only; on others the app works without it. Same property as React Native's.
+def odometryAbis = ['arm64-v8a', 'x86_64'].findAll {
+  ((findProperty('reactNativeArchitectures') ?: 'arm64-v8a,x86_64') as String).split(',').contains(it)
+} as String[]
+
 android {
   namespace "io.github.apgeo.scannerlink"
   testBuildType "release" // avoids building everything twice
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    if (odometryAbis) {
+      externalNativeBuild { cmake { targets "mandeyeodometry" } }
+      ndk { abiFilters(*odometryAbis) }
+    }
+  }
+  if (odometryAbis) externalNativeBuild {
+    cmake {
+      path file("../../../../odometry/CMakeLists.txt")
+      version "3.22.1"
+    }
   }
 }
 

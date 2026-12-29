@@ -18,3 +18,11 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm test --if-present
       - run: npm run web
+  odometry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: cmake -S odometry -B build/odometry -G Ninja && ninja -C build/odometry
+      - run: build/odometry/odometry-tests
+      - run: build/odometry/mandeye-odometry faults --only "none, straight"

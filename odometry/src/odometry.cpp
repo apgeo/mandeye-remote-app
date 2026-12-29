@@ -9,6 +9,9 @@
 #include <ctime>
 #include <deque>
 #include <malloc.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#endif
 #include <spdlog/spdlog.h>
 #include <tbb/global_control.h>
 
@@ -38,7 +41,13 @@ constexpr double DEGREES = 180.0 / M_PI;
 void keep_memory()
 {
 #ifdef __ANDROID__
-    mallopt(M_DECAY_TIME, 1);
+    // Only since Android 8, so it is looked up. 1: keep freed memory for a second.
+    // -202: keep pieces up to this size too, where the system knows how (Android 12 on). Others ignore it.
+    if (const auto set = reinterpret_cast<int (*)(int, int)>(dlsym(RTLD_DEFAULT, "mallopt")))
+    {
+        set(-100, 1);
+        set(-202, 32 << 20);
+    }
 #else
     mallopt(M_MMAP_THRESHOLD, 32 << 20);
     mallopt(M_TRIM_THRESHOLD, 64 << 20);
@@ -176,8 +185,8 @@ struct Odometry::Inside
     Eigen::Matrix3d turn(const Motion& m)
     {
         const double now = m.t * 1e-9;
-        const FusionVector gyro = { static_cast<float>(m.gyro[0] * DEGREES - gyro_error.x()), static_cast<float>(m.gyro[1] * DEGREES - gyro_error.y()),
-                                    static_cast<float>(m.gyro[2] * DEGREES - gyro_error.z()) };
+        const FusionVector gyro = { { static_cast<float>(m.gyro[0] * DEGREES - gyro_error.x()), static_cast<float>(m.gyro[1] * DEGREES - gyro_error.y()),
+                                    static_cast<float>(m.gyro[2] * DEGREES - gyro_error.z()) } };
         const FusionVector force = { m.force[0], m.force[1], m.force[2] };
         double dt = tilt_begun ? now - last_motion : 1.0 / 200;
         if (dt <= 0 || dt > settings.number("calculation", "new_part_after_s"))

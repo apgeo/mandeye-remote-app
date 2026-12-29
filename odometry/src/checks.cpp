@@ -202,8 +202,8 @@ void Checks::watch(const char* kind, bool bad, double value, const Step& step, s
         w.good_since = -1;
         if (w.since < 0)
             w.since = now_, w.worst = value;
-        // "hold" is the only value of which less is worse
-        w.worst = std::string_view(kind) == "direction" ? std::min(w.worst, value) : std::max(w.worst, value);
+        // of these two less is worse
+        w.worst = std::string_view(kind) == "direction" || std::string_view(kind) == "weak" ? std::min(w.worst, value) : std::max(w.worst, value);
         if (!w.open && now_ - w.since >= w.min - 1e-6)
         {
             w.open = true;

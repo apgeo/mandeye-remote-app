@@ -26,7 +26,7 @@ set(TBB_INSTALL OFF CACHE BOOL "")
 set(TBBMALLOC_BUILD OFF CACHE BOOL "")
 set(TBB_DISABLE_HWLOC_AUTOMATIC_SEARCH ON CACHE BOOL "")
 set(BUILD_SHARED_LIBS OFF)
-add_subdirectory(${PARTY}/oneTBB oneTBB EXCLUDE_FROM_ALL SYSTEM)
+add_subdirectory(${PARTY}/oneTBB oneTBB EXCLUDE_FROM_ALL)
 
 set(STEP1 ${PARTY}/hdmapping/apps/lidar_odometry_step_1)
 add_library(hdmapping_core STATIC

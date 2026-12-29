@@ -46,7 +46,7 @@ const char* const DEFAULTS = R"({
                    "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
     "clock":     { "on": true, "jump_s": 5,
                    "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
-    "walls":     { "on": true, "apart_m": 0.1, "apart_most_m": 0.6, "grid_m": 0.2, "not_seen_for_s": 30, "window_s": 6, "votes_least": 60,
+    "walls":     { "on": true, "apart_m": 0.1, "apart_most_m": 1.5, "grid_m": 0.2, "not_seen_for_s": 30, "window_s": 6, "votes_least": 60,
                    "cells_most": 300000,
                    "min_s": 1, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": false, "notify": false },
     "methods":   { "on": true, "window_s": 15, "apart_m": 0.4, "apart_share": 0.05,
@@ -54,7 +54,7 @@ const char* const DEFAULTS = R"({
     "behind":    { "on": true, "behind_s": 20,
                    "min_s": 2, "clear_s": 5, "repeat_s": 120, "show": true, "sound": false, "vibrate": false, "notify": false }
   },
-  "trial": { "minutes": 30, "paced": "balanced", "slice_s": 15 }
+  "trial": { "minutes": 30, "race_s": 60, "paced": "balanced", "slice_s": 15 }
 })";
 
 struct Limits
@@ -69,7 +69,7 @@ const Limits LIMITS[] = {
     { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 }, { "recent_points", 0, 2000000 },
     { "near_m", 0, 10 }, { "far_m", 1, 130 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 },
     { "tilt_gain", 0, 10 }, { "points_most", 1000, 1600000 }, { "grid_m", 0.02, 2 }, { "cells_most", 1000, 2000000 },
-    { "linger_s", 0, 7200 }, { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 1, 600 }, { "minutes", 0, 600 }, { "slice_s", 1, 60 },
+    { "linger_s", 0, 7200 }, { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 1, 600 }, { "minutes", 0, 600 }, { "slice_s", 1, 60 }, { "race_s", 0, 600 },
 };
 
 [[noreturn]] void wrong(const std::string& where, const std::string& what)
