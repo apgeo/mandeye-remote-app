@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -207,13 +208,18 @@ class OdometryTest {
     kept.add(mine, message("MPX1"))
     kept.add(mine, message("MPP1", 1))
     assertEquals(listOf("MPX1", "MPP1"), listOf(reader.next(0)!!, reader.next(0)!!).map { Messages.kind(it) })
+    val map = reader.map
     val then = kept.replace(mine, message("MPX1") + message("MPP1", 2))
     kept.add(mine, message("MPP1", 3)) // of the old one
     kept.add(then, message("MPP1", 4))
     assertArrayEquals(message("MPX1") + message("MPP1", 2), reader.next(0))
     assertArrayEquals(message("MPP1", 4), reader.next(0))
     assertNull(reader.next(1))
+    assertEquals("the view stays where it is", map, reader.map)
     assertEquals("ended meanwhile", mine, kept.replace(mine, message("MPX1")))
+    kept.add(kept.clear(), message("MPX1"))
+    reader.next(0)
+    assertNotEquals("a new one", map, reader.map)
   }
 
   @Test fun `a map that became too large is kept without the points it gave up`() {

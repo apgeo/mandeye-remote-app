@@ -4,6 +4,7 @@ import { newMark } from '../book.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { LiveView } from '../LiveView'; // without extension: LiveView.web.tsx takes its place in a browser
 import { odometry } from '../odometry'; // without extension: odometry.web.ts takes its place in a browser
+import { useLoop, useMoved } from '../LoopPanel.tsx';
 import { ProblemList, useProblems } from '../OdometryMessages.tsx';
 import type { Drawn } from '../live/measuring.ts';
 import { mapBegan } from '../odometryTypes.ts';
@@ -30,13 +31,15 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const limits = useViewLimits();
   const since = mapBegan(p.mapSince, odometry()?.state()); // asked with every "onInfo", so twice a second
   const problems = useProblems().filter((e) => Date.parse(e.time) >= since); // an earlier map has other places
-  const distances = useDistances(since, info.map, source === 'map');
+  const { recording } = p;
+  // Places of an earlier map would be shown in the wrong spot.
+  const marks = !recording ? [] : p.book.marks(recording.page).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= since).map((m) => ({ time: m.phone_time!, place: m.place! }));
+  const found = problems.flatMap((e) => (e.x === null || e.y === null || e.z === null ? [] : [{ time: e.time, place: [e.x, e.y, e.z] }]));
+  const places = useMoved([...marks, ...found]).map((place, i) => (i < marks.length ? place : [...place, 1]));
+  const distances = useDistances(`${since} ${useLoop()?.changes ?? 0}`, info.map, source === 'map');
   if (!p.possible) return <View style={v.empty}><Text style={s.text}>The view of the lidar needs a real scanner.</Text></View>;
   const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
-  const { recording } = p;
-  // Places of an earlier map would be shown in the wrong spot.
-  const marks = !recording ? [] : p.book.marks(recording.page).filter((m) => m.place && Date.parse(m.phone_time ?? '') >= since).map((m) => m.place!);
   const mark = (kind: string) => {
     const made = newMark(kind, recording!.at(), source === 'map' && info.state === 'live' && info.tracking === 1 ? info.place ?? null : null);
     p.onMark(made.id, made.mark);
@@ -52,7 +55,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
       <Text testID="live" accessibilityLiveRegion="polite" style={[s.text, v.hint, source === 'map' && { backgroundColor: TONE[hint.tone].back, color: TONE[hint.tone].text }]}>{hint.text}</Text>
       <View style={v.all}>
         <LiveView source={source} mapNumber={mapNumber} pointsPerSecond={40000} seconds={1} from={from} onInfo={setInfo}
-          marks={[...marks, ...problems.flatMap((e) => (e.x === null || e.y === null || e.z === null ? [] : [[e.x, e.y, e.z, 1]]))]} pictureNumber={pictureNumber} onPicture={keep}
+          marks={places} pictureNumber={pictureNumber} onPicture={keep}
           limits={limits} onDrawn={setDrawn} measuring={distances.on} measured={distances.places} onPick={distances.pick} followNumber={followNumber} />
         {source === 'map' && <ViewNotes drawn={drawn} onFollow={() => setFollowNumber(followNumber + 1)} />}
       </View>

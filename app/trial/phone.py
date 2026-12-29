@@ -1,6 +1,6 @@
 """The real app on an Android emulator, against gateway, real controller and simulated lidar.
 
-usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb  SERIAL=emulator-5594  SHOTS=folder  REPLAY=cave.replay
+usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb  SERIAL=emulator-5594  SHOTS=folder  REPLAY=cave.replay (beside it ring.replay)
 Shows what a person would see: it reads the screen and the notifications, and taps buttons by their label.
 """
 import io
@@ -209,6 +209,59 @@ def follow(s):
     way = next(x for x in now if re.fullmatch(r"(about|at least) \d+ m", x))
     assert "not lost" in now, now
     return f"followed after {t} s, {walked} m on the map, in the summary: {way}"
+
+
+def laps(s):
+    """In a cave that is a ring the phone notices that it was here before, and the next recording goes on in the map of the first."""
+    tap("Settings")
+    tap("where-phone")
+    wait("Automatic", 5)
+    tap("tab-Scanner")
+    tap("Start")
+    wait("Recording", 10)
+    tap("tab-View")
+    tap("source")
+    wait("Following", 40)
+    time.sleep(20)
+    tap("loop-open")
+    tap("loop-check")  # too early: nothing was here before
+    wait("No earlier part of the way is near", 20)
+    shot("laps-too-early")
+    t = noticed("odometry-loop", 110)
+    shot("laps-closed")
+    time.sleep(12)
+    tap("tab-Scanner")
+    tap("Stop")
+    wait("Ready", 60)
+    time.sleep(6)  # the map is kept when all of the data is calculated
+    tap("earlier")
+    time.sleep(1)
+    kept = [n[3] for n in screen() if n[3].startswith("earlier-")]
+    assert len(kept) == 1, kept
+    tap(kept[0])
+    wait("Goes on in the map of", 5)
+    shot("laps-earlier")
+    tap("Start")
+    wait("Recording", 10)
+    tap("tab-View")
+    if "Show map" in texts():
+        tap("source")
+    again = wait("Grey: the earlier map.", 90)
+    time.sleep(5)
+    shot("laps-grey")
+    tap("tab-Scanner")
+    tap("Stop")
+    wait("Ready", 60)
+    return f"loop told {t} s after the first check, earlier map recognised after {again} s"
+
+
+def noticed(name, limit):
+    start = time.time()
+    while time.time() - start < limit:
+        if any(n[3] == name for n in screen()):
+            return round(time.time() - start, 1)
+        time.sleep(0.3)
+    raise AssertionError(f"no {name} after {limit} s; screen: {texts()}")
 
 
 def stopped(s):
@@ -583,7 +636,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -595,6 +648,8 @@ if __name__ == "__main__":
         port, start, more = two_ports(), time.time(), {}
         if name in ("follow", "stopped", "measuring"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
+        if name == "laps":  # make_replay.py ring
+            more = {"LIVE_PORT": port + 1, "REPLAY": str(pathlib.Path(os.environ["REPLAY"]).with_name("ring.replay"))}
         if name == "copy_files":
             more = {"COPY_MB_PER_S": 1.0}
         s = Scanner(f"app-{name.replace('_', '-')}", ctl, DISK_MB=2500, GATEWAY_PORT=port, **more)

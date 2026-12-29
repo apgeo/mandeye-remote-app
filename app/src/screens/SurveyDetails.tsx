@@ -105,7 +105,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
       {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget
-        ? <Button testID="forget-yes" tone="bad" label={p.page.waiting ? `Remove, with ${p.page.waiting} marks that are only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); p.onBack(); }} />
+        ? <Button testID="forget-yes" tone="bad" label={p.page.waiting ? `Remove, with ${p.page.waiting} marks that are only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); odometry()?.forgetMap(survey.id); p.onBack(); }} />
         : <Button testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
     </>
   );

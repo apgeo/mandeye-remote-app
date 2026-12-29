@@ -105,7 +105,7 @@ class Tiles(most: Int) {
       fit()
     }
 
-  /** Points as sent, counted from this place in cm. */
+  /** Points as sent, counted from this place in cm. Those of an earlier map (last byte 1) become dark, see the shader in LiveView.kt. */
   fun add(points: ByteBuffer, place: IntArray = IntArray(3)) {
     val p = points.duplicate().order(ByteOrder.LITTLE_ENDIAN)
     val below = 256 shr step
@@ -123,7 +123,7 @@ class Tiles(most: Int) {
         tile = all.getOrPut(key) { Tile(intArrayOf(a * Tile.TILE, b * Tile.TILE, c * Tile.TILE)) }
         last = key
       }
-      tile.add(x - tile.corner[0], y - tile.corner[1], z - tile.corner[2], p.get(i + 6).toInt() and 255, r)
+      tile.add(x - tile.corner[0], y - tile.corner[1], z - tile.corner[2], if (p.get(i + 7).toInt() == 1) 0 else p.get(i + 6).toInt() and 255, r)
       count++
     }
     fit()

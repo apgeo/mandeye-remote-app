@@ -292,7 +292,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
           val bytes = java.io.ByteArrayInputStream(block)
           val input = DataInputStream(bytes)
           while (bytes.available() > 0) {
-            val message = MapMessage.read(input)
+            val message = MapMessage.read(input).let { if (it is MapMessage.New) MapMessage.New(reader.map.toLong()) else it }
             renderer.add(message)
             last = if (message is MapMessage.Pose) message else if (message is MapMessage.New) null else last
           }
@@ -652,6 +652,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
     GLES20.glUniformMatrix4fv(level, 1, false, if (map) still else this.level, 0)
     GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "middle"), center[2])
     GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "stretch"), maxOf(1f, distance / 20))
+    GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "old"), if (map) 1f else 0f) // dark points are of an earlier map: grey
     val larger = GLES20.glGetUniformLocation(program, "larger")
     val fromCorner = GLES20.glGetUniformLocation(program, "corner")
     GLES20.glUniform1f(larger, 1f)
@@ -715,7 +716,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
     const val VERTEX = """
       uniform mat4 camera, level;
       uniform vec3 corner; // of the cube, in cm
-      uniform float fade, middle, stretch, larger;
+      uniform float fade, middle, stretch, larger, old;
       attribute vec3 place;
       attribute float bright;
       varying vec3 color;
@@ -725,7 +726,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
         gl_PointSize = fade < -1.5 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0) * larger; // below -1: a mark of that size
         float h = clamp(((p.z - middle) / stretch + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner, more from far away
         vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-        color = fade < 0.0 && bright > 1.5 ? vec3(1.0, 0.35, 0.95) : fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+        color = fade < 0.0 && bright > 1.5 ? vec3(1.0, 0.35, 0.95) : fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : old > 0.5 && bright < 0.5 ? vec3(0.62, 0.56, 0.68) * (0.6 + 0.4 * h) * fade : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
       }"""
     const val FRAGMENT = """
       precision mediump float;

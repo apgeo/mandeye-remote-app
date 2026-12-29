@@ -30,7 +30,7 @@ object Messages {
   /** The last "MPS1" in a block: the map has only one in 2 to the power of this of its points left. 0: none in it */
   fun step(block: ByteArray) = heads(block).lastOrNull { block[it + 2] == 'S'.code.toByte() && number(block, it + 4) == 4 }?.let { number(block, it + 8) } ?: 0
 
-  /** A block without the points that the map no longer has, as the views do it; `rank` in odometry/src/shown.cpp */
+  /** A block without the points that the map no longer has, as the views do it */
   fun thin(block: ByteArray, step: Int): ByteArray {
     val out = ByteBuffer.wrap(ByteArray(block.size)).order(ByteOrder.LITTLE_ENDIAN)
     val b = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN)
@@ -41,10 +41,8 @@ object Messages {
       val begun = out.position()
       out.put(block, at, first - at)
       for (p in first..end - 8 step 8) {
-        fun cell(k: Int) = (b.getShort(p + 2 * k) + if (far) b.getInt(at + 8 + 4 * k) else 0) shr 3
-        var h = cell(0) * 73856093 xor cell(1) * 19349669 xor cell(2) * 83492791
-        h = (h xor (h ushr 15)) * 0x2c1b3c6d
-        if ((h xor (h ushr 12)) and 255 < (256 shr step)) out.putLong(b.getLong(p))
+        fun at(k: Int) = b.getShort(p + 2 * k) + if (far) b.getInt(at + 8 + 4 * k) else 0
+        if (rank(at(0), at(1), at(2)) < 256 shr step) out.putLong(b.getLong(p))
       }
       out.putInt(begun + 4, out.position() - begun - 8)
     }
@@ -143,9 +141,15 @@ class Kept {
   private val blocks = ArrayList<ByteArray>()
   var number = 0
     private set
+  private var map = 0
 
   /** @return what [add] needs from now on, so that a calculation that is just ending adds nothing more */
   @Synchronized fun clear(): Int {
+    map++
+    return empty()
+  }
+
+  private fun empty(): Int {
     blocks.clear()
     number++
     (this as Object).notifyAll()
@@ -160,10 +164,10 @@ class Kept {
     (this as Object).notifyAll()
   }
 
-  /** Like [add] for a block that contains everything so far anew. @return see [clear] */
+  /** Like [add] for a block that contains everything so far anew, of the same map. @return see [clear] */
   @Synchronized fun replace(to: Int, block: ByteArray): Int {
     if (to != number) return to
-    clear()
+    empty()
     add(number, block)
     return number
   }
@@ -171,6 +175,9 @@ class Kept {
   inner class Reader {
     private var at = 0
     private var of = -1
+    /** Which map the last block is of. It stays the same when all of the map is sent anew. */
+    var map = 0
+      private set
 
     /** @return the next block, or null after `waitMs` without one */
     fun next(waitMs: Long): ByteArray? = synchronized(this@Kept) {
@@ -179,6 +186,7 @@ class Kept {
         of = number
         at = 0
       }
+      map = this@Kept.map
       blocks.getOrNull(at)?.also { at++ }
     }
   }

@@ -5,7 +5,7 @@ import { distance, type Loop } from './odometryTypes.ts';
 import { Button, s } from './ui.tsx';
 
 /** What the calculation knows about places that were mapped twice; null while the phone calculates nothing. */
-function useLoop(): Loop | null {
+export function useLoop(): Loop | null {
   const [loop, setLoop] = useState<Loop | null>(null);
   useEffect(() => {
     const look = () => {

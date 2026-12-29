@@ -524,10 +524,12 @@ int main(int n, char** v)
             return play(a);
         if (a.command == "pairs" && !a.files.empty())
             return pairs(a.files, Settings(a.settings.dump()), option(a, "table"), static_cast<int>(number(a, "jobs", 4)), static_cast<int>(number(a, "every", 1)));
+        nlohmann::json waits = a.settings; // for commands whose places come faster than while walking
+        waits["loops"]["beside"] = false;
         if (a.command == "again" && !a.files.empty())
-            return again(a.files, Settings(a.settings.dump()), static_cast<int>(number(a, "every", 3)));
+            return again(a.files, Settings(waits.dump()), static_cast<int>(number(a, "every", 3)));
         if (a.command == "drift" && !a.file.empty())
-            return drift(a.file, Settings(a.settings.dump()), number(a, "turn", 0), number(a, "up", 0), number(a, "wave", 0));
+            return drift(a.file, Settings(waits.dump()), number(a, "turn", 0), number(a, "up", 0), number(a, "wave", 0));
         if (a.command == "speed")
             return speed(a);
         if (a.command == "faults")

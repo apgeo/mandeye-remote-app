@@ -5,10 +5,10 @@ import { Button, color, s } from '../ui.tsx';
 
 /**
  * Places tapped in the map, and what can be done with them.
- * @param since when the map began, for this phone  @param map its number, if the scanner tells: not while there is no link
+ * @param since changes when a new map begins or all of it is moved  @param map its number, if the scanner tells: not while there is no link
  * @param possible only the map can be measured
  */
-export function useDistances(since: number, map: number | undefined, possible: boolean) {
+export function useDistances(since: string, map: number | undefined, possible: boolean) {
   const [on, setOn] = useState(false);
   const [picked, setPicked] = useState<Picked[]>([]);
   const [missed, setMissed] = useState(false);

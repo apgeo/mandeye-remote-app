@@ -1,10 +1,14 @@
 """Prepare a file that livox_sim.py --replay plays through the real Livox driver.
 
 usage: make_replay.py cave OUT.replay [--seconds 60] [--points-per-second 100000]
+       make_replay.py ring OUT.replay [--seconds 60] [--points-per-second 100000] [--visit N]
        make_replay.py recording OUT.replay FOLDER [--first N] [--files N] [--lidar ID]
 
 cave:       an invented cave passage, walked through at 0.7 m/s; the true path is written to OUT.truth.csv
             (t, x, y, z, qx, qy, qz, qw), so that a calculated trajectory can be compared with it.
+ring:       an invented passage of 40 m that comes back to its beginning, one lap with 5 s of rest. Played again and again it
+            is a walk in laps without a jump: for the check at a closed loop, and for going on in an earlier map. Another
+            --visit has other noise, sways differently, keeps to another side and looks another way: the same cave on another day.
 recording:  lidar*.laz and imu*.csv of a MANDEYE recording. Such files stay on the owner's machines. Prints only counts.
 
 File: records of  <Q time_ns><B kind: 0 motion, 1 points><H bytes>  and the payload of a Livox data packet.
@@ -48,8 +52,37 @@ def path(t):
     return p, Rotation.from_euler("ZYX", np.stack([yaw, pitch, roll], -1))
 
 
-def cave(out, seconds, rate):
-    rng = np.random.default_rng(360)
+RING, REST, RAMP = 40.0, 5.0, 1.5
+
+
+def ring_clearance(p, _):
+    x, y, z = p
+    radius = RING / 2 / np.pi
+    phi, side = np.arctan2(x, radius - y), radius - np.hypot(x, y - radius)
+    up = z - 0.4 * np.sin(3 * phi)
+    a, r = np.arctan2(up, side), np.hypot(up, side)
+    return 1.7 + 0.3 * np.sin(8 * phi) + 0.25 * np.sin(3 * a + 5 * phi) + 0.1 * np.sin(7 * a - 13 * phi) + 0.04 * np.sin(23 * a + 57 * phi) - r
+
+
+def ring_path(t, seconds, visit=0):
+    from scipy.spatial.transform import Rotation
+    walk = seconds - REST
+    w = np.clip(t % seconds - REST, 0, walk)
+    edge = np.minimum(np.minimum(w, walk - w), RAMP)  # speed and swaying begin and end softly
+    gain = 0.5 - 0.5 * np.cos(np.pi * edge / RAMP)
+    near = edge / 2 - RAMP / 2 / np.pi * np.sin(np.pi * edge / RAMP)
+    gone = np.where(w < RAMP, near, np.where(w > walk - RAMP, walk - RAMP - near, w - RAMP / 2)) / (walk - RAMP)
+    phi, radius = 2 * np.pi * gone, RING / 2 / np.pi
+    aside, other = 0.35 * np.sin(2.4 * visit), 0.9 + 0.13 * np.cos(2 * visit)
+    inside = radius + aside + 0.05 * gain * np.sin(2 * np.pi * other * w)
+    p = np.stack([inside * np.sin(phi), radius - inside * np.cos(phi), 0.4 * np.sin(3 * phi) - 0.2 - 0.1 * abs(aside) + 0.03 * gain * np.sin(2 * np.pi * 2 * other * w)])
+    yaw = phi + gain * (0.9 * np.sin(2.1 * visit) + 0.25 * np.sin(0.7 * w + visit))
+    pitch, roll = 0.1 + gain * 0.12 * np.sin(1.1 * w), gain * 0.1 * np.sin(0.8 * w + 1)
+    return p, Rotation.from_euler("ZYX", np.stack([yaw, pitch, roll], -1))
+
+
+def cave(out, seconds, rate, path=path, clearance=clearance, seed=360):
+    rng = np.random.default_rng(seed)
     n = int(seconds * rate) // PER_PACKET * PER_PACKET
     t = np.arange(n) / rate
     length = 0.7 * seconds + 6
@@ -162,10 +195,11 @@ def write(out, t, points, ti, imu):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("kind", choices=("cave", "recording"))
+    p.add_argument("kind", choices=("cave", "ring", "recording"))
     p.add_argument("out", type=pathlib.Path)
     p.add_argument("folder", type=pathlib.Path, nargs="?")
     p.add_argument("--seconds", type=float, default=60)
+    p.add_argument("--visit", type=int, default=0, help="of the ring")
     p.add_argument("--points-per-second", type=int, default=100_000)
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--files", type=int, default=24)
@@ -173,5 +207,7 @@ if __name__ == "__main__":
     a = p.parse_args()
     if a.kind == "cave":
         cave(a.out, a.seconds, a.points_per_second)
+    elif a.kind == "ring":
+        cave(a.out, a.seconds, a.points_per_second, lambda t: ring_path(t, a.seconds, a.visit), ring_clearance, 360 + a.visit)
     else:
         recording(a.out, a.folder, a.first, a.files, a.lidar)

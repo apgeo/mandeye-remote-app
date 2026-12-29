@@ -43,11 +43,13 @@ export function EarlierMap() {
   );
 }
 
-/** During a recording, until it is decided: is this the earlier map? The answer itself comes as a message. */
+/** During a recording: is this the earlier map? The answer itself comes as a message. */
 export function EarlierLine() {
   const state = useCalculation();
   const loop = state?.numbers.loop;
-  if (state?.state !== 'live' || state.recording_s === null || loop?.earlier !== 'looking') return null;
+  if (state?.state !== 'live' || state.recording_s === null) return null;
+  if (loop?.earlier === 'found') return <Text testID="earlier-line" style={v.text}>Grey: the earlier map.</Text>;
+  if (loop?.earlier !== 'looking') return null;
   return <Text testID="earlier-line" style={v.text}>{loop.said}</Text>;
 }
 
