@@ -1,0 +1,173 @@
+#include "settings.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace live
+{
+namespace
+{
+// First guesses, made with the invented cave. Names ending in _m, _s, _mps, _dps carry their unit. "share" is 0 to 1.
+const char* const DEFAULTS = R"({
+  "version": 1,
+  "where": "scanner",
+  "quality": "automatic",
+  "presets": {
+    "precise":  { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 30, "good_enough": 1e-5 },
+    "balanced": { "thin_m": 0.10, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 },
+    "fast":     { "thin_m": 0.20, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 }
+  },
+  "automatic": {
+    "start": "balanced", "best": "precise",
+    "behind_s": 3, "load_down": 0.8, "load_up": 0.35, "wait_down_s": 5, "wait_up_s": 60, "wait_up_most_s": 900,
+    "heat_down": 3, "heat_up": 1
+  },
+  "calculation": {
+    "threads": 1, "time_limit_s": 0.25, "samples_per_chunk": 20, "points_least": 100, "near_m": 0.3, "far_m": 70,
+    "settle_s": 3, "rest_dps": 3, "correct_gyro": true,
+    "map_radius_m": 40, "map_cells_most": 400000, "map_clean_every_m": 5, "recent_points": 1000000, "recent_grid_m": 0.05,
+    "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
+    "move_sigma_m": 0.0005, "turn_sigma_deg": 0.01, "damping": 10, "tilt_gain": 0.5
+  },
+  "stream": { "retry_s": 1.5, "silent_s": 6, "waiting_most_s": 130, "linger_s": 120 },
+  "shown": { "grid_m": 0.08, "points_most": 1500000 },
+  "checks": {
+    "lost":      { "on": true, "speed_mps": 4, "matched_share": 0.1,
+                   "min_s": 0, "clear_s": 3, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
+    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12, "grace_s": 3,
+                   "min_s": 1, "clear_s": 2, "repeat_s": 30, "show": true, "sound": true, "vibrate": false, "notify": false },
+    "direction": { "on": true, "hold": 0.045,
+                   "min_s": 1.5, "clear_s": 2, "repeat_s": 60, "show": true, "sound": false, "vibrate": false, "notify": false },
+    "turn":      { "on": true, "turn_dps": 120,
+                   "min_s": 0.3, "clear_s": 2, "repeat_s": 20, "show": true, "sound": true, "vibrate": false, "notify": false },
+    "covered":   { "on": true, "near_m": 0.3, "near_share": 0.5, "empty_share": 0.85,
+                   "min_s": 1.5, "clear_s": 2, "repeat_s": 20, "show": true, "sound": true, "vibrate": false, "notify": false },
+    "gap":       { "on": true, "gap_s": 0.3, "missed_packets": 50,
+                   "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
+    "clock":     { "on": true, "jump_s": 5,
+                   "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
+    "walls":     { "on": true, "apart_m": 0.1, "apart_most_m": 1.5, "grid_m": 0.2, "not_seen_for_s": 30, "window_s": 6, "votes_least": 60,
+                   "cells_most": 300000,
+                   "min_s": 1, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": false, "notify": false },
+    "methods":   { "on": true, "window_s": 15, "apart_m": 0.4, "apart_share": 0.05,
+                   "min_s": 2, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": false, "notify": false },
+    "behind":    { "on": true, "behind_s": 20,
+                   "min_s": 2, "clear_s": 5, "repeat_s": 120, "show": true, "sound": false, "vibrate": false, "notify": false }
+  },
+  "trial": { "minutes": 30, "race_s": 60, "paced": "balanced", "slice_s": 15 }
+})";
+
+struct Limits
+{
+    const char* name;
+    double low, high;
+};
+// Outside these the calculation cannot work, or a phone runs out of memory. Everything else may be 0 to a million.
+const Limits LIMITS[] = {
+    { "thin_m", 0.01, 1 }, { "grid_near_m", 0.05, 2 }, { "grid_far_m", 0.1, 5 }, { "repetitions", 1, 1000 }, { "good_enough", 1e-12, 1 },
+    { "threads", 1, 16 }, { "time_limit_s", 0.01, 100 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 100000 },
+    { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 }, { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 },
+    { "near_m", 0, 10 }, { "far_m", 1, 130 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 },
+    { "tilt_gain", 0, 10 }, { "points_most", 1000, 1600000 }, { "grid_m", 0.02, 2 }, { "cells_most", 1000, 2000000 },
+    { "linger_s", 0, 7200 }, { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 1, 600 }, { "minutes", 0, 600 }, { "slice_s", 1, 60 }, { "race_s", 0, 600 },
+};
+
+[[noreturn]] void wrong(const std::string& where, const std::string& what)
+{
+    throw std::runtime_error(where + ": " + what);
+}
+
+void merge(nlohmann::json& into, const nlohmann::json& from, const std::string& where)
+{
+    if (!from.is_object())
+        wrong(where.empty() ? "settings" : where, "must be a group in { }");
+    for (const auto& [name, value] : from.items())
+    {
+        const std::string here = where.empty() ? name : where + "." + name;
+        if (!into.contains(name))
+            wrong(here, "is not known");
+        nlohmann::json& old = into[name];
+        if (old.is_object())
+            merge(old, value, here);
+        else if (old.is_number())
+        {
+            if (!value.is_number())
+                wrong(here, "must be a number");
+            double low = 0, high = 1e6;
+            for (const Limits& l : LIMITS)
+                if (name == l.name)
+                    low = l.low, high = l.high;
+            const double v = value.get<double>();
+            if (!(v >= low && v <= high))
+                wrong(here, "must be between " + nlohmann::json(low).dump() + " and " + nlohmann::json(high).dump());
+            old = value;
+        }
+        else if (old.type() != value.type())
+            wrong(here, old.is_boolean() ? "must be true or false" : "must be a text");
+        else
+            old = value;
+    }
+}
+
+void one_of(const nlohmann::json& value, const std::string& where, const std::vector<std::string>& allowed)
+{
+    std::string list;
+    for (const std::string& a : allowed)
+    {
+        if (value == a)
+            return;
+        list += (list.empty() ? "" : ", ") + a;
+    }
+    wrong(where, "must be one of " + list);
+}
+} // namespace
+
+const std::vector<std::string>& Settings::presets()
+{
+    static const std::vector<std::string> names{ "precise", "balanced", "fast" };
+    return names;
+}
+
+Settings::Settings(const std::string& text) : all_(nlohmann::json::parse(DEFAULTS))
+{
+    if (!text.empty())
+    {
+        const nlohmann::json given = nlohmann::json::parse(text, nullptr, false);
+        if (given.is_discarded())
+            wrong("settings", "this is not JSON. Check commas and brackets");
+        merge(all_, given, "");
+    }
+    if (all_["version"] != 1)
+        wrong("version", "only 1 is known");
+    one_of(all_["where"], "where", { "phone", "scanner", "both" });
+    std::vector<std::string> names = presets();
+    one_of(all_["automatic"]["start"], "automatic.start", names);
+    one_of(all_["automatic"]["best"], "automatic.best", names);
+    names.push_back("automatic");
+    one_of(all_["quality"], "quality", names);
+    one_of(all_["trial"]["paced"], "trial.paced", names);
+}
+
+Preset Settings::preset(const std::string& name) const
+{
+    const auto& p = all_.at("presets").at(name);
+    return { p.at("thin_m"), p.at("grid_near_m"), p.at("grid_far_m"), static_cast<int>(p.at("repetitions").get<double>()), p.at("good_enough") };
+}
+
+double Settings::finest_thinning() const
+{
+    if (text("quality") != "automatic")
+        return preset(text("quality")).thin_m;
+    double finest = 1;
+    const auto& names = presets();
+    for (auto it = std::find(names.begin(), names.end(), all_["automatic"]["best"].get<std::string>()); it != names.end(); ++it)
+        finest = std::min(finest, preset(*it).thin_m);
+    return finest;
+}
+
+std::string Settings::first_preset() const
+{
+    const std::string quality = text("quality");
+    return quality == "automatic" ? all_["automatic"]["start"].get<std::string>() : quality;
+}
+} // namespace live

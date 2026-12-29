@@ -1,0 +1,87 @@
+package io.github.apgeo.scannerlink
+
+import java.io.DataInputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Reading the endless answers of the live service; `mandeye_gateway/chunks.py` describes the format. Has no Android parts. */
+object Messages {
+  private const val MAX_BYTES = 4_000_000
+
+  /** One message with its head, whatever its kind. */
+  fun read(input: DataInputStream): ByteArray {
+    val head = ByteArray(8)
+    input.readFully(head)
+    val size = number(head, 4)
+    if (size !in 0..MAX_BYTES) throw IOException("Wrong size: $size")
+    val all = head.copyOf(8 + size)
+    input.readFully(all, 8, size)
+    return all
+  }
+
+  fun kind(message: ByteArray) = String(message, 0, 4, Charsets.US_ASCII)
+  fun number(message: ByteArray, at: Int) = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN).getInt(at)
+}
+
+/** Knows where to go on after a lost link, so that a WiFi gap leaves no gap in the way. */
+class ChunkPlace {
+  private var run = 0
+  private var next = -1L
+
+  fun path(thin: Double, samples: Int) = "/v1/chunks?thin=$thin&samples=$samples" + if (next < 0) "" else "&run=${run.toUInt()}&from=$next"
+
+  /** @return whether to use the message: false for one that was there before, or of a kind not known here */
+  fun accept(message: ByteArray): Boolean = when (Messages.kind(message)) {
+    "MLC1" -> take(Messages.number(message, 8), Messages.number(message, 12).toUInt().toLong(), 0)
+    "MLG1" -> take(Messages.number(message, 8), Messages.number(message, 16).toUInt().toLong(), 1)
+    else -> false
+  }
+
+  private fun take(newRun: Int, number: Long, gone: Int): Boolean {
+    if (newRun == run && number < next) return false
+    if (gone == 1 && next < 0) return false // before we came
+    run = newRun
+    next = number + 1
+    return true
+  }
+}
+
+/**
+ * What the calculation has given since it began, so that a screen opened later sees the whole map. Screens read it from
+ * any thread, each at its own pace.
+ */
+class Kept {
+  private val blocks = ArrayList<ByteArray>()
+  var number = 0
+    private set
+
+  /** @return what [add] needs from now on, so that a calculation that is just ending adds nothing more */
+  @Synchronized fun clear(): Int {
+    blocks.clear()
+    number++
+    (this as Object).notifyAll()
+    return number
+  }
+
+  @Synchronized fun add(to: Int, block: ByteArray) {
+    if (block.isEmpty() || to != number) return
+    blocks += block
+    (this as Object).notifyAll()
+  }
+
+  inner class Reader {
+    private var at = 0
+    private var of = -1
+
+    /** @return the next block, or null after `waitMs` without one */
+    fun next(waitMs: Long): ByteArray? = synchronized(this@Kept) {
+      if (of == number && at == blocks.size) (this@Kept as Object).wait(waitMs)
+      if (of != number) {
+        of = number
+        at = 0
+      }
+      blocks.getOrNull(at)?.also { at++ }
+    }
+  }
+}

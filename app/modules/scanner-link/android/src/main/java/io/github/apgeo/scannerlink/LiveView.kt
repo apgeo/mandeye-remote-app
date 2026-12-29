@@ -179,9 +179,11 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
   private inner class Stream : Thread("live-view") {
     @Volatile private var running = true
     @Volatile private var connection: java.net.HttpURLConnection? = null
+    private val here = map && Odometry.here
 
     fun end() {
       running = false
+      if (here) Odometry.want(this, false)
       interrupt()
       connection?.let { c -> Thread { c.disconnect() }.start() } // not on the main thread
     }
@@ -192,7 +194,44 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
         listOfNotNull(pose?.let { "place" to it.pose.slice(12..14) }))
     }
 
+    /** The map that this phone calculates itself. It exists whether or not a screen shows it. */
+    private fun followHere() {
+      if (begin) Odometry.restart()
+      begin = false
+      Odometry.want(this, true)
+      if (!running) return Odometry.want(this, false) // ended in between
+      val reader = Odometry.kept.Reader()
+      var told = 0L
+      var last: MapMessage.Pose? = null
+      while (running) {
+        reader.next(500)?.let { block ->
+          val bytes = java.io.ByteArrayInputStream(block)
+          val input = DataInputStream(bytes)
+          while (bytes.available() > 0) {
+            val message = MapMessage.read(input)
+            renderer.add(message)
+            last = if (message is MapMessage.Pose) message else if (message === MapMessage.New) null else last
+          }
+          surface.requestRender()
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - told < 500) continue
+        told = now
+        when (val state = Odometry.state) {
+          "live" -> tell("live", pose = last)
+          "silent" -> tell("silent")
+          "unavailable", "failed" -> tell("unavailable")
+          else -> tell("connecting")
+        }
+      }
+    }
+
     override fun run() {
+      if (here) return try {
+        followHere()
+      } catch (_: InterruptedException) {
+        // ended
+      }
       while (running) {
         tell("connecting")
         val state = try {

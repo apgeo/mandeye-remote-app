@@ -1,0 +1,569 @@
+#include "odometry.h"
+
+#include "lidar_odometry_utils.h"
+
+#include <Core/hash_utils.h>
+#include <Eigen/Eigenvalues>
+#include <Fusion.h>
+#include <chrono>
+#include <ctime>
+#include <deque>
+#include <malloc.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#endif
+#include <spdlog/spdlog.h>
+#include <tbb/global_control.h>
+
+// These two are not in HDMapping's headers.
+bool initialize_lidar_odometry(
+    std::vector<WorkerData>&, LidarOdometryParams&, double&, std::atomic<float>&, const std::atomic<bool>&, bool, LookupStats&);
+bool process_worker_step_1(
+    WorkerData&, const WorkerData&, const WorkerData&, LidarOdometryParams&, const std::atomic<bool>&, int, bool, LookupStats&, bool, int64_t&,
+    double&, double&, size_t, std::atomic<float>&, double&);
+bool process_worker_step_lidar_odometry_core(
+    WorkerData&, const WorkerData&, const WorkerData&, LidarOdometryParams&, const std::atomic<bool>&, int, bool, LookupStats&, bool, int64_t&,
+    double&, double&, size_t, std::atomic<float>&, double&, std::vector<Point3Di>&, int&, double&, double&, LidarOdometryHessianChunks&);
+bool process_worker_step_update_rgd_after(
+    double&, LidarOdometryParams&, std::vector<Point3Di>&, WorkerData&, LookupStats&, std::vector<Point3Di>&, std::optional<Eigen::Affine3d>&);
+
+namespace live
+{
+namespace
+{
+using Eigen::Affine3d;
+using Eigen::Vector3d;
+
+constexpr double DEGREES = 180.0 / M_PI;
+
+//! HDMapping asks for two tables of 8 MB for every chunk. By default they go back to the system each time and come back
+//! page by page, which takes a third of the whole calculation (measured on the PC: 33 instead of 22 ms).
+void keep_memory()
+{
+#ifdef __ANDROID__
+    // Only since Android 8, so it is looked up. 1: keep freed memory for a second.
+    // -202: keep pieces up to this size too, where the system knows how (Android 12 on). Others ignore it.
+    if (const auto set = reinterpret_cast<int (*)(int, int)>(dlsym(RTLD_DEFAULT, "mallopt")))
+    {
+        set(-100, 1);
+        set(-202, 32 << 20);
+    }
+#else
+    mallopt(M_MMAP_THRESHOLD, 32 << 20);
+    mallopt(M_TRIM_THRESHOLD, 64 << 20);
+#endif
+}
+
+double cpu_seconds()
+{
+    timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+template<class T>
+T median(std::vector<T>& v)
+{
+    if (v.empty())
+        return T{};
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    return v[v.size() / 2];
+}
+
+double heading(const Eigen::Matrix3d& r)
+{
+    return std::atan2(r(1, 0), r(0, 0));
+}
+
+//! The normal of a mapped cell and how flat it is. HDMapping keeps a normal made from three points; this uses all.
+bool plane(const NDT::Bucket& b, Vector3d& normal)
+{
+    if (b.number_of_points < 6)
+        return false;
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> s;
+    s.computeDirect(b.cov);
+    if (!(s.eigenvalues()(0) < 0.2 * s.eigenvalues()(1)))
+        return false;
+    normal = s.eigenvectors().col(0);
+    if (normal.dot(b.normal_vector) < 0) // that one looks to where it was seen from
+        normal = -normal;
+    return normal.allFinite();
+}
+} // namespace
+
+struct Odometry::Inside
+{
+    const Settings settings;
+    LidarOdometryParams p;
+    Preset preset{};
+    std::unique_ptr<tbb::global_control> threads;
+
+    FusionAhrs tilt; // which way is up, from the motion data; the same filter and use as in HDMapping's calculate_trajectory
+    bool tilt_begun = false;
+    double last_motion = 0; // s
+    Vector3d gyro_error = Vector3d::Zero(); // degrees per second
+    Vector3d gyro_sum = Vector3d::Zero(), gyro_squares = Vector3d::Zero();
+    int gyro_count = 0;
+    double began = 0;
+    bool ready = false; // the time of rest at the beginning is over
+
+    WorkerData before, before2; // the last two chunks
+    int count = 0; // chunks in this part
+    bool first_map = false; // the points of the part's first chunk are waiting in p.initial_points
+    Eigen::Matrix3d tilt_before = Eigen::Matrix3d::Identity(); // at the end of the last chunk that was used
+    double used_until = 0;
+    double turned = 0; // rad about z, from the tilt filter's frame to the map
+    Affine3d last = Affine3d::Identity();
+    bool been_somewhere = false;
+    double unmatched_since = -1;
+
+    LidarOdometryHessianChunks sums;
+    LookupStats lookups;
+    std::optional<Affine3d> map_updated;
+    struct Seen
+    {
+        std::vector<Eigen::Vector3f> points;
+        Vector3d from;
+    };
+    // One point of every small cube of the map around the scanner, for making the map again with another grid. With the last
+    // few seconds alone, a change of preset would forget the older walls, and the way would drift like a new one.
+    std::deque<Seen> recent;
+    ankerl::unordered_dense::set<uint64_t> recent_cells;
+    size_t recent_count = 0;
+    Vector3d cleaned = Vector3d::Zero();
+
+    explicit Inside(const Settings& s) : settings(s)
+    {
+        spdlog::set_level(spdlog::level::off); // HDMapping reports every chunk
+        keep_memory();
+        const auto c = [&](const char* name) { return settings.number("calculation", name); };
+        const int n = static_cast<int>(c("threads"));
+        threads = std::make_unique<tbb::global_control>(tbb::global_control::max_allowed_parallelism, n);
+        p.useMultithread = n > 1;
+        p.real_time_threshold_seconds = c("time_limit_s");
+        p.max_distance_lidar = c("far_m");
+        p.sliding_window_trajectory_length_threshold = std::numeric_limits<double>::infinity(); // clean() limits the map instead
+        p.lidar_odometry_motion_model_x_1_sigma_m = p.lidar_odometry_motion_model_y_1_sigma_m = p.lidar_odometry_motion_model_z_1_sigma_m =
+            c("move_sigma_m");
+        p.lidar_odometry_motion_model_om_1_sigma_deg = p.lidar_odometry_motion_model_fi_1_sigma_deg =
+            p.lidar_odometry_motion_model_ka_1_sigma_deg = c("turn_sigma_deg");
+        p.lm_factor_damping = c("damping");
+        for (NDT::GridParameters* g : { &p.in_out_params_indoor, &p.in_out_params_outdoor })
+            *g = NDT::GridParameters{};
+        FusionAhrsInitialise(&tilt);
+        tilt.settings.convention = FusionConventionNwu;
+        tilt.settings.gain = static_cast<float>(c("tilt_gain"));
+        take(settings.preset(settings.first_preset()));
+    }
+
+    void take(const Preset& next)
+    {
+        preset = next;
+        auto& a = p.in_out_params_indoor;
+        a.resolution_X = a.resolution_Y = a.resolution_Z = preset.grid_near_m;
+        auto& b = p.in_out_params_outdoor;
+        b.resolution_X = b.resolution_Y = b.resolution_Z = preset.grid_far_m;
+        p.nr_iter = preset.repetitions;
+        p.convergence_delta_threshold = preset.good_enough;
+    }
+
+    void update_map(const std::vector<Point3Di>& points, const Vector3d& seen_from)
+    {
+        update_rgd_hierarchy(p.in_out_params_indoor, p.buckets_indoor, points, seen_from, p.in_out_params_outdoor, p.buckets_outdoor, lookups);
+    }
+
+    void use(const Preset& next)
+    {
+        const bool again = !next.same_grid(preset) && !p.buckets_indoor.empty();
+        take(next);
+        if (!again)
+            return;
+        p.buckets_indoor.clear();
+        p.buckets_outdoor.clear();
+        std::vector<Point3Di> points;
+        for (const Seen& s : recent)
+        {
+            points.assign(s.points.size(), Point3Di{});
+            for (size_t i = 0; i < points.size(); i++)
+                points[i].point = s.points[i].cast<double>();
+            update_map(points, s.from);
+        }
+    }
+
+    //! The way up and the turning since the last sample.
+    Eigen::Matrix3d turn(const Motion& m)
+    {
+        const double now = m.t * 1e-9;
+        const FusionVector gyro = { { static_cast<float>(m.gyro[0] * DEGREES - gyro_error.x()), static_cast<float>(m.gyro[1] * DEGREES - gyro_error.y()),
+                                    static_cast<float>(m.gyro[2] * DEGREES - gyro_error.z()) } };
+        const FusionVector force = { { m.force[0], m.force[1], m.force[2] } };
+        double dt = tilt_begun ? now - last_motion : 1.0 / 200;
+        if (dt <= 0 || dt > settings.number("calculation", "new_part_after_s"))
+            dt = 1.0 / 200; // the clock has jumped, or nothing is known about the time between
+        FusionAhrsUpdateNoMagnetometer(&tilt, gyro, force, static_cast<float>(dt));
+        tilt_begun = true;
+        last_motion = now;
+        const FusionQuaternion q = FusionAhrsGetQuaternion(&tilt);
+        return Eigen::Quaterniond(q.element.w, q.element.x, q.element.y, q.element.z).normalized().toRotationMatrix();
+    }
+
+    //! At the beginning the scanner should be at rest: what the gyroscope shows then is its error.
+    void rest(const Chunk& chunk)
+    {
+        for (const Motion& m : chunk.motion)
+        {
+            const Vector3d g = Vector3d(m.gyro[0], m.gyro[1], m.gyro[2]) * DEGREES;
+            gyro_sum += g;
+            gyro_squares += g.cwiseProduct(g);
+            gyro_count++;
+        }
+        const double now = chunk.motion.back().t * 1e-9;
+        if (began == 0)
+            began = chunk.motion.front().t * 1e-9;
+        if (now - began < settings.number("calculation", "settle_s") - 1e-3 && now >= began)
+            return;
+        ready = true;
+        const Vector3d mean = gyro_sum / gyro_count, spread = (gyro_squares / gyro_count - mean.cwiseProduct(mean)).cwiseMax(0).cwiseSqrt();
+        const double still = settings.number("calculation", "rest_dps");
+        if (settings.all()["calculation"]["correct_gyro"].get<bool>() && mean.norm() < still && spread.norm() < still)
+            gyro_error = mean;
+    }
+
+    void new_part()
+    {
+        p.buckets_indoor.clear();
+        p.buckets_outdoor.clear();
+        p.initial_points.clear();
+        recent.clear();
+        recent_cells.clear();
+        recent_count = 0;
+        map_updated.reset();
+        before = before2 = WorkerData{};
+        count = 0;
+        first_map = false;
+        unmatched_since = -1;
+    }
+
+    uint64_t recent_cell(const Eigen::Vector3f& p) const
+    {
+        const float grid = static_cast<float>(settings.number("calculation", "recent_grid_m"));
+        const auto part = [grid](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v / grid))) & 0x1FFFFF; };
+        return part(p.x()) << 42 | part(p.y()) << 21 | part(p.z());
+    }
+
+    void forget(const Seen& s)
+    {
+        recent_count -= s.points.size();
+        for (const Eigen::Vector3f& p : s.points)
+            recent_cells.erase(recent_cell(p));
+    }
+
+    void remember(const std::vector<Point3Di>& points, const Vector3d& from)
+    {
+        if (!settings.is_automatic()) // the grid never changes then
+            return;
+        Seen s{ {}, from };
+        for (const Point3Di& q : points)
+            if (const Eigen::Vector3f p = q.point.cast<float>(); recent_cells.insert(recent_cell(p)).second)
+                s.points.push_back(p);
+        recent_count += s.points.size();
+        if (!s.points.empty())
+            recent.push_back(std::move(s));
+        const size_t most = static_cast<size_t>(settings.number("calculation", "recent_points"));
+        while (recent_count > most && recent.size() > 1)
+        {
+            forget(recent.front());
+            recent.pop_front();
+        }
+    }
+
+    //! Forgets the map far away from the scanner, and more of it if it is still too large.
+    void clean(const Vector3d& here)
+    {
+        const size_t most = static_cast<size_t>(settings.number("calculation", "map_cells_most"));
+        const size_t now = p.buckets_indoor.size() + p.buckets_outdoor.size();
+        if ((here - cleaned).norm() < settings.number("calculation", "map_clean_every_m") && now <= most)
+            return;
+        cleaned = here;
+        const double kept = settings.number("calculation", "map_radius_m");
+        for (const Seen& s : recent)
+            if ((s.from - here).norm() > kept)
+                forget(s);
+        std::erase_if(recent, [&](const Seen& s) { return (s.from - here).norm() > kept; });
+        for (double radius = settings.number("calculation", "map_radius_m");; radius *= 0.8)
+        {
+            const auto far = [&](const auto& b) { return (b.second.mean - here).squaredNorm() > radius * radius; };
+            std::erase_if(p.buckets_indoor, far);
+            std::erase_if(p.buckets_outdoor, far);
+            if (p.buckets_indoor.size() + p.buckets_outdoor.size() <= most * 9 / 10 || radius < 3)
+                return;
+        }
+    }
+
+    void judge(Step& out, const std::vector<Point3Di>& points, const WorkerData& w)
+    {
+        const Vector3d size = Vector3d::Constant(preset.grid_near_m);
+        size_t looked = 0, met = 0;
+        std::vector<double> off;
+        Eigen::Matrix3d normals = Eigen::Matrix3d::Zero();
+        double weight = 0;
+        const size_t step = std::max<size_t>(1, points.size() / 600);
+        for (size_t i = 0; i < points.size(); i += step)
+        {
+            const Vector3d at = w.intermediate_trajectory[points[i].index_pose] * points[i].point;
+            looked++;
+            const auto it = p.buckets_indoor.find(get_rgd_index_3d(at, size));
+            if (it == p.buckets_indoor.end() || it->second.number_of_points < 3)
+                continue;
+            met++;
+            Vector3d n;
+            if (!plane(it->second, n))
+                continue;
+            off.push_back(std::abs(n.dot(at - it->second.mean)));
+            normals += n * n.transpose();
+            weight += 1;
+        }
+        out.matched = looked ? static_cast<double>(met) / looked : 0;
+        out.off_wall = median(off);
+        if (weight >= 20)
+        {
+            Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> s(normals / weight);
+            out.hold = s.eigenvalues()(0);
+            out.loose = s.eigenvectors().col(0);
+        }
+        else
+            out.hold = 1.0 / 3; // too few flat places to say anything; "matched" tells that story
+    }
+
+    Step add(const Chunk& chunk)
+    {
+        const auto wall_begin = std::chrono::steady_clock::now();
+        const double cpu_begin = cpu_seconds();
+        Step out = calculate(chunk);
+        out.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall_begin).count();
+        out.cpu_ms = (cpu_seconds() - cpu_begin) * 1000;
+        out.map_cells = p.buckets_indoor.size() + p.buckets_outdoor.size();
+        return out;
+    }
+
+    Step calculate(const Chunk& chunk)
+    {
+        Step out;
+        const auto c = [&](const char* name) { return settings.number("calculation", name); };
+        if (chunk.motion.size() < 3)
+            return out;
+        const double begin = chunk.motion.front().t * 1e-9, end = chunk.motion.back().t * 1e-9;
+
+        std::vector<float> speeds;
+        for (const Motion& m : chunk.motion)
+            speeds.push_back(std::sqrt(m.gyro[0] * m.gyro[0] + m.gyro[1] * m.gyro[1] + m.gyro[2] * m.gyro[2]));
+        out.turn = median(speeds) * DEGREES;
+
+        // A long time without data, or another clock: what lies between is unknown, so a new part begins at the last place.
+        const double usual = (end - begin) / (chunk.motion.size() - 1);
+        if (used_until > 0 && (begin <= used_until || begin - used_until > c("new_part_after_s")))
+        {
+            const bool had_part = count > 0;
+            new_part();
+            used_until = 0;
+            if (had_part)
+                out.state = State::Lost;
+        }
+
+        if (!ready)
+        {
+            rest(chunk);
+            for (const Motion& m : chunk.motion)
+                turn(m);
+            return out;
+        }
+
+        WorkerData now;
+        for (const Motion& m : chunk.motion)
+        {
+            Affine3d pose = Affine3d::Identity();
+            pose.linear() = turn(m);
+            now.intermediate_trajectory.push_back(pose);
+            now.intermediate_trajectory_timestamps.emplace_back(m.t * 1e-9, m.t * 1e-9);
+        }
+        const Eigen::Matrix3d tilt_first = now.intermediate_trajectory.front().linear(), tilt_last = now.intermediate_trajectory.back().linear();
+
+        // as in compute_step_1
+        std::vector<Point3Di> points;
+        points.reserve(chunk.points.size());
+        const double near2 = c("near_m") * c("near_m"), far = c("far_m");
+        const auto keep = [&](const Point& q)
+        {
+            if (q.x * q.x + q.y * q.y < near2 || q.x * q.x + q.y * q.y > far * far || q.sample >= chunk.motion.size())
+                return;
+            Point3Di r{};
+            r.point = Vector3d(q.x, q.y, q.z);
+            r.timestamp = now.intermediate_trajectory_timestamps[q.sample].first;
+            r.intensity = q.bright;
+            r.index_pose = q.sample;
+            points.push_back(r);
+        };
+        if (preset.thin_m > chunk.thin * 1.01)
+        {
+            std::vector<Point> fewer = chunk.points;
+            thin(fewer, static_cast<float>(preset.thin_m));
+            std::for_each(fewer.begin(), fewer.end(), keep);
+        }
+        else
+            std::for_each(chunk.points.begin(), chunk.points.end(), keep);
+        if (points.size() < static_cast<size_t>(c("points_least")))
+            return out; // the next good chunk continues from the last one, by the motion data
+
+        // The first chunk of a part is its first map. HDMapping puts all these points at one pose; here they are turned as
+        // the scanner was, because a part may begin while walking.
+        if (count == 0 && !first_map)
+        {
+            for (Point3Di& q : points)
+                q.point = tilt_last.transpose() * now.intermediate_trajectory[q.index_pose].linear() * q.point;
+            p.initial_points = points;
+            first_map = true;
+            turned = (been_somewhere ? heading(last.linear()) : 0) - heading(tilt_last); // the first part looks along x
+            used_until = end;
+            tilt_before = tilt_last;
+            return out;
+        }
+
+        double none = 0;
+        int64_t none_count = 0;
+        std::atomic<float> progress{ 0 };
+        const std::atomic<bool> pause{ false };
+        if (count == 0)
+        {
+            const Affine3d turn_to_map(Eigen::AngleAxisd(turned, Vector3d::UnitZ()));
+            for (Affine3d& pose : now.intermediate_trajectory)
+                pose = turn_to_map * pose;
+            now.intermediate_trajectory_motion_model = now.intermediate_trajectory;
+            p.m_g = now.intermediate_trajectory.front();
+            p.m_g.translation() = last.translation();
+            std::vector<WorkerData> one{ now };
+            initialize_lidar_odometry(one, p, none, progress, pause, false, lookups);
+            now = one.front();
+            for (Point3Di& q : p.initial_points)
+                q.point = p.m_g * q.point;
+            remember(std::move(p.initial_points), last.translation());
+            p.initial_points.clear();
+            cleaned = last.translation();
+        }
+        else
+        {
+            // Continue where the last chunk ended. HDMapping does this for a gap too, as if there had been none.
+            const double gap = begin - used_until;
+            WorkerData from = before, from2 = before2;
+            if (gap > 2.5 * usual)
+            {
+                Vector3d move = Vector3d::Zero();
+                if (count > 1)
+                    move = (before.intermediate_trajectory.back().translation() - before2.intermediate_trajectory.back().translation()) /
+                        (before.intermediate_trajectory.size() * usual) * std::min(gap, c("bridge_s"));
+                Affine3d& at = from.intermediate_trajectory.back();
+                at.linear() = at.linear() * (tilt_before.transpose() * tilt_first);
+                at.translation() += move;
+                if (count > 1)
+                    from2.intermediate_trajectory.back().translation() += move; // the speed stays what it was
+            }
+            const std::vector<Affine3d> turns = now.intermediate_trajectory;
+            now.intermediate_trajectory[0] = from.intermediate_trajectory.back();
+            for (size_t k = 1; k < turns.size(); k++)
+                now.intermediate_trajectory[k] = now.intermediate_trajectory[k - 1] * (turns[k - 1].inverse() * turns[k]);
+            now.intermediate_trajectory_motion_model = now.intermediate_trajectory;
+            process_worker_step_1(now, from, from2, p, pause, count, false, lookups, false, none_count, none, none, 3, progress, none);
+        }
+        now.intermediate_trajectory_motion_model = now.intermediate_trajectory;
+
+        int repetition = 0;
+        double change = 0, damping = 1;
+        process_worker_step_lidar_odometry_core(
+            now, before, before2, p, pause, count, false, lookups, false, none_count, none, none, 3, progress, none, points, repetition, change, damping,
+            sums);
+        out.repetitions = repetition + 1;
+        out.settled = change < preset.good_enough;
+        out.out_of_time = !out.settled && out.repetitions < preset.repetitions;
+        out.used = points.size();
+
+        const Affine3d& here = now.intermediate_trajectory.back();
+        bool sound = here.matrix().allFinite();
+        if (sound && count > 0)
+        {
+            out.speed = (here.translation() - last.translation()).norm() / std::max(usual, end - used_until);
+            sound = out.speed < settings.check("lost", "speed_mps");
+        }
+        if (sound)
+        {
+            judge(out, points, now);
+            const bool unmatched = count > 2 && out.matched < settings.check("lost", "matched_share");
+            if (!unmatched)
+                unmatched_since = -1;
+            else if (unmatched_since < 0)
+                unmatched_since = begin;
+            else
+                sound = end - unmatched_since < c("new_part_unmatched_s");
+        }
+        if (!sound)
+        {
+            new_part();
+            used_until = 0;
+            out.state = State::Lost;
+            return out;
+        }
+
+        double walked = 0; // stays below the limit, so the map is only added to
+        std::vector<Point3Di> unused;
+        process_worker_step_update_rgd_after(walked, p, unused, now, lookups, points, map_updated);
+
+        if (out.state != State::Lost)
+            out.state = State::Following;
+        out.placed = true;
+        std::vector<Point3Di> in_map = points;
+        for (Point3Di& q : in_map)
+        {
+            q.point = now.intermediate_trajectory[q.index_pose] * q.point;
+            out.seen.push_back(q.point.cast<float>());
+            out.bright.push_back(static_cast<uint8_t>(q.intensity));
+        }
+        // the map leaves out chunks without movement, so what is kept for making it again does too
+        if (recent.empty() || (here.translation() - last.translation()).norm() > 0.01)
+            remember(in_map, here.translation());
+        for (size_t k = 0; k < chunk.motion.size(); k++)
+        {
+            out.times.push_back(chunk.motion[k].t);
+            out.poses.emplace_back(now.intermediate_trajectory[k].matrix());
+        }
+        last = here;
+        been_somewhere = true;
+        used_until = end;
+        tilt_before = tilt_last;
+        before2 = count == 0 ? now : std::move(before);
+        before = std::move(now);
+        count++;
+        clean(last.translation());
+        return out;
+    }
+};
+
+Odometry::Odometry(const Settings& settings) : in_(std::make_unique<Inside>(settings)) {}
+Odometry::~Odometry() = default;
+
+void Odometry::use(const Preset& preset)
+{
+    in_->use(preset);
+}
+
+Step Odometry::add(const Chunk& chunk)
+{
+    return in_->add(chunk);
+}
+
+bool Odometry::wall(const Eigen::Vector3d& place, Eigen::Vector3d& middle, Eigen::Vector3d& normal) const
+{
+    const auto it = in_->p.buckets_indoor.find(get_rgd_index_3d(place, Eigen::Vector3d::Constant(in_->preset.grid_near_m)));
+    if (it == in_->p.buckets_indoor.end() || !plane(it->second, normal))
+        return false;
+    middle = it->second.mean;
+    return true;
+}
+} // namespace live

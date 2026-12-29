@@ -6,3 +6,5 @@ __pycache__/
 app/modules/*/android/build/
 /gateway/lib/
 /gateway/web/
+/odometry/third_party/
+app/modules/*/android/.cxx/

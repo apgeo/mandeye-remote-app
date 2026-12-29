@@ -167,10 +167,12 @@ class LinkService : Service() {
         if (worker !== me) return@forEach
         if (kind == "status") {
           connected()
-          val notices = policy.onStatus(JSONObject(data))
+          val status = JSONObject(data)
+          val notices = policy.onStatus(status)
           Link.setStatus(data)
           Link.setState("online")
           apply(notices)
+          Odometry.onStatus(this, status, policy.isBusy)
         }
       }
     } finally {
@@ -228,6 +230,7 @@ class LinkService : Service() {
   override fun onDestroy() {
     disconnect()
     release()
+    Odometry.onLeft()
     Link.setStatus(null)
     Link.setState("off")
     super.onDestroy()

@@ -13,6 +13,8 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
 GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
 calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
 
+GET /v1/chunks sends points and motion data without gaps, for a phone that calculates the way itself: see chunks.py.
+
 For a browser this port is another origin than the web page, so it has to be told that the page may read the answers.
 """
 import argparse
@@ -80,17 +82,32 @@ class Live:
     def __init__(self):
         self.lidars = {}
         self.watchers = {}
+        self.taps = []  # functions that get every packet
         self.socket = None
 
     def add(self, queue, rate):
         self.watchers[queue] = rate
+        self.open()
+
+    def tap(self, function):
+        self.taps.append(function)
+        self.open()
+
+    def untap(self, function):
+        self.taps.remove(function)
+        self.close()
+
+    def open(self):
         if self.socket is None:
             self.socket = capture()
             asyncio.get_running_loop().add_reader(self.socket, self.read)
 
     def remove(self, queue):
         self.watchers.pop(queue, None)
-        if not self.watchers and self.socket is not None:  # costs nothing while nobody watches
+        self.close()
+
+    def close(self):
+        if not self.watchers and not self.taps and self.socket is not None:  # costs nothing while nobody watches
             asyncio.get_running_loop().remove_reader(self.socket)
             self.socket.close()
             self.socket = None
@@ -103,7 +120,10 @@ class Live:
             except BlockingIOError:
                 return
             if address[2] != socket.PACKET_OUTGOING:  # on the loopback interface everything is seen twice
-                self.packet(data)
+                if self.watchers:
+                    self.packet(data)
+                for tap in self.taps:
+                    tap(data)
 
     def packet(self, data):
         port, source, data = split(data)
@@ -257,12 +277,13 @@ async def allow_own_page(request, response):
         response.headers["Access-Control-Allow-Origin"] = page
 
 
-def build(live, token):
+def build(live, token, limits=configuration.Chunks()):
     app = web.Application(middlewares=[answer_preflight, check_token])
     app[TOKEN] = token
     app.on_response_prepare.append(allow_own_page)
     streams = set()
     tracked = Map()
+    collected = None  # chunks.Chunks, made with the first request because it needs numpy
 
     async def stream(request):
         try:
@@ -301,6 +322,35 @@ def build(live, token):
             streams.discard(asyncio.current_task())
         return response
 
+    async def chunks(request):
+        nonlocal collected
+        try:
+            from .chunks import Chunks, SAMPLES, THIN
+        except ImportError:
+            return web.json_response({"error": "no_numpy", "message": "The scanner's software is not complete: numpy is missing."}, status=503)
+        try:
+            q = request.query
+            thin, samples = float(q.get("thin", 0.1)), int(q.get("samples", 20))
+            run, first = (int(q["run"]), int(q["from"])) if "from" in q else (None, None)
+            if not (THIN[0] <= thin <= THIN[1] and SAMPLES[0] <= samples <= SAMPLES[1] and (first or 0) >= 0):
+                raise ValueError
+        except (ValueError, KeyError):
+            return web.json_response({"error": "bad_request", "message": "thin, samples, run and from must be numbers within their limits."}, status=400)
+        response = web.StreamResponse(headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
+        await response.prepare(request)
+        collected = collected or Chunks(live, limits)
+        collected.begin(thin, samples)
+        streams.add(asyncio.current_task())
+        try:
+            async for message in collected.messages(run, first):
+                await asyncio.wait_for(response.write(message), 10)
+        except (ConnectionError, asyncio.TimeoutError):
+            pass
+        finally:
+            collected.leave()
+            streams.discard(asyncio.current_task())
+        return response
+
     async def begin(_):
         app["mandeye_frames"] = asyncio.create_task(live.frames())
 
@@ -308,11 +358,14 @@ def build(live, token):
         for task in [*streams, app["mandeye_frames"]]:
             task.cancel()
         await tracked.end()
+        if collected:
+            collected.end()
 
     app.on_startup.append(begin)
     app.on_shutdown.append(end)
     app.router.add_get("/v1/live", stream)
     app.router.add_get("/v1/map", follow)
+    app.router.add_get("/v1/chunks", chunks)
     return app
 
 
@@ -322,4 +375,4 @@ if __name__ == "__main__":
     config = configuration.load(parser.parse_args().config)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     capture().close()  # fail at once without the right to do this
-    web.run_app(build(Live(), config.token), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)
+    web.run_app(build(Live(), config.token, config.chunks), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)

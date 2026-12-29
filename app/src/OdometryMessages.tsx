@@ -1,0 +1,57 @@
+import { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { odometry } from './odometry'; // without extension: odometry.web.ts takes its place in a browser
+import { KINDS, type OdometryEvent, openAfter, problems } from './odometryTypes.ts';
+import { Button, s, TONE } from './ui.tsx';
+
+/** What is wrong with the way right now, on every tab. */
+export function OdometryBanner() {
+  const [open, setOpen] = useState<OdometryEvent[]>([]);
+  useEffect(() => {
+    const o = odometry();
+    if (!o) return;
+    setOpen(o.state().open);
+    return o.watch((e) => setOpen((old) => openAfter(old, e)));
+  }, []);
+  return open.filter((e) => e.show).map((e) => {
+    const tone = TONE[KINDS[e.kind].bad ? 'bad' : 'warning'];
+    return <Text key={e.kind} testID={`odometry-${e.kind}`} accessibilityLiveRegion="assertive" style={[v.banner, { backgroundColor: tone.back, color: tone.text }]}>{e.text}</Text>;
+  });
+}
+
+/** All problems since the map began, for the list and as places in the map. */
+export function useProblems(): OdometryEvent[] {
+  const [seen, setSeen] = useState<OdometryEvent[]>([]);
+  useEffect(() => {
+    const o = odometry();
+    if (!o) return;
+    const read = () => {
+      const { mapSince, where } = o.state();
+      setSeen(where === 'scanner' ? [] : problems(o.events()).filter((e) => Date.parse(e.time) >= mapSince));
+    };
+    read();
+    return o.watch((e) => { if (e.phase === 'begin') read(); });
+  }, []);
+  return seen;
+}
+
+export function ProblemList({ seen }: { seen: OdometryEvent[] }) {
+  const [open, setOpen] = useState(false);
+  if (!seen.length) return null;
+  return (
+    <View style={v.list}>
+      {open && (
+        <ScrollView style={v.lines}>
+          {seen.map((e) => <Text key={`${e.time}${e.id}`} style={s.text}>{new Date(e.time).toLocaleTimeString()}  {e.text}</Text>)}
+        </ScrollView>
+      )}
+      <Button testID="problems" label={open ? 'Close the list' : `Problems: ${seen.length}`} onPress={() => setOpen(!open)} />
+    </View>
+  );
+}
+
+const v = StyleSheet.create({
+  banner: { padding: 10, textAlign: 'center', fontSize: 17, fontWeight: '700' },
+  list: { paddingHorizontal: 10, gap: 8 },
+  lines: { maxHeight: 180 },
+});
