@@ -2,10 +2,12 @@ package io.github.apgeo.scannerlink
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.SystemClock
+import android.util.Base64
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -13,6 +15,7 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -29,15 +32,18 @@ import javax.microedition.khronos.opengles.GL10
 class LiveView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   /**
    * state: connecting | live | silent | unavailable; pictures: per second; missed: lidar packets in the last second;
-   * for the map also tracking: 0 waiting, 1 following, 2 poor view, 3 lost; breaks; walked: metres
+   * for the map also tracking: 0 waiting, 1 following, 2 poor view, 3 lost; breaks; walked: metres; place: x, y, z
    */
   val onInfo by EventDispatcher()
+  /** data: a JPEG data URL */
+  val onPicture by EventDispatcher()
   override val shouldUseAndroidLayout = true
 
   var pointsPerSecond = 40_000
   private var map = false
   private var begin = false
-  private val renderer = PointRenderer()
+  private var pictureNumber = 0
+  private val renderer = PointRenderer(16 * context.resources.displayMetrics.density, ::report)
   private val surface = GLSurfaceView(context).apply {
     setEGLContextClientVersion(2)
     setRenderer(renderer)
@@ -102,6 +108,51 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
     surface.requestRender()
   }
 
+  /** x, y, z in m, in the map */
+  fun setMarks(value: List<List<Double>>) {
+    renderer.marks = markPlaces(value)
+    surface.requestRender()
+  }
+
+  /** Every new value takes one picture. */
+  fun setPictureNumber(value: Int) {
+    if (value == pictureNumber) return
+    pictureNumber = value
+    if (value == 0) return
+    post { // after the other props of the same change
+      if (stream == null) return@post // not seen, so there is nothing to take
+      renderer.pictureWanted = true
+      surface.requestRender()
+    }
+  }
+
+  /** As points of the buffers, in cm. A mark with a value that is not a finite number is left out. */
+  private fun markPlaces(marks: List<List<Double>>): ByteBuffer {
+    val good = marks.filter { m -> m.size >= 3 && (0..2).all { m[it].isFinite() } }
+    val out = ByteBuffer.allocateDirect(good.size * LiveMessage.POINT_BYTES).order(ByteOrder.nativeOrder())
+    for (m in good) {
+      for (k in 0..2) out.putShort((m[k] * 100).toInt().coerceIn(-32000, 32000).toShort())
+      out.putShort(0)
+    }
+    out.flip()
+    return out
+  }
+
+  /** Makes the picture of the pixels read from the graphics memory, whose first row is the lowest. Not on the GL thread. */
+  private fun report(pixels: ByteBuffer, width: Int, height: Int) {
+    Thread {
+      val whole = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      whole.copyPixelsFromBuffer(pixels)
+      val f = minOf(1f, 800f / maxOf(width, height))
+      val small = Bitmap.createBitmap(whole, 0, 0, width, height, android.graphics.Matrix().apply { setScale(f, -f) }, true)
+      val out = ByteArrayOutputStream()
+      if (small.compress(Bitmap.CompressFormat.JPEG, 80, out)) {
+        val data = "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        post { onPicture(mapOf("data" to data)) }
+      }
+    }.start()
+  }
+
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
     if (visibility == View.VISIBLE) start() else stop()
@@ -121,6 +172,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
   private fun stop() {
     stream?.end() ?: return
     stream = null
+    renderer.pictureWanted = false // it would otherwise be taken much later
     surface.onPause()
   }
 
@@ -136,7 +188,8 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
 
     private fun tell(state: String, pictures: Int = 0, points: Int = 0, missed: Int = 0, pose: MapMessage.Pose? = null) = post {
       if (running) onInfo(mapOf("state" to state, "pictures" to pictures, "points" to points, "missed" to missed,
-        "tracking" to (pose?.status ?: 0), "breaks" to (pose?.breaks ?: 0), "walked" to (pose?.walked ?: 0f)))
+        "tracking" to (pose?.status ?: 0), "breaks" to (pose?.breaks ?: 0), "walked" to (pose?.walked ?: 0f)) +
+        listOfNotNull(pose?.let { "place" to it.pose.slice(12..14) }))
     }
 
     override fun run() {
@@ -210,7 +263,7 @@ class LiveView(context: Context, appContext: AppContext) : ExpoView(context, app
   }
 }
 
-private class PointRenderer : GLSurfaceView.Renderer {
+private class PointRenderer(private val markSize: Float, private val taken: (ByteBuffer, Int, Int) -> Unit) : GLSurfaceView.Renderer {
   private class Part(val first: Int, val count: Int, val time: Long)
 
   @Volatile var turn = 0f
@@ -222,6 +275,10 @@ private class PointRenderer : GLSurfaceView.Renderer {
   @Volatile private var level = LiveMessage.level(floatArrayOf(0f, 0f, 1f))
 
   @Volatile var map = false
+  @Volatile var marks: ByteBuffer = ByteBuffer.allocateDirect(0) // replaced, never changed
+  @Volatile var pictureWanted = false
+  private var surfaceWidth = 0
+  private var surfaceHeight = 0
   private val waiting = ConcurrentLinkedQueue<LiveMessage>()
   private val waitingMap = ConcurrentLinkedQueue<MapMessage>()
   private val mapParts = mutableListOf<ByteBuffer>() // kept, because Android may discard the graphics memory
@@ -341,11 +398,15 @@ private class PointRenderer : GLSurfaceView.Renderer {
 
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
     GLES20.glViewport(0, 0, width, height)
+    surfaceWidth = width
+    surfaceHeight = height
     aspect = width.toFloat() / height.coerceAtLeast(1)
   }
 
   override fun onDrawFrame(gl: GL10?) {
     val now = SystemClock.elapsedRealtime()
+    val picture = pictureWanted // asked first, so that this frame has all that was set before
+    if (picture) pictureWanted = false
     while (true) take(waitingMap.poll() ?: break)
     if (mapDrawn < mapPoints) upload()
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
@@ -391,6 +452,12 @@ private class PointRenderer : GLSurfaceView.Renderer {
       GLES20.glLineWidth(5f)
       pointers(way)
       GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, steps)
+      val marked = marks
+      if (marked.capacity() > 0) {
+        GLES20.glUniform1f(fade, -markSize)
+        pointers(marked)
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, marked.capacity() / LiveMessage.POINT_BYTES)
+      }
       GLES20.glUniformMatrix4fv(level, 1, false, pose, 0)
     } else {
       GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
@@ -406,6 +473,11 @@ private class PointRenderer : GLSurfaceView.Renderer {
     GLES20.glDrawArrays(GLES20.GL_LINES, 0, 4)
     GLES20.glEnable(GLES20.GL_DEPTH_TEST)
     pictures++
+    if (picture && surfaceWidth > 0 && surfaceHeight > 0) {
+      val pixels = ByteBuffer.allocateDirect(surfaceWidth * surfaceHeight * 4)
+      GLES20.glReadPixels(0, 0, surfaceWidth, surfaceHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+      taken(pixels, surfaceWidth, surfaceHeight)
+    }
   }
 
   private companion object {
@@ -421,10 +493,10 @@ private class PointRenderer : GLSurfaceView.Renderer {
       void main() {
         vec4 p = level * vec4(place * 0.01, 1.0);
         gl_Position = camera * p;
-        gl_PointSize = clamp(22.0 / gl_Position.w, 2.0, 9.0);
+        gl_PointSize = fade < -1.5 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0); // below -1: a mark of that size
         float h = clamp((p.z - middle + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
         vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-        color = fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+        color = fade < -1.5 ? vec3(1.0, 0.95, 0.0) : fade < 0.0 ? vec3(1.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
       }"""
     const val FRAGMENT = """
       precision mediump float;

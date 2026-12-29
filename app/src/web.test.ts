@@ -80,7 +80,7 @@ test('link in the browser: online, lost, back, refused, closed', async () => {
   await until('online', () => now?.link === 'online');
   assert.equal((now!.status as unknown as { name: string }).name, 'Höhle');
   assert.deepEqual(await link.surveys(), { surveys: [] });
-  await assert.rejects(link.rename('a/b', 'x'), /There is no such survey/);
+  await assert.rejects(link.describe('a/b', { name: 'x' }), /There is no such survey/);
   assert.ok(asked.includes('PUT /v1/surveys/a%2Fb {"name":"x"}'));
 
   streams.forEach((s) => s.destroy());

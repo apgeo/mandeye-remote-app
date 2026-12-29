@@ -140,10 +140,32 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Give a survey a name. The recorded files are never changed */
+        /** Change name, project, team or note of a survey. What is left out stays; empty text clears. The recorded files are never changed */
         put: operations["renameSurvey"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/surveys/{id}/marks/{mark}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description Chosen by the phone */
+                mark: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Add or change a mark. Sending the same one again does no harm, so the phone can repeat it after a lost link */
+        put: operations["putMark"];
+        post?: never;
+        /** Remove a mark */
+        delete: operations["deleteMark"];
         options?: never;
         head?: never;
         patch?: never;
@@ -219,6 +241,11 @@ export interface components {
             mem_total_mb?: number | null;
             under_voltage?: boolean | null;
             throttled?: boolean | null;
+            /**
+             * Format: date-time
+             * @description The scanner's clock, to compare it with the phone's
+             */
+            time?: string;
         };
         Status: {
             state: components["schemas"]["State"];
@@ -268,6 +295,45 @@ export interface components {
             /** @description Null while nothing is saved yet */
             last: number | null;
         };
+        Details: {
+            name?: string;
+            project?: string;
+            team?: string;
+            note?: string;
+        };
+        NewMark: {
+            /** @description Free text, for example Junction */
+            kind: string;
+            text?: string | null;
+            /** @description Seconds since the start of the recording */
+            at_s?: number | null;
+            /** Format: date-time */
+            phone_time?: string | null;
+            /** @description Where in the map shown on the phone, in m. That map is a preview with an origin of its own */
+            place?: number[] | null;
+        };
+        Mark: {
+            id: string;
+            kind: string;
+            text: string | null;
+            at_s: number | null;
+            /** Format: date-time */
+            phone_time: string | null;
+            place: number[] | null;
+            folder: string | null;
+            /** @description Number of the recorded file with this moment; may be one off */
+            file: number | null;
+        };
+        /** @description An alert that was present during the recording */
+        Problem: {
+            code: components["schemas"]["AlertCode"];
+            /** @enum {string} */
+            severity: "warning" | "critical";
+            lidar: string | null;
+            at_s: number;
+            /** @description Null while it lasts */
+            lasted_s: number | null;
+        };
         Survey: {
             id: string;
             /** @description Null for recordings started with the button */
@@ -287,6 +353,22 @@ export interface components {
             segments: components["schemas"]["Segment"][];
             files?: number;
             bytes?: number;
+            project: string | null;
+            team: string | null;
+            note: string | null;
+            marks: components["schemas"]["Mark"][];
+            problems: components["schemas"]["Problem"][];
+            /**
+             * @description Whether problems were looked for. limited with the original controller software; none for recordings found on the disk
+             * @enum {string}
+             */
+            watched: "full" | "limited" | "none";
+            /** @description Point files without content */
+            empty_files?: number;
+            /** @description Numbers without a point file between the first and the last */
+            missing_files?: number;
+            /** @description Files with the notes, on the stick */
+            notes_files?: string[];
         };
         SurveyList: {
             /** @description False when the disk is missing */
@@ -330,8 +412,12 @@ export interface components {
         Command: {
             content: {
                 "application/json": {
-                    /** @description Name of the survey. Used by start and still */
+                    /** @description Name of the survey. This and the next three are used by start and still */
                     name?: string;
+                    /** @description For example the cave */
+                    project?: string;
+                    team?: string;
+                    note?: string;
                     /**
                      * Format: date-time
                      * @description The phone's clock, stored with the survey because the scanner's clock may be wrong
@@ -480,9 +566,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    name: string;
-                };
+                "application/json": components["schemas"]["Details"];
             };
         };
         responses: {
@@ -496,6 +580,65 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    putMark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description Chosen by the phone */
+                mark: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMark"];
+            };
+        };
+        responses: {
+            /** @description The changed survey */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Survey"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    deleteMark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description Chosen by the phone */
+                mark: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changed survey */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Survey"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];

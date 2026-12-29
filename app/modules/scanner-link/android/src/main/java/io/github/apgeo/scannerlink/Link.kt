@@ -1,6 +1,7 @@
 package io.github.apgeo.scannerlink
 
 import android.net.Network
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -27,6 +28,10 @@ object Link {
   @Volatile var status: String? = null
     private set
 
+  /** How long ago the status arrived. */
+  val statusAgeMs get() = SystemClock.elapsedRealtime() - statusAt
+  @Volatile private var statusAt = 0L
+
   @Volatile var network: Network? = null
 
   @Volatile var target: Target? = null
@@ -40,6 +45,7 @@ object Link {
   }
 
   fun setStatus(value: String?) {
+    statusAt = SystemClock.elapsedRealtime()
     status = value
     if (value != null) listener?.invoke("onStatus", value)
   }

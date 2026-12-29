@@ -1,0 +1,140 @@
+// The steps of a survey: checks before the start, name, marks, summary, notes. No React here, so it can be checked directly.
+import { ALERT_TEXT, duration, type Mark, minutes, size, type Status, type Survey, type Tone } from './view.ts';
+
+/** Everything here can be changed in the settings, because every cave and every team is different. */
+export type Workflow = {
+  checklist: boolean; // show the checks before the start
+  minMinutes: number; // less recording time than this is pointed out
+  maxClockS: number; // so much may the scanner's clock differ from the phone's
+  suggestNames: boolean;
+  summary: boolean; // show the summary after a recording
+  marks: string[]; // the buttons during a recording
+};
+export const WORKFLOW: Workflow = { checklist: true, minMinutes: 60, maxClockS: 60, suggestNames: true, summary: true, marks: ['Junction', 'Station', 'Problem', 'Note'] };
+export const MAX_KINDS = 8;
+
+/** Settings from an older version, or damaged ones: takes what fits and the default for the rest. */
+export function readWorkflow(text: string | null): Workflow {
+  let given: Partial<Record<keyof Workflow, unknown>> = {};
+  try {
+    given = JSON.parse(text ?? '{}') ?? {};
+  } catch {
+    // the defaults, then
+  }
+  const out: Workflow = { ...WORKFLOW };
+  for (const key of ['checklist', 'suggestNames', 'summary'] as const) if (typeof given[key] === 'boolean') out[key] = given[key];
+  for (const key of ['minMinutes', 'maxClockS'] as const) if (typeof given[key] === 'number' && given[key] >= 0 && Number.isFinite(given[key])) out[key] = given[key];
+  if (Array.isArray(given.marks)) out.marks = kinds(given.marks.filter((k) => typeof k === 'string').join(','));
+  return out;
+}
+
+/** "Junction, Station" as typed in the settings */
+export function kinds(text: string): string[] {
+  const found = [...new Set(text.split(',').map((k) => [...k.trim()].slice(0, 40).join('')).filter(Boolean))].slice(0, MAX_KINDS);
+  return found.length ? found : WORKFLOW.marks;
+}
+
+// --- before the start --------------------------------------------------------------------------------------------------
+
+export type Check = { id: string; name: string; state: 'ok' | 'look' | 'bad' | 'unknown'; text: string };
+
+/** @param phoneMs the phone's time when this status arrived */
+export function checklist(status: Status, w: Workflow, phoneMs: number): Check[] {
+  const { lidars, storage, system, state } = status;
+  const alert = (code: string) => status.alerts.some((a) => a.code === code);
+  const flow = (key: 'points_ok' | 'imu_ok', lost: string): Check['state'] =>
+    alert(lost) || lidars.some((l) => l[key] === false) ? 'bad' : lidars.length && lidars.every((l) => l[key]) ? 'ok' : 'unknown';
+  const say = (s: Check['state'], ok: string, bad: string) => (s === 'ok' ? ok : s === 'unknown' ? 'not known' : bad);
+
+  const points = state === 'lidar_error' ? 'bad' : flow('points_ok', 'lidar_lost');
+  const motion = flow('imu_ok', 'imu_lost');
+  const left = storage.minutes_left;
+  const disk: Check['state'] = storage.writable === false || alert('storage_missing') || alert('storage_very_low') ? 'bad'
+    : storage.writable == null || left == null ? 'unknown' : left < w.minMinutes || alert('storage_low') ? 'look' : 'ok';
+  const power: Check['state'] = system.under_voltage || system.throttled ? 'look' : system.under_voltage == null ? 'unknown' : 'ok';
+  const heat: Check['state'] = alert('hot') ? 'look' : system.cpu_temp_c == null ? 'unknown' : 'ok';
+  const off = system.time ? (Date.parse(system.time) - phoneMs) / 1000 : NaN;
+  const clock: Check['state'] = Number.isNaN(off) ? 'unknown' : Math.abs(off) > w.maxClockS ? 'look' : 'ok';
+  const program: Check['state'] = state === 'offline' ? 'bad' : state === 'starting' ? 'look' : status.limited ? 'unknown' : 'ok';
+  return [
+    { id: 'program', name: 'Recording program', state: program,
+      text: state === 'offline' ? 'does not answer' : state === 'starting' ? 'still starting' : status.limited ? 'original software, few checks' : 'ready' },
+    { id: 'lidar', name: 'Lidar', state: points, text: say(points, 'sends points', 'no points: check the cable') },
+    { id: 'motion', name: 'Motion data', state: motion, text: say(motion, 'arrives', 'missing: restart the scanner') },
+    { id: 'disk', name: 'USB stick', state: disk,
+      text: storage.writable === false || alert('storage_missing') ? 'missing or not writable' : left == null ? 'not known' : `${minutes(left)} left` },
+    { id: 'power', name: 'Power', state: power, text: say(power, 'voltage fine', system.under_voltage ? 'voltage too low: charge or change the battery' : 'computer slowed down') },
+    { id: 'heat', name: 'Temperature', state: heat, text: system.cpu_temp_c == null ? 'not known' : `${Math.round(system.cpu_temp_c)} °C` },
+    { id: 'clock', name: 'Clock', state: clock,
+      text: say(clock, 'right', `${away(off)} ${off > 0 ? 'ahead' : 'behind'}. The phone's time is kept with the survey`) },
+  ];
+}
+
+function away(seconds: number): string {
+  const s = Math.abs(seconds);
+  const [n, unit] = s < 120 ? [s, 'second'] : s < 7200 ? [s / 60, 'minute'] : s < 172800 ? [s / 3600, 'hour'] : [s / 86400, 'day'];
+  return `${Math.round(n)} ${unit}${Math.round(n) === 1 ? '' : 's'}`;
+}
+
+export function checkSummary(checks: Check[]): { text: string; tone: Tone } {
+  const names = (state: Check['state']) => checks.filter((c) => c.state === state).map((c) => c.name);
+  const [bad, look, unknown] = [names('bad'), names('look'), names('unknown')];
+  if (bad.length) return { text: `Not ready: ${bad.join(', ')}`, tone: 'bad' };
+  if (look.length) return { text: `Look at: ${look.join(', ')}`, tone: 'warning' };
+  if (unknown.length) return { text: `Fine, but not known: ${unknown.join(', ')}`, tone: 'quiet' };
+  return { text: 'All checks fine', tone: 'good' };
+}
+
+// --- names ---------------------------------------------------------------------------------------------------------------
+
+/** "Main passage 3" after "Main passage 2", from the newest survey with a name (of this project, if one is given). */
+export function nextName(surveys: Survey[], project: string): string {
+  const wanted = project.trim().toLowerCase();
+  const own = surveys.filter((s) => s.name && (!wanted || (s.project ?? '').toLowerCase() === wanted));
+  if (!own.length) return '';
+  const taken = new Set(own.map((s) => s.name!.toLowerCase()));
+  const [, words, digits] = /^(.*?)(\d{0,9})$/s.exec(own[0].name!)!;
+  const base = digits ? words : `${words.trimEnd()} `;
+  let n = digits ? Number(digits) : 1;
+  let name;
+  do name = base + String(++n).padStart(digits.length, '0'); while (taken.has(name.toLowerCase()));
+  return name.length <= 100 ? name : '';
+}
+
+// --- afterwards ----------------------------------------------------------------------------------------------------------
+
+export const problemText = (code: string) => ALERT_TEXT[code as keyof typeof ALERT_TEXT]?.text ?? code.replaceAll('_', ' ');
+
+/** What to know before leaving the place. Says only what was really checked. */
+export function verdict(s: Survey): { text: string; tone: Tone } {
+  if (s.active) return { text: 'Still being saved', tone: 'active' };
+  if (!s.files) return { text: 'Nothing was saved', tone: 'bad' };
+  const wrong: string[] = [];
+  if (s.missing_files) wrong.push(`${s.missing_files} ${s.missing_files === 1 ? 'file is' : 'files are'} missing`);
+  if (s.empty_files) wrong.push(`${s.empty_files} ${s.empty_files === 1 ? 'file is' : 'files are'} empty`);
+  const critical = [...new Set(s.problems.filter((p) => p.severity === 'critical').map((p) => problemText(p.code)))];
+  if (critical.length) wrong.push(critical.join(', '));
+  if (wrong.length) return { text: `Consider repeating: ${wrong.join('; ')}`, tone: 'bad' };
+  if (s.interrupted) return { text: s.segments.length > 1 ? `Interrupted: the recording has ${s.segments.length} parts` : 'Ended without Stop: the last seconds may be missing', tone: 'warning' };
+  if (s.problems.length) return { text: `Saved, with warnings: ${[...new Set(s.problems.map((p) => problemText(p.code)))].join(', ')}`, tone: 'warning' };
+  if (s.watched !== 'full') return { text: 'Files are there. Problems were not watched for', tone: 'quiet' };
+  return { text: 'All files saved, no problems noticed', tone: 'good' };
+}
+
+export const markLine = (m: Mark) => `${duration(m.at_s)}  ${m.kind}${m.text ? `: ${m.text}` : ''}`;
+
+/** To send to somebody. The gateway writes nearly the same beside the recording, see notes.py. */
+export function notesText(s: Survey): string {
+  const facts = [['Project', s.project], ['Team', s.team], ['Started', when(s)], ['Duration', duration(s.duration_s)], ['Size', `${s.files ?? 0} files, ${size(s.bytes)}`],
+    ['Files', s.segments.map((g) => `${g.folder} ${g.first}${g.last === null ? '' : ` to ${g.last}`}`).join(', ')]];
+  const out = [s.name ?? 'Unnamed', ...facts.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`)];
+  if (s.note) out.push('', s.note);
+  if (s.marks.length) out.push('', 'Marks', ...s.marks.map(markLine));
+  if (s.problems.length) out.push('', 'Problems', ...s.problems.map((p) => `${duration(p.at_s)}  ${problemText(p.code)}${p.lasted_s ? `, for ${duration(p.lasted_s)}` : ''}`));
+  return out.join('\n') + '\n';
+}
+
+export function when(s: Survey): string {
+  const iso = s.phone_started_at ?? s.started_at;
+  return iso ? new Date(iso).toLocaleString() : 'time unknown';
+}

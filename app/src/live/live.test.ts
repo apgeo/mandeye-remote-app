@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { type LiveInfo, mapHint } from '../view.ts';
 import { level, liveAddress, type LiveMessage, liveReader, type MapMessage, mapReader, type MessageReader } from './messages.ts';
-import { cameraMatrix } from './renderer.ts';
+import { cameraMatrix, markPlaces, pictureSize } from './renderer.ts';
 import { follow } from './stream.ts';
 
 // made by gateway/tests, the same as in LinkTest.kt: two points, 3 packets missed, gravity (0.1, 0, 0.995)
@@ -125,6 +125,7 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
   assert.deepEqual(asked, ['/v1/map?new=1 t', '/v1/map t']);
   assert.deepEqual(got.map.slice(0, 5).map((m) => m.kind), ['new', 'pose', 'points', 'points', 'points']);
   assert.deepEqual(a.told.slice(0, 3).map((i) => [i.state, i.tracking, i.breaks, i.walked]), [['connecting', 0, 0, 0], ['live', 3, 2, 9.5], ['unavailable', 0, 0, 0]]);
+  assert.deepEqual(a.told.slice(0, 3).map((i) => i.place), [undefined, [1, 2, 3], undefined]);
   a.end();
   await until('closed', () => !open.size);
 
@@ -151,6 +152,15 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
   await new Promise((d) => setTimeout(d, 1800));
   assert.deepEqual([c.told.length, asked.length], [told, count]); // nothing more after the end
   server.close();
+});
+
+test('marks and size of the picture', () => {
+  assert.deepEqual([...markPlaces([[1, -2.5, 0.009], [NaN, 0, 0], [0, Infinity, 0], [1, 2], [999, -999, 1]])], [100, -250, 0, 0, 32000, -32000, 100, 0]);
+  assert.equal(markPlaces([]).length, 0);
+  assert.deepEqual(pictureSize(1080, 1920), [450, 800]);
+  assert.deepEqual(pictureSize(1600, 900), [800, 450]);
+  assert.deepEqual(pictureSize(300, 150), [300, 150]);
+  assert.deepEqual(pictureSize(5000, 1), [800, 1]);
 });
 
 test('a full map is said', () => {

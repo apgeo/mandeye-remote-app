@@ -27,3 +27,9 @@ hot_c = 80.0
 controller_silent_s = 5.0
 notice_s = 300.0                            # how long one-time alerts stay, for example after a restart
 default_mb_per_s = 0.5                      # until measured
+
+[notes]                                     # names, notes and marks of the surveys, written beside the recordings
+folder = "notes"                            # on the stick
+formats = ["txt", "csv"]                    # txt: everything, to read; csv: the marks, for other programs; [] for none
+max_marks = 2000                            # per survey
+max_problems = 200

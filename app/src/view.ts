@@ -7,6 +7,9 @@ export type State = Schemas['State'];
 export type Alert = Schemas['Alert'];
 export type Survey = Schemas['Survey'];
 export type CommandResult = Schemas['CommandResult'];
+export type Details = Schemas['Details'];
+export type Mark = Schemas['Mark'];
+export type NewMark = Schemas['NewMark'];
 export type LinkState = 'off' | 'connecting' | 'waiting_wifi' | 'wifi_refused' | 'online' | 'lost' | 'unauthorized';
 export type Command = 'start' | 'stop' | 'still';
 export type Tone = 'good' | 'active' | 'warning' | 'bad' | 'quiet';
@@ -104,6 +107,7 @@ export type LiveInfo = {
   state: 'connecting' | 'live' | 'silent' | 'unavailable'; pictures: number; points: number; missed: number;
   tracking: 0 | 1 | 2 | 3; breaks: number; walked: number;
   full?: boolean; // browser only: the map has no room for new points
+  place?: number[]; // of the scanner in the map, in m
 };
 
 export function liveHint(info: LiveInfo, online: boolean): string {

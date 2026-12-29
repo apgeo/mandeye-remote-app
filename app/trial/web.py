@@ -138,9 +138,11 @@ def main_functions(b, s):
     b.see("Ready", 15, "state")
     b.tap("tab-Surveys")
     b.see("North", 10)
-    b.page.get_by_role("button", name="Rename North").click()
-    b.id("rename").fill("Höhle 1")
+    b.page.get_by_role("button", name="North, details").click()
+    b.id("name").fill("Höhle 1")
     b.tap("save")
+    b.see("Saved on the scanner", 10)
+    b.tap("back")
     b.see("Höhle 1", 10)
     b.shot("surveys")
     assert s.call("GET", "/v1/surveys")["surveys"][0]["name"] == "Höhle 1"

@@ -1,31 +1,45 @@
 import { useEffect, useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import type { Book } from '../book.ts';
 import type { ScannerLink, Snapshot } from '../link.ts';
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
-import { ALERT_TEXT, type Command, duration, mainView, minutes, rejection } from '../view.ts';
+import { ALERT_TEXT, type Command, type Details, duration, mainView, minutes, rejection } from '../view.ts';
+import { checklist, nextName, type Workflow } from '../workflow.ts';
+import type { Drafts } from './DetailsForm.tsx';
+import { Checklist } from './Checklist.tsx';
+import { Marks } from './Marks.tsx';
+import { type Remembered, StartForm } from './StartForm.tsx';
+import { Summary } from './Summary.tsx';
 
-export function MainScreen({ link, now, seenAt }: { link: ScannerLink | null; now: Snapshot; seenAt: number }) {
-  const [name, setName] = useState('');
+export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
+  link: ScannerLink | null; now: Snapshot; seenAt: number; book: Book; workflow: Workflow; remembered: Remembered; onRemember: (r: Remembered) => void;
+  drafts: Drafts; checking: boolean; finished: string | null; onFinished: (id: null) => void; onDetails: (key: string) => void; // finished: id of the recording that has just ended
+}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [, redraw] = useState(0);
   const { status } = now;
   const view = mainView(now.link, status, Platform.OS === 'web');
   const recording = status?.recording ?? null;
+  const current = recording?.survey_id ?? null;
 
   useEffect(() => {
     const timer = setInterval(() => redraw((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  const run = async (command: Command) => {
+  const run = async (command: Command, details?: Details) => {
     if (!link) return;
     setBusy(true);
     setMessage(null);
     try {
-      const result = await link.command(command, command === 'stop' ? null : name.trim() || null);
+      const result = await link.command(command, details);
       setMessage(rejection(result));
-      if (result.result === 'accepted' && command !== 'stop') setName('');
+      if (result.result === 'accepted' && command !== 'stop') {
+        p.onFinished(null);
+        p.drafts.set('start', null);
+        p.onRemember({ project: details?.project?.trim() ?? '', team: details?.team?.trim() ?? '' });
+      }
     } catch {
       // Whether the command arrived is not known, so say exactly that.
       setMessage('No answer from the scanner. Check the state above before trying again.');
@@ -37,6 +51,10 @@ export function MainScreen({ link, now, seenAt }: { link: ScannerLink | null; no
   const since = Math.max(0, (Date.now() - seenAt) / 1000);
   const tone = TONE[view.tone];
   const lidars = status?.lidars ?? [];
+  const pages = book.pages();
+  const done = recording ? undefined : pages.find((x) => x.here && x.survey.id === p.finished);
+  const page = current ? book.running(current) : '';
+  const checks = status && now.link === 'online' ? checklist(status, workflow, seenAt) : [];
   return (
     <>
       <View style={[m.banner, { backgroundColor: tone.back }]} accessibilityLiveRegion="polite">
@@ -70,15 +88,24 @@ export function MainScreen({ link, now, seenAt }: { link: ScannerLink | null; no
       {message && <Text testID="message" style={[s.text, m.message]}>{message}</Text>}
 
       {view.can.stop || status?.state === 'recording' ? (
-        <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
+        <>
+          <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
+          {recording && current && (
+            // also without a link: the marks wait on the phone
+            <Marks key={current} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent} unsafe={book.unsafe}
+              count={book.marks(page).length} onMark={(id, mark) => book.mark(view.stale ? null : link, page, id, mark)} />
+          )}
+        </>
       ) : (
         <>
-          <TextInput testID="name" style={s.input} value={name} onChangeText={setName} maxLength={100}
-            placeholder="Name of the next survey (optional)" placeholderTextColor={color.dim} />
-          <View style={s.buttons}>
-            <Button testID="start" big tone="good" label="Start" disabled={busy || !view.can.start} onPress={() => run('start')} />
-            <Button testID="still" big tone="active" label="Still scan" disabled={busy || !view.can.still} onPress={() => run('still')} />
-          </View>
+          {workflow.summary && done && (
+            <Summary key={done.key} page={done} book={book} link={link} online={now.link === 'online'} checking={p.checking} drafts={p.drafts} onDone={() => p.onFinished(null)}
+              onDetails={() => { p.onFinished(null); p.onDetails(done.key); }} />
+          )}
+          {workflow.checklist && status?.state === 'idle' && !!checks.length && <Checklist checks={checks} />}
+          {workflow.summary && p.finished && !recording && !p.checking && !done && <Text style={[s.text, m.message]}>The recording that has just ended is not in the scanner's list. Check the USB stick.</Text>}
+          <StartForm drafts={p.drafts} can={view.can} busy={busy} checks={workflow.checklist ? checks : []} remembered={p.remembered} onStart={run}
+            suggest={(project) => (workflow.suggestNames ? nextName(pages.map((x) => x.survey), project) : '')} />
         </>
       )}
 

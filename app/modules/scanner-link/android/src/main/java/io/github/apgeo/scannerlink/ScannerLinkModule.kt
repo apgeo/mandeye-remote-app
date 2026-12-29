@@ -20,7 +20,7 @@ class ScannerLinkModule : Module() {
     OnDestroy { Link.listener = null }
 
     /** What is known right now, for a screen that has just opened. */
-    Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status) }
+    Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status, "ageMs" to Link.statusAgeMs.toDouble()) }
 
     Function("start") { target: String ->
       Target.parse(target)
@@ -33,12 +33,14 @@ class ScannerLinkModule : Module() {
     }
 
     View(LiveView::class) {
-      Events("onInfo")
+      Events("onInfo", "onPicture")
       Prop("pointsPerSecond") { view: LiveView, value: Int -> view.pointsPerSecond = value }
       Prop("seconds") { view: LiveView, value: Float -> view.setSeconds(value) }
       Prop("source") { view: LiveView, value: String -> view.setSource(value) }
       Prop("mapNumber") { view: LiveView, value: Int -> view.setMapNumber(value) }
       Prop("from") { view: LiveView, value: String -> view.setFrom(value) }
+      Prop("marks") { view: LiveView, value: List<List<Double>> -> view.setMarks(value) }
+      Prop("pictureNumber") { view: LiveView, value: Int -> view.setPictureNumber(value) }
     }
 
     AsyncFunction("request") { method: String, path: String, body: String? ->

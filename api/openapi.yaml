@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -113,7 +113,7 @@ paths:
   /v1/surveys/{id}:
     put:
       operationId: renameSurvey
-      summary: Give a survey a name. The recorded files are never changed
+      summary: Change name, project, team or note of a survey. What is left out stays; empty text clears. The recorded files are never changed
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -121,10 +121,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string, maxLength: 100 }
+              $ref: '#/components/schemas/Details'
       responses:
         '200':
           description: The changed survey
@@ -132,6 +129,40 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Survey' }
         '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/surveys/{id}/marks/{mark}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: mark, in: path, required: true, description: Chosen by the phone, schema: { type: string, pattern: '^[A-Za-z0-9-]{1,40}$' } }
+    put:
+      operationId: putMark
+      summary: Add or change a mark. Sending the same one again does no harm, so the phone can repeat it after a lost link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewMark' }
+      responses:
+        '200':
+          description: The changed survey
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Survey' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteMark
+      summary: Remove a mark
+      responses:
+        '200':
+          description: The changed survey
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Survey' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
@@ -154,7 +185,10 @@ components:
               name:
                 type: string
                 maxLength: 100
-                description: Name of the survey. Used by start and still
+                description: Name of the survey. This and the next three are used by start and still
+              project: { type: string, maxLength: 100, description: 'For example the cave' }
+              team: { type: string, maxLength: 200 }
+              note: { type: string, maxLength: 4000 }
               phone_time:
                 type: string
                 format: date-time
@@ -267,6 +301,7 @@ components:
         mem_total_mb: { type: [integer, 'null'] }
         under_voltage: { type: [boolean, 'null'] }
         throttled: { type: [boolean, 'null'] }
+        time: { type: string, format: date-time, description: 'The scanner''s clock, to compare it with the phone''s' }
     Status:
       type: object
       required: [state, health, alerts, recording, storage, lidars, system, safe_to_power_off, limited]
@@ -325,9 +360,52 @@ components:
         folder: { type: string }
         first: { type: integer }
         last: { type: [integer, 'null'], description: Null while nothing is saved yet }
+    Details:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        project: { type: string, maxLength: 100 }
+        team: { type: string, maxLength: 200 }
+        note: { type: string, maxLength: 4000 }
+    NewMark:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, maxLength: 40, description: 'Free text, for example Junction' }
+        text: { type: [string, 'null'], maxLength: 500 }
+        at_s: { type: [number, 'null'], minimum: 0, description: Seconds since the start of the recording }
+        phone_time: { type: [string, 'null'], format: date-time }
+        place:
+          type: [array, 'null']
+          items: { type: number }
+          minItems: 3
+          maxItems: 3
+          description: Where in the map shown on the phone, in m. That map is a preview with an origin of its own
+    Mark:
+      type: object
+      required: [id, kind, text, at_s, phone_time, place, folder, file]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        text: { type: [string, 'null'] }
+        at_s: { type: [number, 'null'] }
+        phone_time: { type: [string, 'null'], format: date-time }
+        place: { type: [array, 'null'], items: { type: number }, minItems: 3, maxItems: 3 }
+        folder: { type: [string, 'null'] }
+        file: { type: [integer, 'null'], description: Number of the recorded file with this moment; may be one off }
+    Problem:
+      type: object
+      required: [code, severity, lidar, at_s, lasted_s]
+      description: An alert that was present during the recording
+      properties:
+        code: { $ref: '#/components/schemas/AlertCode' }
+        severity: { type: string, enum: [warning, critical] }
+        lidar: { type: [string, 'null'] }
+        at_s: { type: number }
+        lasted_s: { type: [number, 'null'], description: Null while it lasts }
     Survey:
       type: object
-      required: [id, name, kind, segments]
+      required: [id, name, kind, segments, project, team, note, marks, problems, watched]
       properties:
         id: { type: string }
         name: { type: [string, 'null'], description: Null for recordings started with the button }
@@ -341,6 +419,18 @@ components:
         segments: { type: array, items: { $ref: '#/components/schemas/Segment' } }
         files: { type: integer }
         bytes: { type: integer }
+        project: { type: [string, 'null'] }
+        team: { type: [string, 'null'] }
+        note: { type: [string, 'null'] }
+        marks: { type: array, items: { $ref: '#/components/schemas/Mark' } }
+        problems: { type: array, items: { $ref: '#/components/schemas/Problem' } }
+        watched:
+          type: string
+          enum: [full, limited, none]
+          description: Whether problems were looked for. limited with the original controller software; none for recordings found on the disk
+        empty_files: { type: integer, description: Point files without content }
+        missing_files: { type: integer, description: Numbers without a point file between the first and the last }
+        notes_files: { type: array, items: { type: string }, description: 'Files with the notes, on the stick' }
     SurveyList:
       type: object
       required: [available, writable, surveys]
@@ -488,6 +578,17 @@ components:
             segments: [{ folder: continousScanning_0003, first: 0, last: 118 }, { folder: continousScanning_0004, first: 0, last: 110 }]
             files: 230
             bytes: 1150000000
+            project: Bear Cave
+            team: Ana, Ion
+            note: Low part after the second junction only from one side.
+            marks:
+              - { id: m1, kind: Junction, text: left goes down, at_s: 312.4, phone_time: '2026-12-27T08:05:13Z', place: null, folder: continousScanning_0003, file: 62 }
+            problems:
+              - { code: controller_restarted, severity: critical, lidar: null, at_s: 598.0, lasted_s: 300.0 }
+            empty_files: 0
+            missing_files: 0
+            watched: full
+            notes_files: [notes/continousScanning_0003_0000.txt, notes/continousScanning_0003_0000.csv]
           - id: s0
             name: null
             kind: still
@@ -500,3 +601,12 @@ components:
             segments: [{ folder: stopScans_0003, first: 0, last: 0 }]
             files: 1
             bytes: 17000000
+            project: null
+            team: null
+            note: null
+            marks: []
+            problems: []
+            empty_files: 0
+            missing_files: 0
+            watched: none
+            notes_files: []
