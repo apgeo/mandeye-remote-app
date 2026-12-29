@@ -178,10 +178,12 @@ object Odometry {
             val check = settings.getJSONObject("checks").getJSONObject("stopped")
             val now = SystemClock.elapsedRealtime()
             val silent = stopped.seconds(now)
-            val phase = stopped.look(now, going && check.getBoolean("on"), check) ?: return@attempt
+            // Without a link there is an alert of its own, and what was missed is calculated afterwards.
+            val should = going && Link.state == "online" && check.getBoolean("on")
+            val phase = stopped.look(now, should, check) ?: return@attempt
             val e = JSONObject().put("id", 0).put("kind", "stopped").put("phase", phase).put("text", Stopped.text(state)).put("value", silent)
             for (k in listOf("x", "y", "z")) e.put(k, JSONObject.NULL) // no place in the map
-            tell(e, now, going)
+            tell(e, now, should)
           }
           Thread.sleep(1000)
         } while (going)

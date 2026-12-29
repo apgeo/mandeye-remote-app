@@ -30,7 +30,7 @@ older is reported as a gap. Events and metres from such a time count for the mom
 On the phone at most `stream.waiting_most_s` and 32 MB wait for their calculation.
 
 If the calculation fails, it begins again with a new map, up to five times with growing pauses. A single damaged message is left out. When nothing is calculated
-during a recording for `checks.stopped.min_s` seconds, for whatever reason, the phone says so ("Phone stopped calculating"). "New map" begins again by hand, the
+during a recording for `checks.stopped.min_s` seconds although the scanner can be reached, the phone says so ("Phone stopped calculating"); a lost link has its own alert. "New map" begins again by hand, the
 next recording by itself. Choosing another scanner begins a new map, too.
 
 Only 64 bit phones have the library (arm64-v8a, x86_64). Others, and browsers, show the scanner's map.
@@ -64,7 +64,7 @@ the worst since it began:
 | `turn` | turned too fast | degrees per second |
 | `covered` | most points very near, or no echo | share of points |
 | `gap` | points or motion data missing | s |
-| `stopped` | a recording runs, but nothing is calculated: failure, no data, no link. Told by `Odometry.kt`, not by the calculation; without a place (`x`, `y`, `z` are null) | s |
+| `stopped` | a recording runs, but nothing is calculated although the link is there: failure, no data. Told by `Odometry.kt`, not by the calculation; without a place (`x`, `y`, `z` are null) | s |
 | `clock` | the lidar's clock jumped | s |
 | `walls` | walls seen again lie beside the old ones | m |
 | `methods` | phone and scanner disagree about the last 15 s ("Both") | m |
