@@ -27,17 +27,23 @@ export function EarlierMap() {
   const maps = open || state.earlier ? o.maps() : [];
   const chosen = maps.find((m) => m.survey === state.earlier);
   const title = (m: { name: string | null; time: string; metres: number }) => `${m.name ?? new Date(m.time).toLocaleString()}, ${Math.round(m.metres)} m`;
-  if (chosen) return (
+  const unread = !!state.earlier && state.earlier_unread;
+  if (chosen || unread) return (
     <View style={v.all}>
-      <Text testID="earlier-chosen" style={v.text}>Goes on in the map of {title(chosen)}. Begin at a place you walked through then, best where the walls are uneven.</Text>
-      <Text testID="earlier-said" accessibilityLiveRegion="polite" style={v.text}>{state.numbers.loop?.said || 'Waiting for the lidar.'}</Text>
+      {unread || !chosen
+        ? <Text testID="earlier-unread" accessibilityLiveRegion="polite" style={v.text}>{chosen ? `The map of ${title(chosen)}` : 'That map'} cannot be read. This will be a new map.</Text>
+        : <>
+          <Text testID="earlier-chosen" style={v.text}>On trial: goes on in the map of {title(chosen)}. Begin at a place you walked through then, best where the walls are uneven.</Text>
+          <Text testID="earlier-said" accessibilityLiveRegion="polite" style={v.text}>{state.numbers.loop?.said || 'Waiting for the lidar.'}</Text>
+        </>}
       <Button testID="earlier-none" label="Begin a new map instead" onPress={() => { o.continueMap(null); setOpen(false); }} />
     </View>
   );
   return (
     <View style={v.all}>
-      <Button testID="earlier" label={open ? 'Begin a new map' : 'Go on in an earlier map'} onPress={() => setOpen(!open)} />
+      <Button testID="earlier" label={open ? 'Begin a new map' : 'Go on in an earlier map (on trial)'} onPress={() => setOpen(!open)} />
       {open && !maps.length && <Text style={v.text}>There is none yet. The phone keeps the map of each recording that it has calculated itself.</Text>}
+      {open && !!maps.length && <Text style={v.text}>This is on trial. The phone may not recognise the old place, or in rare cases take another one for it. The recording is the same in every case.</Text>}
       {open && maps.map((m) => <Button key={m.survey} testID={`earlier-${m.survey}`} tone="active" label={title(m)} onPress={() => o.continueMap(m.survey)} />)}
     </View>
   );
@@ -48,6 +54,7 @@ export function EarlierLine() {
   const state = useCalculation();
   const loop = state?.numbers.loop;
   if (state?.state !== 'live' || state.recording_s === null) return null;
+  if (state.earlier && state.earlier_unread) return <Text testID="earlier-line" style={v.text}>The earlier map cannot be read. This is a new map.</Text>;
   if (loop?.earlier === 'found') return <Text testID="earlier-line" style={v.text}>Grey: the earlier map.</Text>;
   if (loop?.earlier !== 'looking') return null;
   return <Text testID="earlier-line" style={v.text}>{loop.said}</Text>;
