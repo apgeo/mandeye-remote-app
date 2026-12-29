@@ -5,6 +5,12 @@
 //       the scanner's /v1/chunks.
 //       --way writes the calculated path (t x y z qx qy qz qw) for other tools: with a real recording this is private
 //       --numbers FILE.csv writes what every check measured in every chunk, for finding good limits; no coordinates
+//       --save FILE keeps the chunks that the phone would have got: a tenth of the size, and "play" takes them too. FILE.replay
+//       may be a pipe (mkfifo), so that a converted recording never lies on the disk
+//       --events FILE.csv writes every warning: seconds since the start, kind, phase, value; no coordinates
+//       --fault KIND:BEGIN:LENGTH,... spoils a .replay from BEGIN on for LENGTH seconds: gap (nothing arrives), nopoints,
+//       nomotion, cover (all points at 5 to 20 cm), blind (no echo), thin (one point of ten is left),
+//       clock (jumps by LENGTH seconds, also back), turn (turns 200 degrees per second faster)
 //   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
 //   mandeye-odometry faults [--only NAME]                causes every fault and shows what is reported, and after how long
 //   mandeye-odometry settings                all settings with their defaults
@@ -157,6 +163,29 @@ Way read_truth(const std::string& name)
     return way;
 }
 
+struct Spoil
+{
+    std::string kind;
+    double begin = 0, length = 0;
+};
+
+std::vector<Spoil> read_spoils(const std::string& text)
+{
+    std::vector<Spoil> out;
+    std::istringstream list(text);
+    for (std::string one; std::getline(list, one, ',');)
+    {
+        std::replace(one.begin(), one.end(), ':', ' ');
+        std::istringstream s(one);
+        Spoil f;
+        static const std::vector<std::string> known{ "gap", "nopoints", "nomotion", "cover", "blind", "thin", "clock", "turn" };
+        if (!(s >> f.kind >> f.begin >> f.length) || std::find(known.begin(), known.end(), f.kind) == known.end())
+            throw std::runtime_error("--fault needs KIND:BEGIN:LENGTH, see the top of tool/main.cpp");
+        out.push_back(f);
+    }
+    return out;
+}
+
 int play(const Arguments& a)
 {
     const Settings settings(a.settings.dump());
@@ -181,8 +210,17 @@ int play(const Arguments& a)
     constexpr int64_t START = 1'000'000'000;
     Table table(option(a, "numbers"));
     std::map<std::string, int> events;
+    std::ofstream told;
+    if (a.options.count("events"))
+        told.open(a.options.at("events"));
+    const std::vector<Spoil> spoils = read_spoils(option(a, "fault"));
+    std::ofstream saved;
+    if (a.options.count("save"))
+        saved.open(a.options.at("save"), std::ios::binary);
     const auto calculate = [&](const std::vector<uint8_t>& message, int64_t end)
                     {
+                        if (saved.is_open())
+                            saved.write(reinterpret_cast<const char*>(message.data()), message.size());
                         live.add(message.data(), message.size(), 0);
                         live.take_messages();
                         const Step& s = live.last();
@@ -202,8 +240,11 @@ int play(const Arguments& a)
                             }
                         }
                         for (const auto& e : nlohmann::json::parse(live.take_events()))
+                        {
                             if (e["phase"] == "begin")
                                 events[e["kind"]]++;
+                            told << (end - START) * 1e-9 << ',' << e["kind"].get<std::string>() << ',' << e["phase"].get<std::string>() << ',' << e["value"] << '\n';
+                        }
                     };
     Chunker chunker(static_cast<int>(settings.number("calculation", "samples_per_chunk")), static_cast<float>(settings.finest_thinning()),
                     [&](Chunk&& c) { calculate(write_chunk(c), c.motion.back().t); }); // through the message that the phone gets
@@ -227,11 +268,18 @@ int play(const Arguments& a)
     std::vector<char> body;
     char kind[4] = {};
     f.read(kind, 4);
-    f.seekg(0);
+    size_t looked_at = 4; // a pipe cannot go back
+    const auto next = [&](void* to, size_t size)
+    {
+        std::memcpy(to, kind, looked_at);
+        f.read(static_cast<char*>(to) + looked_at, size - looked_at);
+        looked_at = 0;
+        return static_cast<bool>(f);
+    };
     if (!std::memcmp(kind, "MLC1", 4) || !std::memcmp(kind, "MLG1", 4))
     {
         std::vector<uint8_t> message(8);
-        while (f.read(reinterpret_cast<char*>(message.data()), 8))
+        while (next(message.data(), 8))
         {
             uint32_t size;
             std::memcpy(&size, message.data() + 4, 4);
@@ -242,19 +290,44 @@ int play(const Arguments& a)
             message.resize(8);
         }
     }
-    else while (f.read(reinterpret_cast<char*>(&head), sizeof head))
+    else while (next(&head, sizeof head))
     {
         body.resize(head.size);
         if (!f.read(body.data(), head.size))
             break;
-        const int64_t t = static_cast<int64_t>(head.t) + START;
-        if (head.t * 1e-9 < from)
+        int64_t t = static_cast<int64_t>(head.t) + START;
+        const double at_s = head.t * 1e-9;
+        if (at_s < from)
             continue;
+        bool missing = false, cover = false, blind = false, fewer = false;
+        double turned = 0, turning = 0; // rad, rad/s
+        for (const Spoil& f : spoils)
+        {
+            const double since = at_s - f.begin;
+            if (since < 0)
+                continue;
+            const bool now = since < f.length;
+            missing |= now && (f.kind == "gap" || f.kind == (head.kind == 0 ? "nomotion" : "nopoints"));
+            cover |= now && f.kind == "cover";
+            blind |= now && f.kind == "blind";
+            fewer |= now && f.kind == "thin";
+            if (f.kind == "clock")
+                t += static_cast<int64_t>(f.length * 1e9);
+            if (f.kind == "turn")
+                turned += 200 * M_PI / 180 * std::min(since, f.length), turning += now ? 200 * M_PI / 180 : 0;
+        }
+        if (missing)
+            continue;
+        // what the scanner would have seen and felt, had it been turned further about its own axis
+        const Eigen::Matrix3f back = Eigen::AngleAxisf(static_cast<float>(-turned), Eigen::Vector3f::UnitZ()).toRotationMatrix();
         if (head.kind == 0 && head.size >= 24)
         {
             Motion m{ t };
             std::memcpy(m.gyro.data(), body.data(), 12);
             std::memcpy(m.force.data(), body.data() + 12, 12);
+            Eigen::Map<Eigen::Vector3f> gyro(m.gyro.data()), force(m.force.data());
+            gyro = back * gyro + Eigen::Vector3f(0, 0, static_cast<float>(turning));
+            force = back * force;
             chunker.add(m);
         }
         else if (head.kind == 1)
@@ -262,7 +335,12 @@ int play(const Arguments& a)
             {
                 std::memcpy(&p, body.data() + i * sizeof p, sizeof p);
                 // 96 points in a packet; the simulator and make_replay.py assume 100,000 per second
-                chunker.add(RawPoint{ t + static_cast<int64_t>(i) * 10'000, p.x * 0.001f, p.y * 0.001f, p.z * 0.001f, static_cast<uint8_t>(p.bright >> 3) });
+                Eigen::Vector3f at = back * Eigen::Vector3f(p.x * 0.001f, p.y * 0.001f, p.z * 0.001f);
+                if (cover && !at.isZero())
+                    at *= (0.05f + 0.15f * (i % 16) / 15) / at.norm();
+                if (blind || (fewer && i % 10))
+                    at.setZero();
+                chunker.add(RawPoint{ t + static_cast<int64_t>(i) * 10'000, at.x(), at.y(), at.z(), static_cast<uint8_t>(p.bright >> 3) });
             }
     }
     nlohmann::json n = record.numbers();
@@ -316,8 +394,10 @@ int faults(const Arguments& a)
         { "covered 4 s", { Fault::Cover, 30, 4 }, false, 60, "covered" },
         { "no echo 4 s", { Fault::Blind, 30, 4 }, false, 60, "covered" },
         { "gap 1 s", { Fault::Gap, 30, 1 }, false, 60, "gap" },
-        { "gap 5 s", { Fault::Gap, 30, 5 }, false, 60, "lost" },
-        { "clock", { Fault::Clock, 30, 0 }, false, 60, "clock" },
+        { "gap 5 s", { Fault::Gap, 30, 5 }, false, 60, "gap" },
+        { "gap 12 s", { Fault::Gap, 30, 12 }, false, 60, "gap" },
+        { "clock", { Fault::Clock, 30, 3600 }, false, 60, "clock" },
+        { "clock back", { Fault::Clock, 30, -600 }, false, 60, "clock" },
         // a small drift is mostly corrected by the old walls, so it need not be reported
         { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "any" },
         { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "any" },
@@ -351,7 +431,7 @@ int faults(const Arguments& a)
             live.add(cave.chunk(i), 0);
             live.take_messages();
             table.add(t, live);
-            record.add(live.last(), c.fault.kind == Fault::Clock && t >= c.fault.begin ? 4600 : 1000, &cave);
+            record.add(live.last(), c.fault.kind == Fault::Clock && t >= c.fault.begin ? 1000 + c.fault.length : 1000, &cave);
             for (const auto& e : nlohmann::json::parse(live.take_events()))
                 if (e["phase"] == "begin")
                 {
@@ -361,7 +441,9 @@ int faults(const Arguments& a)
                     found |= e["kind"] == c.expected;
                 }
         }
-        const bool wrong = !found || (!*c.expected && !said.empty());
+        // a gap and a clock jump are told once, not also as something else
+        const bool once = c.fault.kind == Fault::Gap || c.fault.kind == Fault::Clock;
+        const bool wrong = !found || (!*c.expected && !said.empty()) || (once && std::count(said.begin(), said.end(), '(') != 1);
         missing += wrong;
         std::printf("%s %-14s caused at %.0f s:%s\n     ", wrong ? "FAIL" : "ok  ", c.name, c.fault.begin, said.empty() ? "  nothing reported" : said.c_str());
         print("", record.numbers());

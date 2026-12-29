@@ -42,7 +42,7 @@ NEAR_MM = (100, 200, 300, 500, 1000)
 HALF = 1 << 17
 LATEST_NS = 10_000_000   # a point after its motion sample
 WAIT_NS = 50_000_000     # for points that are still on their way
-JUMP_NS = 5_000_000_000  # the lidar sends without a pause, so a longer one is its clock
+JUMP_NS = 5_000_000_000  # the lidar's clock may run ahead of this computer's by so much more than before; a pause does not do that
 HOLE_NS = 500_000_000    # in the motion data: ends a chunk, so that nothing is taken as measured during it
 LONGEST_NS = 2_000_000_000  # of a chunk; the times in it have 32 bits
 KEEP_NS = 1_000_000_000  # points older than this wait for motion data that will not come any more
@@ -76,8 +76,10 @@ class Chunker:
         self.newest = self.expected = None
         self.missed = 0
         self.jumped = False
+        self.ahead = None  # of this computer's clock, ns; the most seen, because packets can come late but not early
 
-    def packet(self, data):
+    def packet(self, data, now=None):
+        now = time.monotonic_ns() if now is None else now
         port, source, data = split(data)
         if len(data) < PACKET.size or source != (self.source or source):
             return
@@ -88,8 +90,9 @@ class Chunker:
             values = struct.unpack_from("<6f", data, PACKET.size)
             if not all(abs(v) < 100 for v in values):  # also false for "not a number"
                 return
-            if self.motion and not 0 < when - self.motion[-1][0] < JUMP_NS:
-                self.motion, self.packets, self.newest, self.jumped = [], [], None, True
+            if self.motion and (when <= self.motion[-1][0] or when - now > self.ahead + JUMP_NS):
+                self.motion, self.packets, self.newest, self.jumped, self.ahead = [], [], None, True, None
+            self.ahead = when - now if self.ahead is None else max(self.ahead, when - now)
             self.motion.append((when, *values))
         elif kind in LAYOUT and count and length <= len(data) and length >= PACKET.size + count * FORMATS[kind][1]:
             if self.expected not in (None, number) and number != 0:

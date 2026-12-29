@@ -194,7 +194,10 @@ void Checks::watch(const char* kind, bool bad, double value, const Step& step, s
         return;
     const auto say = [&](const char* phase)
     {
-        out.push_back({ kind, phase, step.times.empty() ? last_t_ : step.times.back(), place_, w.worst, message(kind, w.worst) });
+        std::string text = message(kind, w.worst);
+        if (anew_ && (text.rfind("Gap", 0) == 0 || std::string_view(kind) == "clock"))
+            text += " The map begins anew here.";
+        out.push_back({ kind, phase, step.times.empty() ? last_t_ : step.times.back(), place_, w.worst, text });
         w.said = now_;
     };
     if (bad)
@@ -237,35 +240,52 @@ std::vector<Event> Checks::add(const Chunk& chunk, const Step& step, const Odome
     const int64_t begin = chunk.motion.front().t, end = chunk.motion.back().t;
     const double length = (end - begin) * 1e-9, passed = last_t_ ? (begin - last_t_) * 1e-9 : 0;
 
-    const bool clock = last_t_ && !gone_ && (passed < -0.001 || passed > v("clock", "jump_s") || chunk.clock_jumped);
-    double hole = std::max(gone_, clock ? 0 : passed);
+    // A step forward is a pause of the lidar or of its service, unless the scanner knows better or nobody can have waited that long.
+    const bool clock = last_t_ && (passed < -0.001 || (!gone_ && (passed > v("clock", "jump_s") || chunk.clock_jumped)));
+    double hole = clock ? 0 : std::max(gone_, passed);
     for (size_t i = 1; i < chunk.motion.size(); i++)
         hole = std::max(hole, (chunk.motion[i].t - chunk.motion[i - 1].t) * 1e-9);
-    if (chunk.returns == 0)
-        hole = std::max(hole, length);
+    // the motion data may go on without points
+    pointless_ = chunk.returns ? 0 : pointless_ + length + (clock ? 0 : std::max(0.0, passed));
+    hole = std::max(hole, pointless_);
     now_ += length + (clock ? 0 : std::max(0.0, passed));
     last_t_ = end;
     gone_ = 0;
     if (!step.poses.empty())
         place_ = step.poses.back().translation();
 
-    watch("gap", hole >= v("gap", "gap_s") || chunk.missed >= v("gap", "missed_packets"), std::max(hole, chunk.missed * 0.001), step, out);
+    const bool gap = hole >= v("gap", "gap_s"), broken = step.state == State::Lost;
+    if (gap || clock)
+        anew_ = broken;
+    if ((gap && watches_.at("gap").on) || (clock && watches_.at("clock").on))
+        cause_told_ = now_;
+    watch("gap", gap || chunk.missed >= v("gap", "missed_packets"), std::max(hole, chunk.missed * 0.001), step, out);
     watch("clock", clock, std::abs(passed), step, out);
 
-    if (step.state == State::Lost)
+    if (broken)
     {
-        lost_until_ = now_ + 1;
+        // One cause, one message: a pause that ended the part has just been told. It is lost only if no new part begins.
+        if (!lost_)
+            lost_quiet_until_ = now_ - cause_told_ < 1 ? now_ + 3 : -1;
+        lost_ = true;
         walls_.clear();
         methods_.broken();
     }
-    const bool lost = now_ < lost_until_;
-    watch("lost", lost, 0, step, out);
+    else if (step.placed)
+        lost_ = false;
+    const bool lost = lost_;
+    watch("lost", lost && now_ >= lost_quiet_until_, 0, step, out);
 
     const bool fine = step.placed && !lost;
     if (!fine)
-        part_since_ = now_;
-    const bool settled = now_ - part_since_ > v("weak", "grace_s"); // a map that has just begun has few cells to match
-    watch("weak", fine && settled && (step.matched < v("weak", "matched_share") || step.off_wall > v("weak", "off_wall_m")), step.matched, step, out);
+        part_since_ = now_, moved_ = false;
+    else if (now_ - part_since_ <= v("weak", "grace_s"))
+        part_place_ = place_;
+    else
+        moved_ |= (place_ - part_place_).norm() > v("weak", "grace_m");
+    // The map grows only while moving: at rest it has a tenth of a second of points, and few of the next ones meet them.
+    poor_ = moved_ && fine && (step.matched < v("weak", "matched_share") || step.off_wall > v("weak", "off_wall_m"));
+    watch("weak", poor_, step.matched, step, out);
     watch("direction", fine && step.hold < v("direction", "hold"), step.hold, step, out);
     watch("turn", step.turn > v("turn", "turn_dps"), step.turn, step, out);
 

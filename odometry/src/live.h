@@ -30,6 +30,7 @@ public:
     const Checks& checks() const { return checks_; }
 
 private:
+    void calculate(const Chunk& chunk, double waiting);
     void write(const void* data, size_t size);
     void show(const Step& step);
 
@@ -45,6 +46,7 @@ private:
     Eigen::Isometry3d pose_ = Eigen::Isometry3d::Identity();
     double walked_ = 0, now_ = 0, waiting_ = 0, load_ = 0, lost_until_ = -1;
     uint32_t breaks_ = 0, run_ = 0, next_ = 0;
+    bool lost_ = false; // and nothing is followed since
     uint64_t chunks_ = 0;
     int heat_ = 0, next_event_ = 1;
     int64_t last_t_ = 0;

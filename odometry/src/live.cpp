@@ -41,6 +41,12 @@ void Live::add(const Chunk& chunk, double waiting)
 {
     if (chunk.motion.empty())
         return;
+    for (const Chunk& piece : pieces(chunk, settings_.number("calculation", "bridge_s")))
+        calculate(piece, waiting);
+}
+
+void Live::calculate(const Chunk& chunk, double waiting)
+{
     chunks_++;
     waiting_ = waiting;
     step_ = odometry_.add(chunk);
@@ -78,9 +84,10 @@ void Live::scanner(int64_t t, const float place[3], const float turn[4], bool so
 void Live::show(const Step& step)
 {
     if (step.state == State::Lost)
-        lost_until_ = now_ + 4;
-    const bool poor = step.placed && step.matched < settings_.check("weak", "matched_share");
-    const uint32_t status = now_ < lost_until_ ? 3 : !step.placed ? 0 : poor ? 2 : 1;
+        lost_ = true, lost_until_ = now_ + 1;
+    else if (step.placed)
+        lost_ = false;
+    const uint32_t status = lost_ || now_ < lost_until_ ? 3 : !step.placed ? 0 : checks_.poor() ? 2 : 1;
     if (step.placed)
     {
         const Eigen::Vector3d at = step.poses.back().translation();
@@ -158,7 +165,8 @@ std::string Live::numbers() const
     return nlohmann::json{ { "preset", automatic_.preset() }, { "reason", automatic_.reason() }, { "chunks", chunks_ }, { "load", load_ },
                            { "waiting_s", waiting_ }, { "ms", step_.wall_ms }, { "matched", step_.matched }, { "off_wall_m", step_.off_wall },
                            { "hold", step_.hold }, { "repetitions", step_.repetitions }, { "speed_mps", step_.speed }, { "turn_dps", step_.turn },
-                           { "map_cells", step_.map_cells }, { "wide", step_.wide ? 1 : 0 }, { "breaks", breaks_ }, { "walked_m", walked_ } }
+                           { "map_cells", step_.map_cells }, { "placed", step_.placed ? 1 : 0 }, { "wide", step_.wide ? 1 : 0 },
+                           { "breaks", breaks_ }, { "walked_m", walked_ } }
         .dump();
 }
 } // namespace live

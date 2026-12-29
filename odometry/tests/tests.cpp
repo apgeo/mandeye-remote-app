@@ -4,6 +4,7 @@
 #include "live.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 
@@ -93,6 +94,64 @@ void cutting()
     CHECK(out[0].points[0].sample == 0 && out[0].points.back().sample == 19);
     CHECK(out[2].returns == 200 + 11); // points up to 10 ms after the last sample before the hole still count
     CHECK(out[1].number == 1);
+    c.add(Motion{ 500'000'000 });
+    c.add(Motion{ 1'100'000'000 }); // a long hole ends a chunk
+    CHECK(out.size() == 5 && out[4].motion.back().t == 500'000'000);
+}
+
+void holes()
+{
+    Chunk c = quiet(1'000'000'000, 3);
+    c.missed = 2;
+    c.near[2] = 100;
+    for (uint8_t i = 0; i < 20; i++)
+        c.points.push_back({ 1.0f + i, 0, 0, i, 0 });
+    CHECK(pieces(c, 0.5).size() == 1 && pieces(c, 0.5)[0].points.size() == 20);
+    CHECK(pieces(Chunk{}, 0.5).size() == 1);
+    Chunk hole = c;
+    for (int i = 5; i < 20; i++)
+        hole.motion[i].t += 1'800'000'000;
+    auto p = pieces(hole, 0.5);
+    CHECK(p.size() == 2 && p[0].motion.size() == 5 && p[1].motion.size() == 15 && p[0].points.size() == 5 && p[1].points.size() == 15);
+    CHECK(p[1].points[0].sample == 0 && p[1].points[0].x == 6 && p[0].returns == 2500 && p[1].returns == 7500 && p[1].near[2] == 75);
+    CHECK(p[0].missed == 2 && p[1].missed == 0);
+    Chunk back = c;
+    for (int i = 5; i < 20; i++)
+        back.motion[i].t -= 900'000'000;
+    CHECK(pieces(back, 0.5).size() == 2);
+    std::swap(c.motion[7], c.motion[8]); // only mixed up
+    p = pieces(c, 0.5);
+    CHECK(p.size() == 1 && p[0].motion.size() == 19 && p[0].points.size() == 20 && p[0].points[19].sample == 18);
+
+    // through the whole calculation: walking on while nothing arrives, the hole inside a chunk
+    const Settings s;
+    Cave cave(0.1f, true);
+    std::atomic<float> progress{ 0 };
+    cave.prepare(24, 4, progress, std::atomic<bool>{ false });
+    Live live(s);
+    std::string said;
+    for (int i = 0; i < 238; i++)
+    {
+        if (i >= 200 && i < 218)
+            continue;
+        Chunk now = cave.chunk(i);
+        if (i == 199) // the second half is that of the chunk 1.8 s later
+        {
+            const Chunk later = cave.chunk(217);
+            std::copy(later.motion.begin() + 10, later.motion.end(), now.motion.begin() + 10);
+            std::erase_if(now.points, [](const Point& q) { return q.sample >= 10; });
+            for (const Point& q : later.points)
+                if (q.sample >= 10)
+                    now.points.push_back(q);
+        }
+        live.add(now, 0);
+        for (const auto& e : nlohmann::json::parse(live.take_events()))
+            if (e["phase"] == "begin")
+                said += e["kind"].get<std::string>() + " ";
+        CHECK(i < 32 || i == 199 || i == 218 || nlohmann::json::parse(live.numbers())["placed"] == 1);
+    }
+    CHECK(said == "gap ");
+    CHECK(nlohmann::json::parse(live.numbers())["breaks"] == 1); // not bridged as if nothing had been
 }
 
 void settings()
@@ -107,6 +166,13 @@ void settings()
     CHECK(error([] { Settings(R"({"calculation":{"threads":"two"}})"); }) == "calculation.threads: must be a number");
     CHECK(error([] { Settings(R"({"checks":{"lost":{"sound":1}}})"); }) == "checks.lost.sound: must be true or false");
     CHECK(error([] { Settings(R"({"where":"moon"})"); }).find("where: must be one of") == 0);
+    // values that would hang, silence everything or never stop talking
+    for (const char* bad : { R"({"checks":{"walls":{"apart_most_m":1e6,"grid_m":0.02}}})", R"({"checks":{"walls":{"apart_most_m":5,"grid_m":0.02}}})",
+                             R"({"calculation":{"settle_s":1e6}})", R"({"calculation":{"near_m":5,"far_m":5}})", R"({"checks":{"turn":{"repeat_s":0}}})",
+                             R"({"stream":{"waiting_most_s":600}})", R"({"checks":{"weak":{"min_s":1e6}}})", R"({"checks":{"weak":{"grace_s":1e6}}})" })
+        CHECK(error([&] { Settings{ bad }; }).find(" must be ") != std::string::npos);
+    CHECK(error([] { Settings(R"({"calculation":{"near_m":5,"far_m":5}})"); }) == "calculation.near_m: must be less than far_m, which is 5");
+    CHECK(error([] { Settings(R"({"checks":{"walls":{"apart_most_m":3}}})"); }) == "");
     CHECK(error([] { Settings("{"); }).find("not JSON") != std::string::npos);
 }
 
@@ -138,7 +204,7 @@ void choice()
 
 void warnings()
 {
-    const Settings s(R"({"checks":{"turn":{"min_s":0.3,"clear_s":1,"repeat_s":2}}})");
+    const Settings s(R"({"checks":{"turn":{"min_s":0.3,"clear_s":1,"repeat_s":5}}})");
     Odometry map(s);
     Checks checks(s);
     int64_t t = 1'000'000'000;
@@ -162,7 +228,7 @@ void warnings()
     CHECK(run(5, 10) == "");
     CHECK(run(10, 200) == "turn:begin ");
     CHECK(run(5, 10) == ""); // not over yet
-    CHECK(run(12, 200) == "turn:repeat ");
+    CHECK(run(42, 200) == "turn:repeat ");
     CHECK(run(20, 10) == "turn:end ");
     CHECK(run(1, 0, 500'000'000) == "gap:begin ");
     CHECK(run(60, 0) == "gap:end ");
@@ -171,6 +237,84 @@ void warnings()
     CHECK(run(1, 0, 3'600'000'000'000) == "clock:begin ");
     checks.gone(3);
     CHECK(run(1, 0, 3'000'000'000).find("gap:begin") != std::string::npos);
+    CHECK(run(60, 0) == "clock:end gap:end " || said == "gap:end clock:end ");
+    CHECK(run(1, 0, 20'000'000'000) == "gap:begin "); // a step forward is a pause
+    CHECK(run(60, 0) == "gap:end ");
+    said.clear();
+    for (int i = 0; i < 10; i++, t += 100'000'000) // motion data without points
+    {
+        Chunk c = quiet(t, n++);
+        c.returns = 0;
+        for (const Event& e : checks.add(c, Step{}, map, 0))
+            said += e.kind + ":" + e.phase + " ";
+    }
+    CHECK(said == "gap:begin ");
+}
+
+//! "lost" and the messages of what caused it.
+void losing()
+{
+    const Settings s;
+    Odometry map(s);
+    Checks checks(s);
+    int64_t t = 1'000'000'000;
+    uint32_t n = 0;
+    double now = 0;
+    const auto run = [&](int chunks, State state, bool placed, int64_t jump = 0)
+    {
+        std::string said;
+        t += jump;
+        for (int i = 0; i < chunks; i++, t += 100'000'000, now += 0.1)
+        {
+            Step step;
+            step.state = i == 0 || state != State::Lost ? state : State::Waiting;
+            step.placed = placed;
+            step.matched = 1, step.hold = 0.3;
+            if (placed)
+                step.times = { t }, step.poses = { Eigen::Isometry3d::Identity() };
+            for (const Event& e : checks.add(quiet(t, n++), step, map, 0))
+                said += e.kind + ":" + e.phase + (e.text.find("anew") == std::string::npos ? " " : "(anew) ");
+        }
+        return said;
+    };
+    CHECK(run(50, State::Following, true) == "");
+    CHECK(run(100, State::Lost, false) == "lost:begin "); // still open after 10 s without a place
+    CHECK(run(5, State::Following, true) == "");
+    CHECK(run(20, State::Following, true) == "lost:end ");
+    // one cause, one message
+    CHECK(run(2, State::Lost, false, 8'000'000'000) == "gap:begin(anew) ");
+    CHECK(run(100, State::Following, true) == "gap:end(anew) ");
+    CHECK(run(2, State::Lost, false, -8'000'000'000) == "clock:begin(anew) ");
+    CHECK(run(100, State::Following, true) == "clock:end(anew) ");
+    // but if nothing can be followed after the pause, that is said too
+    CHECK(run(40, State::Lost, false, 8'000'000'000) == "gap:begin(anew) lost:begin ");
+}
+
+//! At rest the map does not grow, and few points meet it: that is no poor view.
+void poor_view()
+{
+    const Settings s;
+    Odometry map(s);
+    Checks checks(s);
+    int64_t t = 1'000'000'000;
+    uint32_t n = 0;
+    const auto run = [&](int chunks, double matched, double speed)
+    {
+        static double x = 0;
+        std::string said;
+        for (int i = 0; i < chunks; i++, t += 100'000'000)
+        {
+            Step step;
+            step.state = State::Following, step.placed = true, step.hold = 0.3, step.matched = matched;
+            step.times = { t }, step.poses = { Eigen::Isometry3d(Eigen::Translation3d(x += speed * 0.1, 0, 0)) };
+            for (const Event& e : checks.add(quiet(t, n++), step, map, 0))
+                said += e.kind + ":" + e.phase + " ";
+        }
+        return said;
+    };
+    CHECK(run(600, 0.05, 0) == "");
+    CHECK(run(30, 0.9, 0.7) == "");
+    CHECK(run(20, 0.1, 0.7) == "weak:begin " && checks.poor());
 }
 
 void two_methods()
@@ -206,6 +350,7 @@ void scanner_messages()
     live.add(m.data(), m.size(), 0);
     live.add(m.data(), m.size(), 0); // twice
     CHECK(nlohmann::json::parse(live.numbers())["chunks"] == 1);
+    CHECK(nlohmann::json::parse(live.numbers())["placed"] == 0);
     const uint32_t gone[] = { 0x31474C4D, 12, 0, 11, 40 }; // "MLG1"
     live.add(reinterpret_cast<const uint8_t*>(gone), sizeof gone, 0);
     c = quiet(4'100'000'000, 41);
@@ -217,6 +362,41 @@ void scanner_messages()
     const auto out = live.take_messages();
     CHECK(out.size() == 8 + 2 * 56 && !std::memcmp(out.data(), "MPX1", 4) && !std::memcmp(out.data() + 8, "MPP1", 4));
     CHECK(error([&] { live.add(m.data(), 20, 0); }) != "");
+}
+
+//! A gyroscope that shows 12 degrees per second at rest, less and less while it warms up: found with real recordings.
+void gyro_error()
+{
+    Cave cave(0.1f, true);
+    std::atomic<float> progress{ 0 };
+    cave.prepare(30, 4, progress, std::atomic<bool>{ false });
+    const Settings s(R"({"quality":"balanced"})");
+    for (const int waiting : { 0, 600 }) // chunks at rest before walking
+    {
+        Odometry map(s);
+        double off = 0, tilted = 0;
+        for (int i = 0; i < waiting + 300; i++)
+        {
+            const int same = i < waiting ? i % 25 : i - waiting;
+            Chunk c = cave.chunk(same);
+            for (Motion& m : c.motion)
+            {
+                m.t += (i - same) * 100'000'000ll;
+                m.gyro[1] += (12 - 0.005 * i) * M_PI / 180; // 3 degrees per second less after a minute
+            }
+            const Step step = map.add(c);
+            if (!step.placed || i < waiting + 5)
+                continue;
+            const Eigen::Isometry3d truth = cave.truth(cave.chunk(same).motion.back().t * 1e-9 - 1000), start = cave.truth(0);
+            off = std::max(off, std::abs(step.poses.back().translation().norm() - (truth.translation() - start.translation()).norm()));
+            const Eigen::Vector3d up = step.poses.back().linear().row(2), up_truth = truth.linear().row(2);
+            tilted = std::max(tilted, std::acos(std::min(1.0, up.dot(up_truth))) * 180 / M_PI);
+        }
+        CHECK(off < 0.25);
+        CHECK(tilted < 1.5);
+        if (std::getenv("SHOW"))
+            std::printf("gyro error, %d s at rest: off by at most %.2f m, tilted by at most %.2f degrees\n", waiting / 10, off, tilted);
+    }
 }
 
 void other_grid()
@@ -280,11 +460,15 @@ int main()
     messages();
     thinning();
     cutting();
+    holes();
     settings();
     choice();
     warnings();
+    losing();
+    poor_view();
     two_methods();
     scanner_messages();
+    gyro_error();
     other_grid();
     large_room();
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);

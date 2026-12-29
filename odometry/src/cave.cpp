@@ -186,7 +186,7 @@ Chunk Cave::chunk(int64_t index) const
     const auto round = static_cast<int64_t>(LAP * 10), begin = static_cast<int64_t>(BEGIN * 10);
     const int64_t same = straight_ || fault_.kind != Fault::None || index < begin + round ? index : begin + (index - begin) % round;
     Chunk c = same < static_cast<int64_t>(ready_.size()) ? ready_[same] : make(same);
-    const int64_t later = (index - same) * 100'000'000 + (fault_.kind == Fault::Clock && index * 0.1 >= fault_.begin ? 3'600'000'000'000 : 0);
+    const int64_t later = (index - same) * 100'000'000 + (fault_.kind == Fault::Clock && index * 0.1 >= fault_.begin ? static_cast<int64_t>(fault_.length * 1e9) : 0);
     for (Motion& m : c.motion)
         m.t += later;
     c.number = static_cast<uint32_t>(index);

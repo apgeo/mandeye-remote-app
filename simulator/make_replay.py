@@ -1,17 +1,16 @@
 """Prepare a file that livox_sim.py --replay plays through the real Livox driver.
 
 usage: make_replay.py cave OUT.replay [--seconds 60] [--points-per-second 100000]
-       make_replay.py recording OUT.replay FOLDER [--first N] [--files N]
+       make_replay.py recording OUT.replay FOLDER [--first N] [--files N] [--lidar ID]
 
 cave:       an invented cave passage, walked through at 0.7 m/s; the true path is written to OUT.truth.csv
             (t, x, y, z, qx, qy, qz, qw), so that a calculated trajectory can be compared with it.
-recording:  lidar*.laz and imu*.csv of a MANDEYE recording. Such files stay on the owner's machines.
+recording:  lidar*.laz and imu*.csv of a MANDEYE recording. Such files stay on the owner's machines. Prints only counts.
 
 File: records of  <Q time_ns><B kind: 0 motion, 1 points><H bytes>  and the payload of a Livox data packet.
 Needs numpy, scipy; for recordings also laspy with lazrs.
 """
 import argparse
-import csv
 import pathlib
 import struct
 
@@ -80,31 +79,73 @@ def cave(out, seconds, rate):
     write(out, (t * 1e9).astype("u8"), points, (ti * 1e9).astype("u8"), imu)
 
 
-def recording(out, folder, first, count):
+def motion_of(file, lidar):
+    """Times in ns, and gyroscope (rad/s) with acceleration (g). Old files have no line with names."""
+    with open(file) as f:
+        lines = [line.split() for line in f]
+    names = ["timestamp", "gyroX", "gyroY", "gyroZ", "accX", "accY", "accZ", "imuId"]
+    if lines and not lines[0][0][:1].isdigit():
+        names = lines.pop(0)
+    use = [names.index(c) for c in ("timestamp", "gyroX", "gyroY", "gyroZ", "accX", "accY", "accZ")]
+    which = names.index("imuId") if "imuId" in names else -1
+    rows = [r for r in lines if len(r) > max(use) and (which < 0 or len(r) <= which or int(float(r[which])) == lidar)]
+    t = np.array([int(float(r[use[0]])) for r in rows], "i8")
+    return t, np.array([[float(r[i]) for i in use[1:]] for r in rows], "<f4").reshape(-1, 6)
+
+
+def packets(t, most):
+    """Where packets begin: after a hole in the time, or when one is full."""
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(t) > 500_000) + 1, [len(t)]])
+    return [int(i) for a, b in zip(edges[:-1], edges[1:]) for i in range(a, b, most)]
+
+
+def recording(out, folder, first, count, lidar):
+    """One file after the other, so that the memory needed does not grow with the recording."""
     import laspy
-    lidar = sorted(folder.rglob("lidar*.laz"))[first:][:count]
-    lidar = [f for f in lidar if f.stat().st_size]
-    times, clouds = [], []
-    for f in lidar:
-        las = laspy.read(f)
-        p = np.empty(len(las.points), POINT)
-        for axis in "xyz":
-            p[axis] = np.round(np.asarray(las[axis]) * 1000)
-        p["i"], p["tag"] = np.clip(np.asarray(las.intensity), 0, 255), 0
-        clouds.append(p)
-        times.append((np.asarray(las.gps_time) * 1e9).astype("u8"))
-    t, points = np.concatenate(times), np.concatenate(clouds)
-    order = np.argsort(t, kind="stable")
-    motion = []
-    for f in lidar:
-        with open(f.with_name(f.name.replace("lidar", "imu").replace(".laz", ".csv"))) as g:
-            text = csv.reader(g, delimiter=" ")
-            names = {n: i for i, n in enumerate(next(text))}
-            use = [names[c] for c in ("timestamp", "gyroX", "gyroY", "gyroZ", "accX", "accY", "accZ")]
-            motion += [[float(r[i]) for i in use] for r in text if len(r) >= len(names)]
-    motion = np.array(motion)
-    motion = motion[np.argsort(motion[:, 0], kind="stable")]
-    write(out, t[order], points[order], motion[:, 0].astype("u8"), motion[:, 1:].astype("<f4"))
+    files = [f for f in sorted(folder.rglob("lidar*.laz")) if f.stat().st_size][first:][:count]
+    held, zero, most, end, numbers = [], None, 0, 0, [0, 0]
+    with open(out, "wb") as f:
+        def put(records):
+            for when, kind, data in records:
+                f.write(struct.pack("<QBH", max(0, when - zero), kind, len(data)) + data)
+                numbers[kind] += len(data) // (POINT.itemsize if kind else 24)
+
+        for file in files:
+            las = laspy.read(file)
+            mine = np.asarray(las.user_data) == lidar
+            points = np.empty(int(mine.sum()), POINT)
+            for axis in "xyz":
+                points[axis] = np.round(np.asarray(las[axis])[mine] * 1000)
+            points["i"], points["tag"] = np.clip(np.asarray(las.intensity)[mine], 0, 255), 0
+            t = np.round(np.asarray(las.gps_time)[mine] * 1e9).astype("i8")
+            order = np.argsort(t, kind="stable")
+            t, points = t[order], points[order]
+            if not most and len(t) > 1:
+                # "mandeye-odometry play" takes 10 us from point to point of a packet. For a lidar with another rate the
+                # packets are made so small that no point is off by more than a quarter of a millisecond.
+                most = int(np.clip(250_000 / max(1, abs(np.median(np.diff(t)) - 10_000)), 8, PER_PACKET))
+            begins = packets(t, most or PER_PACKET)
+            new = [(int(t[a]), 1, points[a:b].tobytes()) for a, b in zip(begins, [*begins[1:], len(t)])]
+            ti, motion = motion_of(file.with_name(file.name.replace("lidar", "imu").replace(".laz", ".csv")), lidar)
+            new += [(int(a), 0, m.tobytes()) for a, m in zip(ti, motion)]
+            if not new:
+                continue
+            new.sort(key=lambda r: r[0])
+            if zero is None:
+                zero = new[0][0]
+            if new[0][0] < end - 1_000_000_000:  # the clock was set back
+                put(held)
+                held = []
+            held = sorted(held + new, key=lambda r: r[0])
+            end = held[-1][0]
+            ready = sum(r[0] <= end - 500_000_000 for r in held)  # the next file may overlap
+            put(held[:ready])
+            held = held[ready:]
+        put(held)
+    if zero is None:
+        raise SystemExit("nothing found: no lidar*.laz with data of this lidar")
+    print(f"{out.name}: {len(files)} files, {(end - zero) / 1e9:.1f} s, {numbers[1] / 1e6:.1f} million points, {numbers[0]} motion records")
+    return zero
 
 
 def write(out, t, points, ti, imu):
@@ -128,8 +169,9 @@ if __name__ == "__main__":
     p.add_argument("--points-per-second", type=int, default=100_000)
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--files", type=int, default=24)
+    p.add_argument("--lidar", type=int, default=0, help="which one, if several were recorded")
     a = p.parse_args()
     if a.kind == "cave":
         cave(a.out, a.seconds, a.points_per_second)
     else:
-        recording(a.out, a.folder, a.first, a.files)
+        recording(a.out, a.folder, a.first, a.files, a.lidar)

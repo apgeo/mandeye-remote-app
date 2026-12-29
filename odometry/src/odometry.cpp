@@ -104,6 +104,9 @@ struct Odometry::Inside
     Vector3d gyro_error = Vector3d::Zero(); // degrees per second
     Vector3d gyro_sum = Vector3d::Zero(), gyro_squares = Vector3d::Zero();
     int gyro_count = 0;
+    int64_t rest_since = 0; // ns
+    bool correct_gyro = true;
+    std::vector<Motion> at_start; // until ready
     double began = 0;
     bool wide = false; // see look_around
     double other_for = 0; // s, for so long the points have said the opposite
@@ -138,6 +141,7 @@ struct Odometry::Inside
     {
         spdlog::set_level(spdlog::level::off); // HDMapping reports every chunk
         keep_memory();
+        correct_gyro = settings.all()["calculation"]["correct_gyro"].get<bool>();
         const auto c = [&](const char* name) { return settings.number("calculation", name); };
         const int n = static_cast<int>(c("threads"));
         threads = std::make_unique<tbb::global_control>(tbb::global_control::max_allowed_parallelism, n);
@@ -224,8 +228,7 @@ struct Odometry::Inside
         return Eigen::Quaterniond(q.element.w, q.element.x, q.element.y, q.element.z).normalized().toRotationMatrix();
     }
 
-    //! At the beginning the scanner should be at rest: what the gyroscope shows then is its error.
-    void rest(const Chunk& chunk)
+    void sum_up(const Chunk& chunk)
     {
         for (const Motion& m : chunk.motion)
         {
@@ -234,16 +237,53 @@ struct Odometry::Inside
             gyro_squares += g.cwiseProduct(g);
             gyro_count++;
         }
+    }
+
+    //! What the gyroscope shows at rest is its error. Only the spread tells rest: errors of 12 degrees per second have been seen.
+    bool at_rest(Vector3d& error)
+    {
+        error = gyro_sum / gyro_count;
+        const Vector3d spread = (gyro_squares / gyro_count - error.cwiseProduct(error)).cwiseMax(0).cwiseSqrt();
+        gyro_sum = gyro_squares = Vector3d::Zero();
+        gyro_count = 0;
+        return spread.norm() < settings.number("calculation", "rest_dps") && error.norm() < settings.number("calculation", "gyro_error_most_dps");
+    }
+
+    //! At the beginning the scanner should be at rest. The way up is found once more without the error of the gyroscope.
+    void rest(const Chunk& chunk)
+    {
+        sum_up(chunk);
+        at_start.insert(at_start.end(), chunk.motion.begin(), chunk.motion.end());
         const double now = chunk.motion.back().t * 1e-9;
         if (began == 0)
             began = chunk.motion.front().t * 1e-9;
         if (now - began < settings.number("calculation", "settle_s") - 1e-3 && now >= began)
             return;
         ready = true;
-        const Vector3d mean = gyro_sum / gyro_count, spread = (gyro_squares / gyro_count - mean.cwiseProduct(mean)).cwiseMax(0).cwiseSqrt();
-        const double still = settings.number("calculation", "rest_dps");
-        if (settings.all()["calculation"]["correct_gyro"].get<bool>() && mean.norm() < still && spread.norm() < still)
-            gyro_error = mean;
+        Vector3d error;
+        if (at_rest(error) && correct_gyro)
+        {
+            gyro_error = error;
+            FusionAhrsReset(&tilt);
+            tilt_begun = false;
+            for (const Motion& m : at_start)
+                turn(m);
+        }
+        at_start = {};
+    }
+
+    //! The error changes while the lidar warms up (seen: half a degree per second in a minute), so later rests are used too.
+    void rest_again(const Chunk& chunk)
+    {
+        if (gyro_count == 0)
+            rest_since = chunk.motion.front().t;
+        sum_up(chunk);
+        const double lasted = (chunk.motion.back().t - rest_since) * 1e-9;
+        if (lasted >= 0 && lasted < 2)
+            return;
+        Vector3d error;
+        if (at_rest(error) && correct_gyro && (error - gyro_error).norm() < settings.number("calculation", "rest_dps"))
+            gyro_error = error;
     }
 
     void new_part()
@@ -373,8 +413,8 @@ struct Odometry::Inside
 
         std::vector<float> speeds;
         for (const Motion& m : chunk.motion)
-            speeds.push_back(std::sqrt(m.gyro[0] * m.gyro[0] + m.gyro[1] * m.gyro[1] + m.gyro[2] * m.gyro[2]));
-        out.turn = median(speeds) * DEGREES;
+            speeds.push_back(static_cast<float>((Vector3d(m.gyro[0], m.gyro[1], m.gyro[2]) * DEGREES - gyro_error).norm()));
+        out.turn = median(speeds);
 
         // A long time without data, or another clock: what lies between is unknown, so a new part begins at the last place.
         const double usual = (end - begin) / (chunk.motion.size() - 1);
@@ -389,11 +429,12 @@ struct Odometry::Inside
 
         if (!ready)
         {
-            rest(chunk);
             for (const Motion& m : chunk.motion)
                 turn(m);
+            rest(chunk);
             return out;
         }
+        rest_again(chunk);
 
         WorkerData now;
         for (const Motion& m : chunk.motion)
@@ -530,6 +571,7 @@ struct Odometry::Inside
 
         double walked = 0; // stays below the limit, so the map is only added to
         std::vector<Point3Di> unused;
+        const uint64_t revision = p.buckets_indoor_revision;
         process_worker_step_update_rgd_after(walked, p, unused, now, lookups, points, map_updated);
 
         if (out.state != State::Lost)
@@ -542,8 +584,14 @@ struct Odometry::Inside
             out.seen.push_back(q.point.cast<float>());
             out.bright.push_back(static_cast<uint8_t>(q.intensity));
         }
-        // the map leaves out chunks without movement, so what is kept for making it again does too
-        if (recent.empty() || (here.translation() - last.translation()).norm() > 0.01)
+        // HDMapping leaves out chunks without movement. A map that begins at rest would then have a tenth of a second of points,
+        // and since the lidar never looks twice at the same places, few of the next ones would meet them.
+        const Eigen::AngleAxisd turned_by(now.intermediate_trajectory.front().linear().transpose() * here.linear());
+        const bool filled = p.buckets_indoor_revision == revision && count < 20 && std::abs(turned_by.angle()) * DEGREES < 1;
+        if (filled)
+            update_map(in_map, now.intermediate_trajectory.front().translation());
+        // what is kept for making the map again leaves them out too
+        if (filled || recent.empty() || (here.translation() - last.translation()).norm() > 0.01)
             remember(in_map, here.translation());
         for (size_t k = 0; k < chunk.motion.size(); k++)
         {

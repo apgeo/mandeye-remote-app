@@ -98,6 +98,23 @@ class Making(unittest.TestCase):
         self.assertEqual([h["number"] for h in heads], list(range(before, before + 9)))
         self.assertGreaterEqual(heads[0]["begin"], 10**18)
 
+    def test_a_pause_is_not_a_clock_that_jumped(self):
+        first = [i * 5 * MS for i in range(60)]  # until 295 ms
+        later = lambda begin: [begin + i * 5 * MS for i in range(60)]  # noqa: E731
+        cases = {
+            "pause": (later(12_000 * MS), later(12_000 * MS), 0),
+            "long pause": (later(600_000 * MS), later(600_000 * MS), 0),
+            "this service was held up, and what did not fit is lost": (later(300 * MS) + later(25_000 * MS), [30_000 * MS] * 120, 0),
+            "clock set forward": (later(12_000 * MS), later(300 * MS), 1),
+            "clock set back during a pause": (later(100 * MS), later(12_000 * MS), 1),
+        }
+        for name, (lidar, here, jumps) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                for when, now in zip(first + lidar, first + here):
+                    self.chunker.packet(motion(when), now + 7 * MS)
+                self.assertEqual(sum(read(m)[0]["jumped"] for m in self.out), jumps)
+
     def test_without_points_and_other_lidar_and_damage(self):
         self.feed([motion(i * 5 * MS) for i in range(60)])
         self.assertEqual([read(m)[0]["returns"] for m in self.out], [0, 0])
