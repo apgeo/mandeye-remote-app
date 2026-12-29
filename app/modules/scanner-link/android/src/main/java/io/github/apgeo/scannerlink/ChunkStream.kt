@@ -22,6 +22,64 @@ object Messages {
 
   fun kind(message: ByteArray) = String(message, 0, 4, Charsets.US_ASCII)
   fun number(message: ByteArray, at: Int) = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN).getInt(at)
+  fun long(message: ByteArray, at: Int) = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN).getLong(at)
+}
+
+private const val CHUNK_HEAD = 56
+
+/** A message that waits for its calculation. */
+class Arrived(val message: ByteArray, private val clock: LidarClock, private val lidarMs: Long) {
+  /** When it was measured, in time of the phone. */
+  fun measured(now: Long) = clock.at(lidarMs, now)
+}
+
+/** Finds out from which moment the messages are. Only for those that [ChunkPlace] accepts. */
+class Arrivals {
+  private var clock = LidarClock()
+  private var run = 0
+  private var last = 0L
+
+  fun arrived(message: ByteArray, now: Long): Arrived {
+    if (Messages.kind(message) == "MLC1") {
+      val newRun = Messages.number(message, 8)
+      val jumped = Messages.number(message, 24) ushr 16 != 0
+      if (newRun != run || jumped) clock = LidarClock() // what waits already keeps the old one
+      run = newRun
+      last = Messages.long(message, 16) / 1_000_000
+      clock.arrived(last, now)
+    }
+    return Arrived(message, clock, last)
+  }
+}
+
+/** What has arrived and is not calculated yet. */
+class Waiting(private val mostBytes: Int, private val most: () -> Int) {
+  private val all = ArrayDeque<Arrived>()
+  private var bytes = 0L
+  val size @Synchronized get() = all.size
+
+  /** Waits while there is no room; the scanner keeps the rest meanwhile. */
+  @Synchronized fun put(a: Arrived) {
+    while (all.isNotEmpty() && (all.size >= most() || bytes + a.message.size > mostBytes)) (this as Object).wait()
+    all.addLast(a)
+    bytes += a.message.size
+    (this as Object).notifyAll()
+  }
+
+  /** @return the next one, or null after `waitMs` without one */
+  @Synchronized fun take(waitMs: Long): Arrived? {
+    if (all.isEmpty()) (this as Object).wait(waitMs)
+    val a = all.removeFirstOrNull() ?: return null
+    bytes -= a.message.size
+    (this as Object).notifyAll()
+    return a
+  }
+
+  @Synchronized fun clear() {
+    all.clear()
+    bytes = 0
+    (this as Object).notifyAll()
+  }
 }
 
 /** Knows where to go on after a lost link, so that a WiFi gap leaves no gap in the way. */
@@ -33,8 +91,8 @@ class ChunkPlace {
 
   /** @return whether to use the message: false for one that was there before, or of a kind not known here */
   fun accept(message: ByteArray): Boolean = when (Messages.kind(message)) {
-    "MLC1" -> take(Messages.number(message, 8), Messages.number(message, 12).toUInt().toLong(), 0)
-    "MLG1" -> take(Messages.number(message, 8), Messages.number(message, 16).toUInt().toLong(), 1)
+    "MLC1" -> message.size >= CHUNK_HEAD && take(Messages.number(message, 8), Messages.number(message, 12).toUInt().toLong(), 0)
+    "MLG1" -> message.size >= 20 && take(Messages.number(message, 8), Messages.number(message, 16).toUInt().toLong(), 1)
     else -> false
   }
 

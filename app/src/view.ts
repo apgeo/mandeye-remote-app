@@ -104,7 +104,7 @@ export function rejection(result: CommandResult): string | null {
 }
 
 export type LiveInfo = {
-  state: 'connecting' | 'live' | 'silent' | 'unavailable'; pictures: number; points: number; missed: number;
+  state: 'connecting' | 'live' | 'silent' | 'unavailable' | 'failed'; pictures: number; points: number; missed: number;
   tracking: 0 | 1 | 2 | 3; breaks: number; walked: number;
   full?: boolean; // browser only: the map has no room for new points
   place?: number[]; // of the scanner in the map, in m
@@ -119,6 +119,7 @@ export function liveHint(info: LiveInfo, online: boolean): string {
 
 /** The map is only a preview, so the text must not promise more. */
 export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: Tone } {
+  if (info.state === 'failed') return { text: 'This phone has stopped calculating the map. The recording is not affected. "New map" begins again.', tone: 'bad' };
   if (info.state !== 'live') {
     const text = info.state === 'silent' ? 'No data from the scanner.' : info.state === 'unavailable' && online ? 'This scanner does not offer the map.' : 'Connecting';
     return { text, tone: 'quiet' };

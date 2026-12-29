@@ -281,6 +281,9 @@ int speed(const Arguments& a)
     trial.prepare(static_cast<int>(number(a, "jobs", 8)));
     for (const std::string& preset : Settings::presets())
         print(preset, nlohmann::json::parse(trial.race(preset, Cave::BEGIN + Cave::LAP)));
+    const auto chamber = nlohmann::json::parse(trial.chamber(settings.all()["trial"]["paced"], 20, static_cast<int>(number(a, "jobs", 8))));
+    print("large chamber", chamber);
+    std::printf("  %d points in a chunk\n", chamber["points"].get<int>());
     const double seconds = number(a, "minutes", 0.5) * 60, slice = settings.number("trial", "slice_s");
     for (double done = 0; done < seconds; done += slice)
         trial.pace(settings.text("quality"), std::min(slice, seconds - done), 0);

@@ -45,10 +45,13 @@ class ScannerLinkModule : Module() {
         throw CodedException("ERR_SETTINGS", e.message ?: "Wrong settings", e)
       }
     }
+    Function("odometryDroppedRead") { Odometry.droppedRead() }
     Function("odometryEvents") { Odometry.events() }
     Function("odometryRecording") { survey: String -> Odometry.recording(survey) }
     Function("trial") { TrialService.state(context) }
     Function("startTrial") {
+      // Both would be too slow, and the way of the recording would suffer.
+      if (Odometry.recordingRuns) throw CodedException("ERR_BUSY", "A recording is running. Do the trial afterwards.", null)
       ContextCompat.startForegroundService(context, Intent(context, TrialService::class.java).putExtra(TrialService.CHANGES, Odometry.changes()))
     }
     Function("stopTrial") { TrialService.stop() }

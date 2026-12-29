@@ -105,6 +105,41 @@ class Making(unittest.TestCase):
         self.feed([points(1, 200 * MS + i, source=b"\xc0\xa8\x01\x04") for i in range(50)] + [motion((i + 60) * 5 * MS) for i in range(30)])
         self.assertEqual({read(m)[0]["returns"] for m in self.out}, {0})
 
+    def test_points_without_motion_data_do_not_pile_up(self):
+        most = 1300  # packets, one per ms
+        self.feed(second())
+        for i in range(1000, 11_000):  # the motion data has stopped
+            self.chunker.packet(points(i % 65536, i * MS))
+            self.assertLessEqual(len(self.chunker.packets), most)
+        self.assertGreaterEqual(len(self.chunker.packets), 1000)  # what a late motion sample may still need
+        self.feed(second(begin=11_000 * MS, numbers=11_000))
+        self.assertEqual(read(self.out[-1])[0]["returns"], 1000)
+
+    def test_points_ahead_of_the_motion_data_do_not_pile_up(self):
+        for i in range(10_000):
+            if i % 5 == 0:
+                self.chunker.packet(motion(i * MS))
+            self.chunker.packet(points(i, 3_600_000 * MS + i * MS))
+        self.assertLess(len(self.chunker.packets), 1300)
+        self.feed([points(10_000, 10**18)] + [points(10_001 + i, 10_000 * MS + i * MS) for i in range(1300)])  # one wrong time
+        self.assertLess(max(p[0] for p in self.chunker.packets), 10**18)
+
+    def test_a_hole_in_the_motion_data_ends_the_chunk(self):
+        for hole in (600, 2200, 4900):  # ms; the longer ones do not fit into 32 bits
+            self.setUp()
+            self.feed([motion(i * 5 * MS) for i in range(30)])
+            begin = 145 + hole
+            self.feed([motion((begin + i * 5) * MS) for i in range(41)])
+            heads = [read(m) for m in self.out]
+            self.assertEqual([(h["begin"] // MS, h["samples"], h["jumped"]) for h, *_ in heads], [(0, 20, 0), (100, 10, 0), (begin, 20, 0), (begin + 100, 20, 0)][:len(heads)])
+            self.assertGreaterEqual(len(heads), 3)
+            for _, samples, *_ in heads:
+                self.assertEqual(list(samples["after"]), [i * 5 * MS for i in range(len(samples))])
+        self.setUp()
+        self.feed([motion(i * 400 * MS) for i in range(20)])  # many small holes
+        self.assertEqual([read(m)[0]["samples"] for m in self.out], [6, 6, 6])
+        self.assertTrue(all((read(m)[1]["after"] >= 0).all() for m in self.out))
+
 
 class Sending(unittest.TestCase):
     def run_with(self, main, **limits):

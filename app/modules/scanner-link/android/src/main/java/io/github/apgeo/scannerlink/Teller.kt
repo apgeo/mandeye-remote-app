@@ -20,7 +20,9 @@ import org.json.JSONObject
 /** Sound, vibration and notifications for the events of the calculation. Each event says itself which of them it wants. */
 class Teller(private val context: Context) {
   private val manager = NotificationManagerCompat.from(context)
-  private val shown = mutableSetOf<String>()
+  private class Shown(val text: String, val began: Long)
+  private val shown = mutableMapOf<String, Shown>() // problems that have not ended
+  private val posted = mutableSetOf<String>()
 
   init {
     if (Build.VERSION.SDK_INT >= 26) {
@@ -33,19 +35,28 @@ class Teller(private val context: Context) {
     }
   }
 
-  @Synchronized fun tell(event: JSONObject) {
+  /** @param at when it happened, ms since 1970  @param goesOn for an end: whether things are well again, or just nobody looks any more */
+  @Synchronized fun tell(event: JSONObject, at: Long, goesOn: Boolean = true) {
     val kind = event.getString("kind")
     if (event.getString("phase") == "end") {
-      if (shown.remove(kind)) manager.cancel(kind, ID)
+      val was = shown.remove(kind) ?: return
+      // Opened or dismissed: it must not come back.
+      if (context.getSystemService(NotificationManager::class.java).activeNotifications.none { it.tag == kind && it.id == ID }) return
+      notice(kind, afterwards(kind, was.text, was.began, goesOn), true)
       return
     }
     if (event.getBoolean("sound")) beep()
     if (event.getBoolean("vibrate")) vibrate()
-    if (event.getBoolean("notify")) notice(kind, event.getString("text"))
+    if (event.getBoolean("notify")) {
+      val text = event.getString("text")
+      shown[kind] = Shown(text, shown[kind]?.began ?: at)
+      notice(kind, text, false)
+    }
   }
 
   @Synchronized fun quiet() {
-    shown.forEach { manager.cancel(it, ID) }
+    posted.forEach { manager.cancel(it, ID) }
+    posted.clear()
     shown.clear()
   }
 
@@ -67,10 +78,10 @@ class Teller(private val context: Context) {
     if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1)) else v.vibrate(pattern, -1)
   }
 
-  private fun notice(kind: String, text: String) {
+  private fun notice(kind: String, text: String, silent: Boolean) {
     if (Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-    shown += kind
+    posted += kind
     manager.notify(kind, ID, NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.scanner_link)
       .setContentTitle("Way and map")
@@ -78,6 +89,7 @@ class Teller(private val context: Context) {
       .setStyle(NotificationCompat.BigTextStyle().bigText(text))
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setAutoCancel(true)
+      .setSilent(silent)
       .setContentIntent(context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
         PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE)
       })

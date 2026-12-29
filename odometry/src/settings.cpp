@@ -44,6 +44,8 @@ const char* const DEFAULTS = R"({
                    "min_s": 1.5, "clear_s": 2, "repeat_s": 20, "show": true, "sound": true, "vibrate": false, "notify": false },
     "gap":       { "on": true, "gap_s": 0.3, "missed_packets": 50,
                    "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
+    "stopped":   { "on": true,
+                   "min_s": 10, "clear_s": 1, "repeat_s": 120, "show": true, "sound": true, "vibrate": true, "notify": true },
     "clock":     { "on": true, "jump_s": 5,
                    "min_s": 0, "clear_s": 5, "repeat_s": 60, "show": true, "sound": true, "vibrate": true, "notify": true },
     "walls":     { "on": true, "apart_m": 0.1, "apart_most_m": 1.5, "grid_m": 0.2, "not_seen_for_s": 30, "window_s": 6, "votes_least": 60,

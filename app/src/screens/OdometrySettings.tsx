@@ -40,7 +40,7 @@ export function OdometrySettings() {
   return (
     <>
       <Text style={s.heading}>Way and map</Text>
-      <Text style={s.dim}>Calculated by. "Both" compares two methods and tells when they disagree. Changes begin a new map.</Text>
+      <Text style={s.dim}>Calculated by. "Both" compares two methods and tells when they disagree. Changing this or the quality begins a new map.</Text>
       <View style={s.buttons}>
         {WHERE.map(([w, name]) => <Button key={w} testID={`where-${w}`} label={name} tone={all.where === w ? 'active' : 'quiet'} onPress={() => put(['where'], w)} />)}
       </View>

@@ -54,6 +54,14 @@ double Cave::rise(double b) const
 
 double Cave::clearance(const Eigen::Vector3d& p, double about) const
 {
+    if (chamber_)
+    {
+        const double b = std::atan2(p.y(), p.x());
+        const double side = 24 + 1.5 * std::sin(5 * b) + 0.5 * std::sin(17 * b + p.z()) + 0.2 * std::sin(41 * b + 3 * p.z()) - std::hypot(p.x(), p.y());
+        const double roof = 10 + std::sin(p.x() / 3) + 0.7 * std::cos(p.y() / 2.5) + 0.2 * std::sin(2 * p.x()) * std::sin(2.2 * p.y()) - p.z();
+        const double floor = p.z() + 1.7 + 0.2 * std::sin(p.x()) + 0.15 * std::cos(1.3 * p.y());
+        return std::min({ side, roof, floor });
+    }
     if (straight_)
     {
         const double x = p.x();
@@ -124,10 +132,11 @@ Eigen::Isometry3d Cave::truth(double t) const
 Chunk Cave::make(int64_t index) const
 {
     Noise noise{ static_cast<uint64_t>(index) * 7919 + 360 };
+    const double rate = chamber_ ? POINTS_MOST : POINTS;
     Chunk out;
     Chunker chunker(static_cast<int>(RATE / 10), thin_, [&](Chunk&& c) { out = std::move(c); });
-    const int64_t first_sample = index * static_cast<int64_t>(RATE / 10), first_point = index * static_cast<int64_t>(POINTS / 10);
-    const int per_sample = static_cast<int>(POINTS / RATE);
+    const int64_t first_sample = index * static_cast<int64_t>(RATE / 10), first_point = index * static_cast<int64_t>(rate / 10);
+    const int per_sample = static_cast<int>(rate / RATE);
     const auto during = [&](double t) { return fault_.length > 0 && t >= fault_.begin && t < fault_.begin + fault_.length; };
     for (int i = 0; i <= RATE / 10; i++)
     {
@@ -147,7 +156,7 @@ Chunk Cave::make(int64_t index) const
         for (int k = 0; k < per_sample && i < RATE / 10; k++)
         {
             const int64_t n = first_point + i * per_sample + k;
-            const double at = n / POINTS, side = (n % 4) * M_PI / 2;
+            const double at = n / rate, side = (n % 4) * M_PI / 2;
             const double azimuth = std::fmod(ROUND * 10.07 * at, ROUND) + side;
             const double height = (22.5 + 29.5 * std::sin(ROUND * 183.3 * at + (n % 4) * 0.4)) * M_PI / 180; // -7 to 52 degrees
             const Eigen::Vector3d ray(std::cos(height) * std::cos(azimuth), std::cos(height) * std::sin(azimuth), std::sin(height));
