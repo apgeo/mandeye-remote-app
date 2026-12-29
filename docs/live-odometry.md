@@ -37,7 +37,7 @@ unknown names and values outside their limits are refused with a message. The sa
 
 - `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough.
 - `automatic`: when to step down (behind, load, heat) and up again. A step up that fails doubles the wait for the next one.
-- `calculation`: threads, time limit per chunk, size of the map kept, rest at the start, bridging of gaps.
+- `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 

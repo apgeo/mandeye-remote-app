@@ -25,7 +25,7 @@ const char* const DEFAULTS = R"({
   "calculation": {
     "threads": 1, "time_limit_s": 0.25, "samples_per_chunk": 20, "points_least": 100, "near_m": 0.3, "far_m": 70,
     "settle_s": 3, "rest_dps": 3, "correct_gyro": true,
-    "map_radius_m": 40, "map_cells_most": 400000, "map_clean_every_m": 5, "recent_points": 150000,
+    "map_radius_m": 40, "map_cells_most": 400000, "map_clean_every_m": 5, "recent_points": 1000000, "recent_grid_m": 0.05,
     "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
     "move_sigma_m": 0.0005, "turn_sigma_deg": 0.01, "damping": 10, "tilt_gain": 0.5
   },
@@ -34,7 +34,7 @@ const char* const DEFAULTS = R"({
   "checks": {
     "lost":      { "on": true, "speed_mps": 4, "matched_share": 0.1,
                    "min_s": 0, "clear_s": 3, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
-    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12,
+    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12, "grace_s": 3,
                    "min_s": 1, "clear_s": 2, "repeat_s": 30, "show": true, "sound": true, "vibrate": false, "notify": false },
     "direction": { "on": true, "hold": 0.045,
                    "min_s": 1.5, "clear_s": 2, "repeat_s": 60, "show": true, "sound": false, "vibrate": false, "notify": false },
@@ -66,7 +66,7 @@ struct Limits
 const Limits LIMITS[] = {
     { "thin_m", 0.01, 1 }, { "grid_near_m", 0.05, 2 }, { "grid_far_m", 0.1, 5 }, { "repetitions", 1, 1000 }, { "good_enough", 1e-12, 1 },
     { "threads", 1, 16 }, { "time_limit_s", 0.01, 100 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 100000 },
-    { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 }, { "recent_points", 0, 2000000 },
+    { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 }, { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 },
     { "near_m", 0, 10 }, { "far_m", 1, 130 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 },
     { "tilt_gain", 0, 10 }, { "points_most", 1000, 1600000 }, { "grid_m", 0.02, 2 }, { "cells_most", 1000, 2000000 },
     { "linger_s", 0, 7200 }, { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 1, 600 }, { "minutes", 0, 600 }, { "slice_s", 1, 60 }, { "race_s", 0, 600 },

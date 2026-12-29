@@ -262,7 +262,10 @@ std::vector<Event> Checks::add(const Chunk& chunk, const Step& step, const Odome
     watch("lost", lost, 0, step, out);
 
     const bool fine = step.placed && !lost;
-    watch("weak", fine && (step.matched < v("weak", "matched_share") || step.off_wall > v("weak", "off_wall_m")), step.matched, step, out);
+    if (!fine)
+        part_since_ = now_;
+    const bool settled = now_ - part_since_ > v("weak", "grace_s"); // a map that has just begun has few cells to match
+    watch("weak", fine && settled && (step.matched < v("weak", "matched_share") || step.off_wall > v("weak", "off_wall_m")), step.matched, step, out);
     watch("direction", fine && step.hold < v("direction", "hold"), step.hold, step, out);
     watch("turn", step.turn > v("turn", "turn_dps"), step.turn, step, out);
 

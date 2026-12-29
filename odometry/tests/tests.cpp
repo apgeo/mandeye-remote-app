@@ -1,5 +1,6 @@
 // Checks of the parts that need no cave: messages, thinning, settings, choice of preset, warnings. No framework.
 #include "chunker.h"
+#include "cave.h"
 #include "live.h"
 
 #include <cstdio>
@@ -217,6 +218,23 @@ void scanner_messages()
     CHECK(out.size() == 8 + 2 * 56 && !std::memcmp(out.data(), "MPX1", 4) && !std::memcmp(out.data() + 8, "MPP1", 4));
     CHECK(error([&] { live.add(m.data(), 20, 0); }) != "");
 }
+
+void other_grid()
+{
+    const Settings s;
+    Cave cave(0.2);
+    std::atomic<float> progress{ 0 };
+    cave.prepare(25, 4, progress, std::atomic<bool>{ false });
+    Odometry map(s);
+    map.use(s.preset("fast"));
+    size_t before = 0;
+    for (int i = 0; i < 250; i++)
+        before = map.add(cave.chunk(i)).map_cells;
+    map.use(s.preset("precise"));
+    const Step step = map.add(cave.chunk(250));
+    CHECK(step.placed && step.matched > 0.9);
+    CHECK(step.map_cells > before); // the cells are smaller, and the older walls are still there
+}
 } // namespace
 
 int main()
@@ -229,6 +247,7 @@ int main()
     warnings();
     two_methods();
     scanner_messages();
+    other_grid();
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);
     return failed ? 1 : 0;
 }

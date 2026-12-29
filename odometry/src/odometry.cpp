@@ -122,10 +122,13 @@ struct Odometry::Inside
     std::optional<Affine3d> map_updated;
     struct Seen
     {
-        std::vector<Point3Di> points;
+        std::vector<Eigen::Vector3f> points;
         Vector3d from;
     };
-    std::deque<Seen> recent; // for another map grid
+    // One point of every small cube of the map around the scanner, for making the map again with another grid. With the last
+    // few seconds alone, a change of preset would forget the older walls, and the way would drift like a new one.
+    std::deque<Seen> recent;
+    ankerl::unordered_dense::set<uint64_t> recent_cells;
     size_t recent_count = 0;
     Vector3d cleaned = Vector3d::Zero();
 
@@ -177,8 +180,14 @@ struct Odometry::Inside
             return;
         p.buckets_indoor.clear();
         p.buckets_outdoor.clear();
+        std::vector<Point3Di> points;
         for (const Seen& s : recent)
-            update_map(s.points, s.from);
+        {
+            points.assign(s.points.size(), Point3Di{});
+            for (size_t i = 0; i < points.size(); i++)
+                points[i].point = s.points[i].cast<double>();
+            update_map(points, s.from);
+        }
     }
 
     //! The way up and the turning since the last sample.
@@ -226,6 +235,7 @@ struct Odometry::Inside
         p.buckets_outdoor.clear();
         p.initial_points.clear();
         recent.clear();
+        recent_cells.clear();
         recent_count = 0;
         map_updated.reset();
         before = before2 = WorkerData{};
@@ -234,14 +244,35 @@ struct Odometry::Inside
         unmatched_since = -1;
     }
 
-    void remember(std::vector<Point3Di>&& points, const Vector3d& from)
+    uint64_t recent_cell(const Eigen::Vector3f& p) const
     {
-        recent_count += points.size();
-        recent.push_back({ std::move(points), from });
+        const float grid = static_cast<float>(settings.number("calculation", "recent_grid_m"));
+        const auto part = [grid](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v / grid))) & 0x1FFFFF; };
+        return part(p.x()) << 42 | part(p.y()) << 21 | part(p.z());
+    }
+
+    void forget(const Seen& s)
+    {
+        recent_count -= s.points.size();
+        for (const Eigen::Vector3f& p : s.points)
+            recent_cells.erase(recent_cell(p));
+    }
+
+    void remember(const std::vector<Point3Di>& points, const Vector3d& from)
+    {
+        if (!settings.is_automatic()) // the grid never changes then
+            return;
+        Seen s{ {}, from };
+        for (const Point3Di& q : points)
+            if (const Eigen::Vector3f p = q.point.cast<float>(); recent_cells.insert(recent_cell(p)).second)
+                s.points.push_back(p);
+        recent_count += s.points.size();
+        if (!s.points.empty())
+            recent.push_back(std::move(s));
         const size_t most = static_cast<size_t>(settings.number("calculation", "recent_points"));
         while (recent_count > most && recent.size() > 1)
         {
-            recent_count -= recent.front().points.size();
+            forget(recent.front());
             recent.pop_front();
         }
     }
@@ -254,6 +285,11 @@ struct Odometry::Inside
         if ((here - cleaned).norm() < settings.number("calculation", "map_clean_every_m") && now <= most)
             return;
         cleaned = here;
+        const double kept = settings.number("calculation", "map_radius_m");
+        for (const Seen& s : recent)
+            if ((s.from - here).norm() > kept)
+                forget(s);
+        std::erase_if(recent, [&](const Seen& s) { return (s.from - here).norm() > kept; });
         for (double radius = settings.number("calculation", "map_radius_m");; radius *= 0.8)
         {
             const auto far = [&](const auto& b) { return (b.second.mean - here).squaredNorm() > radius * radius; };
@@ -491,7 +527,7 @@ struct Odometry::Inside
         }
         // the map leaves out chunks without movement, so what is kept for making it again does too
         if (recent.empty() || (here.translation() - last.translation()).norm() > 0.01)
-            remember(std::move(in_map), here.translation());
+            remember(in_map, here.translation());
         for (size_t k = 0; k < chunk.motion.size(); k++)
         {
             out.times.push_back(chunk.motion[k].t);

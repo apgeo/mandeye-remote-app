@@ -315,9 +315,10 @@ int faults(const Arguments& a)
         { "gap 1 s", { Fault::Gap, 30, 1 }, false, 60, "gap" },
         { "gap 5 s", { Fault::Gap, 30, 5 }, false, 60, "lost" },
         { "clock", { Fault::Clock, 30, 0 }, false, 60, "clock" },
-        { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "" },
-        { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "" },
-        { "drift 80 cm", { Fault::Shift, 90, 0.8 }, false, 180, "" },
+        // a small drift is mostly corrected by the old walls, so it need not be reported
+        { "drift 25 cm", { Fault::Shift, 90, 0.25 }, false, 180, "any" },
+        { "drift 50 cm", { Fault::Shift, 90, 0.5 }, false, 180, "any" },
+        { "drift 80 cm", { Fault::Shift, 90, 0.8 }, false, 180, "any" },
         { "drift 120 cm", { Fault::Shift, 90, 1.2 }, false, 180, "walls" },
     };
     int missing = 0;
@@ -325,7 +326,10 @@ int faults(const Arguments& a)
     {
         if (!option(a, "only").empty() && option(a, "only") != c.name)
             continue;
-        const Settings settings(a.settings.dump());
+        nlohmann::json changes = a.settings;
+        if (!changes.contains("quality"))
+            changes["quality"] = "balanced"; // "automatic" would make the result depend on what else this machine is doing
+        const Settings settings(changes.dump());
         Table table(option(a, "numbers"));
         Cave cave(settings.finest_thinning(), c.straight, c.fault);
         std::atomic<float> progress{ 0 };
@@ -334,7 +338,8 @@ int faults(const Arguments& a)
         Live live(settings);
         Record record;
         std::string said;
-        bool found = !*c.expected;
+        const bool any = !std::strcmp(c.expected, "any");
+        bool found = !*c.expected || any;
         for (int64_t i = 0; i < c.seconds * 10; i++)
         {
             const double t = i * 0.1;

@@ -36,6 +36,7 @@ public:
     double finest_thinning() const;
     //! The first preset to use: the chosen one, or where "automatic" begins.
     std::string first_preset() const;
+    bool is_automatic() const { return text("quality") == "automatic"; }
 
 private:
     nlohmann::json all_;

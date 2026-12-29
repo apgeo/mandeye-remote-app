@@ -91,7 +91,7 @@ private:
     int64_t last_t_ = 0;
     double gone_ = 0;
     Eigen::Vector3d place_ = Eigen::Vector3d::Zero();
-    double lost_until_ = -1;
+    double lost_until_ = -1, part_since_ = -1e9;
 };
 
 std::string message(const std::string& kind, double value);
