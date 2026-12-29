@@ -7,15 +7,15 @@ namespace live
 {
 namespace
 {
-// First guesses, made with the invented cave. Names ending in _m, _s, _mps, _dps carry their unit. "share" is 0 to 1.
+// Checked with real recordings, see "Limits checked with real recordings" in docs/live-odometry.md. Names ending in _m, _s, _mps, _dps carry their unit. "share" is 0 to 1.
 const char* const DEFAULTS = R"({
   "version": 1,
   "where": "scanner",
   "quality": "automatic",
   "presets": {
-    "precise":  { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 30, "good_enough": 1e-5 },
-    "balanced": { "thin_m": 0.10, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 },
-    "fast":     { "thin_m": 0.20, "grid_near_m": 0.3, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 }
+    "precise":  { "thin_m": 0.10, "grid_near_m": 0.15, "grid_far_m": 0.5, "repetitions": 30, "good_enough": 1e-5 },
+    "balanced": { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 },
+    "fast":     { "thin_m": 0.20, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4 }
   },
   "automatic": {
     "start": "balanced", "best": "precise",
@@ -34,7 +34,7 @@ const char* const DEFAULTS = R"({
   "checks": {
     "lost":      { "on": true, "speed_mps": 4, "matched_share": 0.1,
                    "min_s": 0, "clear_s": 1, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
-    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12, "grace_s": 3, "grace_m": 0.5,
+    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.03, "grace_s": 3, "grace_m": 0.5,
                    "min_s": 1, "clear_s": 2, "repeat_s": 30, "show": true, "sound": true, "vibrate": false, "notify": false },
     "direction": { "on": true, "hold": 0.045,
                    "min_s": 1.5, "clear_s": 2, "repeat_s": 60, "show": true, "sound": false, "vibrate": false, "notify": false },

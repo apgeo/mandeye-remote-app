@@ -41,7 +41,7 @@ unknown names and values outside their limits are refused with a message. The sa
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
-The limits were chosen with an invented cave only. **They need adjusting with real recordings.** By default only "tracking lost", gaps and clock jumps vibrate and
+How far the limits can be trusted: [Limits checked with real recordings](#limits-checked-with-real-recordings). By default only "tracking lost", gaps and clock jumps vibrate and
 show a notification.
 
 ## Events
@@ -51,13 +51,13 @@ the worst since it began:
 
 | `kind` | Meaning | `value` |
 |---|---|---|
-| `lost` | the calculation broke down; a new part begins, joined at the last place | 0 |
+| `lost` | the calculation broke down; a new part begins, joined at the last place. Open until something is followed again | 0 |
 | `weak` | few points fit the map | share of points that fit |
 | `direction` | smooth passage, nothing holds the way lengthwise | hold in the worst direction, 0 to 1 |
 | `turn` | turned too fast | degrees per second |
 | `covered` | most points very near, or no echo | share of points |
-| `gap` | points or motion data missing | s |
-| `clock` | the lidar's clock jumped | s |
+| `gap` | points or motion data missing, also after a pause of any length. If the map begins anew after it, the text says so and `lost` is not told as well | s |
+| `clock` | the lidar's clock went back, or more than 10 minutes forward, or the scanner says that it was set | s |
 | `walls` | walls seen again lie beside the old ones | m |
 | `methods` | phone and scanner disagree about the last 15 s ("Both") | m |
 | `behind` | the phone cannot keep up | s |
@@ -65,7 +65,81 @@ the worst since it began:
 The last 2000 are kept in the app. In JavaScript: `odometry()?.events()`, `.watch(listener)`, and `.recording(survey)` for one recording: `walkedM`, `losses`, `sinceS` (seconds after its start
 at which the calculation began to follow; a few seconds are normal, null: it never did), `untilS`, `anew` (new maps begun during it). `odometry()` is null in a browser.
 
-**Double walls:** drift of up to about 80 cm is mostly not reported, because the calculation finds the old walls again and pulls the way back onto them. In the invented cave 120 cm were reported.
+**Double walls:** drift of up to about 50 cm is mostly not reported, because the calculation finds the old walls again and pulls the way back onto them. In the invented cave 80 and 120 cm were reported.
+
+## Limits checked with real recordings
+
+December 2026, on a PC, with four recordings of handheld scanners (R1 to R4, 28 minutes) and two halves of a fifth (R5a, R5b, 15 minutes; two lidars, of which one was used).
+R1 to R3 are narrow, half of the points nearer than 1.4 to 2.2 m; R4 has wide rooms; in R5 the scanner turns fast nearly all the time. Limits were chosen with R1 and R3 and
+confirmed with R2 and R4; R5 only shows whether something is told when all goes wrong.
+
+Compared with step 1 of HDMapping on the PC (cells of 10 cm near and 30 cm far, 4 cm thinning, 100 repetitions; for R2 and R3 with the error of the gyroscope taken out, for R1 with and
+without). **That is another calculation, not the truth.** It fails too: it was only used where its way up agrees with gravity to 4 degrees, and for R1 where two such calculations agree.
+What was left: R1 63 %, R2 64 %, R3 and R4 100 % of the time, R5 nothing. For R5 only the way up says something.
+
+"Apart": after every 10 m walked, the start of the piece aligned. "Tilted": the way up against the mean acceleration of 8 s. Times real time: processor time of one core of a busy PC.
+
+| | Preset | apart, median / 90 % | before | tilted, median / 90 % | before | times real time | memory | lost |
+|---|---|---|---|---|---|---|---|---|
+| R1 | precise | 9 / 29 cm | 25 / 60 | 0.8 / 2.2° | 3.8 / 4.9 | 9.0 | 53 MB | 0 |
+| | balanced | 28 / 35 cm | 111 / 240 | 0.9 / 1.7° | 3.5 / 5.6 | 10.8 | 46 MB | 0 |
+| | fast | 116 / 342 cm | 130 / 267 | 1.7 / 2.6° | 3.5 / 6.3 | 13.3 | 46 MB | 0 |
+| R2 | precise | 1.7 / 4.4 cm | 3.7 / 64 | 0.7 / 1.1° | 3.7 / 6.7 | 2.9 | 122 MB | 0 |
+| | balanced | 2.0 / 6.6 cm | 11 / 185 | 0.7 / 1.2° | 14.3 / 16.4 | 4.5 | 82 MB | 0 |
+| | fast | 2.6 / 12 cm | 12 / 343 | 1.0 / 13.6° | 12.7 / 14.9 | 5.5 | 100 MB | 2 |
+| R3 | precise | 1.1 / 2.3 cm | 5.5 / 32 | 0.5 / 0.9° | 8.6 / 16.4 | 2.9 | 125 MB | 0 |
+| | balanced | 1.5 / 3.3 cm | 12 / 112 | 0.5 / 0.8° | 11.6 / 22.0 | 4.2 | 89 MB | 0 |
+| | fast | 1.7 / 3.7 cm | 12 / 168 | 0.5 / 0.9° | 9.4 / 18.9 | 5.7 | 90 MB | 0 |
+| R4 | precise | 1.7 / 3.5 cm | 2.1 / 5.2 | 0.9 / 1.5° | 0.7 / 1.4 | 1.7 | 118 MB | 0 |
+| | balanced | 2.1 / 4.1 cm | 2.4 / 4.9 | 0.7 / 1.4° | 0.8 / 1.4 | 2.5 | 80 MB | 0 |
+| | fast | 2.0 / 3.8 cm | 2.4 / 4.8 | 0.7 / 1.4° | 0.8 / 1.4 | 3.5 | 82 MB | 0 |
+| R5a, R5b | precise | | | 6.7 / 13, 5.5 / 19° | | 2.7, 2.6 | 201 MB | 6, 10 |
+| | balanced | | | 10 / 13, 11 / 17° | | 3.5, 3.4 | 220 MB | 1, 0 |
+| | fast | | | 7.0 / 9.6, 5.5 / 15° | | 4.3, 4.4 | 142 MB | 4, 24 |
+
+"Before" for R1 precise and fast is with the first point below already mended.
+
+What was changed, the most effective first:
+
+1. **Gyroscope.** In R2 and R3 it shows 9 and 12 degrees per second while the scanner stands still (the points prove that it does), falling by half a degree per second in a minute.
+   The correction at the start took this for turning. Now the spread tells rest, errors up to `gyro_error_most_dps` are taken out, and every later rest of 2 s is used.
+2. **Near cells** 0.15, 0.2, 0.2 m for precise, balanced, fast instead of 0.2, 0.3, 0.3. The invented cave agrees: 0.7, 1.2, 1.7 cm off instead of 1.3, 3.2, 3.7. It costs time:
+   up to 20 % there, a quarter to a third in the wide rooms of R4. Phones must be measured again with the speed trial.
+3. **Beginning at rest.** The map now takes the first 2 s in, although nothing moves. Before, "poor view" or "lost" was told for up to a minute while standing at the start.
+   It is now told only after the first `grace_m`.
+4. `weak.off_wall_m` 0.03 instead of 0.12, which was never reached. Where the way was right, 99 % of the values were below 0.02 in R2 to R4.
+5. Missing points count as a gap also when the motion data goes on. Before, 1 s without points was told as "lost" or not at all.
+
+What the warnings are worth, R1 to R4 with all three presets, 84 minutes. "Wrong" means that a piece of 3 m differs by more than 5 %, or a tilt of more than 4 degrees:
+
+| Warning | told where wrong | told where right | not decidable |
+|---|---|---|---|
+| `weak` | 8 | 0 | 6 |
+| `covered` | 3 | 0 | 3 |
+| `lost` | 2 | 0 | 0 |
+| `walls` | 1 | 0 | 4 |
+| `turn` | 0 | 0 | 6 |
+| `direction`, `gap`, `clock` | 0 | 0 | 0 |
+
+- **A warning can be believed.** None came where the way agreed with the reference. With the cells of before, `walls` was right in 14 cases and wrong in one.
+- **Silence proves little.** Of 9 stretches where a piece of 3 m was off by more than 10 %, 4 were told. Errors of 5 to 10 % leave no trace in any value. In R5 the way was
+  tilted by more than 4 degrees in 59 to 86 % of the time, and something was told in 45 to 64 %.
+- Not separable by any limit tried: `matched_share` above 0.35 and `hold` above 0.045 bring false warnings before they find more. `turn_dps` 90 instead of 120: 3 of 27 false. These stay as they were.
+- **Not used yet: the way up.** The acceleration tells it without any map. More than 3 degrees between it and the way for 2 s was never wrong in R1 to R4, and it
+  shows the failures in R5 and in R2 (fast) for as long as they last. A check for it would be worth more than any other limit.
+
+Faults put into R2, R3 and R4 (`play --fault`): gaps of 1 to 12 s, missing points or motion data, and clock jumps are told with the first chunk after them, or 0.3 to 0.4 s after the points stop; covered or
+blind after 1.6 s; nine of ten points missing after 1.6 s; turning 200 degrees per second faster after 0.4 s. All were told. Covering is told as `covered` and as `lost`.
+
+Not known: other lidars and carriers, vegetation and open country, smooth passages (none was recorded; `direction` was only seen in R5), "Both", and speed and heat on a phone.
+
+To repeat it with recordings of your own, which need not leave the PC and print nothing but numbers:
+
+    python simulator/make_replay.py recording walk.replay FOLDER --files 999          # --lidar 1 for the second lidar; walk.replay may be a pipe
+    build/odometry/mandeye-odometry play walk.replay --set quality=balanced --way ours.txt --events events.csv --numbers numbers.csv
+    python odometry/tool/compare_ways.py ours.txt reference.txt --shift S --warnings events.csv     # S: time of the first sample in s
+
+`--save FILE` keeps the chunks, a tenth of the size, for playing them again. `--fault gap:60:3,cover:120:5` spoils the recording. The ways are as private as the recordings.
 
 ## PC program
 
