@@ -45,6 +45,11 @@ class Copies:
 
 
 @dataclass
+class Map:
+    points_most: int = 4_000_000
+
+
+@dataclass
 class Config:
     token: str = ""
     listen_address: str = "10.55.0.1"
@@ -62,6 +67,7 @@ class Config:
     notes: Notes = field(default_factory=Notes)
     chunks: Chunks = field(default_factory=Chunks)
     copies: Copies = field(default_factory=Copies)
+    map: Map = field(default_factory=Map)
 
 
 def _build(cls, values, where):
@@ -79,6 +85,7 @@ def load(path) -> Config:
     values["notes"] = _build(Notes, values.get("notes", {}), "[notes]")
     values["chunks"] = _build(Chunks, values.get("chunks", {}), "[chunks]")
     values["copies"] = _build(Copies, values.get("copies", {}), "[copies]")
+    values["map"] = _build(Map, values.get("map", {}), "[map]")
     config = _build(Config, values, str(path))
     if len(config.token) < 16:
         raise ValueError("token is missing or shorter than 16 characters")

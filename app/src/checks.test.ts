@@ -112,6 +112,7 @@ test('demo scanner records, stops and names', async (t) => {
 test('the map says clearly when it cannot be trusted', () => {
   const info = (more: Partial<LiveInfo>): LiveInfo => ({ state: 'live', pictures: 0, points: 0, missed: 0, tracking: 1, breaks: 0, walked: 12.4, ...more });
   assert.deepEqual(mapHint(info({}), true), { text: 'Following, 12 m walked.', tone: 'good' });
+  assert.equal(mapHint(info({ loading: 0.999 }), true).text, 'Loading the map: 99 %.');
   assert.equal(mapHint(info({ tracking: 3, breaks: 1 }), true).tone, 'bad');
   assert.match(mapHint(info({ tracking: 3, breaks: 1 }), true).text, /recording is not affected/);
   assert.match(mapHint(info({ breaks: 2 }), true).text, /2 times/); // stays visible after tracking is back

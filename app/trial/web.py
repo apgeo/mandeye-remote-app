@@ -17,6 +17,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
+from large import LargeMap  # noqa: E402
 from trial import TOKEN, Scanner, two_ports  # noqa: E402
 
 SHOTS = pathlib.Path(os.environ.get("SHOTS", "/tmp"))
@@ -32,7 +33,7 @@ class WebScanner(Scanner):
         port = two_ports()
         if replay := os.environ.get("REPLAY"):
             env = {"REPLAY": replay, **env}
-        super().__init__(f"{BROWSER}-{name}", ctl, DISK_MB=2500, GATEWAY_PORT=port, LIVE_PORT=port + 1, **env)
+        super().__init__(f"{BROWSER}-{name}", ctl, **{"DISK_MB": 2500, "GATEWAY_PORT": port, "LIVE_PORT": port + 1, **env})
         self.url = f"http://127.0.0.1:{port}"
         self.page = f"http://{HOST}:{port}/"
         self.live = port + 1
@@ -477,6 +478,201 @@ def map_view(b, s):
     return ", ".join(f"{k} {v:.0%} of the picture" for k, v in moves.items())
 
 
+def no_overlap(b, *names):
+    """Every one is on the screen as a whole, and none covers another."""
+    boxes = {n: b.id(n).bounding_box() for n in names}
+    size = b.page.viewport_size
+    for n, r in boxes.items():
+        assert r["x"] >= 0 and r["y"] >= 0 and r["x"] + r["width"] <= size["width"] + 0.5 and r["y"] + r["height"] <= size["height"] + 0.5, (n, r)
+        for other, q in boxes.items():
+            apart = r["x"] + r["width"] <= q["x"] + 0.5 or q["x"] + q["width"] <= r["x"] + 0.5 or r["y"] + r["height"] <= q["y"] + 0.5 or q["y"] + q["height"] <= r["y"] + 0.5
+            assert n == other or apart, (n, r, other, q)
+    return boxes
+
+
+def metres(b):
+    """The large number, or None"""
+    found = re.fullmatch(r"(\d+\.\d\d) m", b.id("distance").inner_text())
+    return float(found[1]) if found else None
+
+
+def measuring(b, s):
+    """Distances by tapping: only taps set points, walls are found, a lost link keeps them, a new map does not."""
+    b.page.set_viewport_size({"width": 360, "height": 740})
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("tab-View")
+    assert not b.id("measure").count()  # there is nothing to measure in the live view
+    b.tap("source")
+    b.see("Following", 20, "live")
+    b.see(re.compile(r"\b(9|1\d) m walked"), 60, "live")
+    b.tap("measure")
+    b.see("Tap the first point", 5, "distance")
+    time.sleep(0.5)
+    box = b.page.locator("canvas").bounding_box()
+    at = lambda x, y: (box["x"] + box["width"] * x, box["y"] + box["height"] * y)  # noqa: E731
+
+    def tap(x, y):
+        said = b.page.locator("body").inner_text()
+        b.page.mouse.click(*at(x, y))
+        for _ in range(50):  # something is said about every tap
+            time.sleep(0.1)
+            if b.page.locator("body").inner_text().split("Walked")[0] != said.split("Walked")[0]:
+                return
+
+    # turning, zooming and a long press set nothing
+    for x in (0.7, 0.5):
+        b.page.mouse.move(*at(1.2 - x, 0.5))
+        b.page.mouse.down()
+        b.page.mouse.move(*at(x, 0.5), steps=6)
+        b.page.mouse.up()
+    b.page.mouse.wheel(0, 200)
+    b.page.mouse.wheel(0, -200)
+    if BROWSER == "chromium":
+        fingers(b, 40, 90)
+        fingers(b, 90, 40)
+    b.page.mouse.move(*at(0.5, 0.5))
+    b.page.mouse.down()
+    time.sleep(1.2)
+    b.page.mouse.up()
+    assert b.id("distance").inner_text() == "Tap the first point", b.id("distance").inner_text()
+    # the walls beside the scanner
+    tap(0.1, 0.5)
+    b.see("Tap the next point", 5, "distance")
+    assert re.search(r"Walked from the start to here: about \d+ m", b.page.locator("body").inner_text())
+    tap(0.9, 0.5)
+    first = metres(b)
+    assert first and 0.5 < first < 15, first
+    text = b.page.locator("body").inner_text()
+    flat, up = (float(x.replace("−", "-")) for x in re.search(r"Horizontal (\S+) m, height (\S+) m", text).groups())
+    assert abs((flat ** 2 + up ** 2) ** 0.5 - first) < 0.02, (first, flat, up)
+    assert "not from north" in text and "not a survey measurement" in text
+    no_overlap(b, "live", "distance", "preview", "measure-undo", "measure-clear", "measure-end", "tab-View", "tab-Settings")
+    tap(0.5, 0.8)
+    second = metres(b)
+    total = float(re.search(r"Total of 2 distances: (\S+) m", b.page.locator("body").inner_text())[1])
+    assert abs(total - first - second) < 0.02, (first, second, total)
+    buttons = no_overlap(b, "live", "distance", "preview", "measure-undo", "measure-clear", "measure-end", "tab-View", "tab-Settings")
+    assert min(r["height"] for n, r in buttons.items() if n.startswith("measure-")) >= 48, buttons
+    pink = sum(n for n, c in Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB").getcolors(1 << 24) if c[0] > 240 and c[2] > 220 and c[1] < 110)
+    assert pink > 200, f"no line in the picture: {pink}"
+    b.shot("measuring")
+    if "Broken" not in b.id("live").inner_text():  # that line can become longer
+        assert b.page.locator("canvas").bounding_box() == box, "the map has moved under the finger"
+    b.tap("measure-undo")
+    assert metres(b) == first
+    # the map grows on, the view stays, and so do the points
+    b.see("To the scanner", 30)
+    assert metres(b) == first
+    b.tap("follow")
+    b.id("follow").wait_for(state="detached", timeout=5000)
+    hide = "Object.defineProperty(document, 'visibilityState', {value: '%s', configurable: true}); document.dispatchEvent(new Event('visibilitychange'))"
+    b.page.evaluate(hide % "hidden")
+    time.sleep(1)
+    b.page.evaluate(hide % "visible")
+    b.see("Following", 15, "live")
+    time.sleep(1)
+    assert metres(b) == first, "lost with the link, though it is the same map"
+    b.tap("measure-clear")
+    b.see("Tap the first point", 5, "distance")
+    # somebody else begins a new map
+    tap(0.1, 0.5)
+    b.see("Tap the next point", 5, "distance")
+    subprocess.run(["curl", "-s", "-m", "1", "-H", f"X-Mandeye-Token: {TOKEN}", "-o", "/dev/null", f"http://127.0.0.1:{s.live}/v1/map?new=1"])
+    b.see("Tap the first point", 20, "distance")
+    s.until("the new map in the picture", lambda _: picture(b)[0] > 0.03, 20)
+    b.tap("measure-end")
+    no_overlap(b, "source", "from", "new", "measure", "live", "tab-View")
+    b.shot("map-buttons")
+    b.clean(r"ERR_INCOMPLETE_CHUNKED", r"net::ERR")
+    return f"{first} m, then {total} m in all"
+
+
+COUNT = """
+const real = WebGL2RenderingContext.prototype.drawArrays;
+window.count = {points: 0, calls: 0, pictures: 0};
+WebGL2RenderingContext.prototype.drawArrays = function (...a) { count.points += a[2]; count.calls++; return real.apply(this, a); };
+const clear = WebGL2RenderingContext.prototype.clear;
+WebGL2RenderingContext.prototype.clear = function (...a) { count.pictures++; return clear.apply(this, a); };
+"""
+
+
+def large_map(b, s):
+    """Six kilometres at once, more points than are kept: all of it is seen, thinned evenly, and says so."""
+    large = LargeMap(s.live, TOKEN, metres=6000)
+    try:
+        b.page.add_init_script(COUNT)
+        b.page.set_viewport_size({"width": 360, "height": 740})
+        b.open()
+        b.see("Ready", 15, "state")
+        b.tap("tab-View")
+        start = time.time()
+        b.tap("source")
+        b.see(re.compile(r"6\d\d\d m walked"), 60, "live")
+        loaded = time.time() - start
+        b.see("1 of 2 points kept, evenly", 30, "drawn")
+        assert picture(b)[0] > 0.03, picture(b)[0]  # walls around the scanner, not only its way
+        box = b.page.locator("canvas").bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        def turning():
+            """Points and calls for a picture, and pictures per second, while the view is turned"""
+            before, start = b.page.evaluate("({...count})"), time.time()
+            b.page.mouse.move(x, y)
+            b.page.mouse.down()
+            for i in range(60):
+                b.page.mouse.move(x + 40 * (i % 2), y)
+                time.sleep(0.05)
+            b.page.mouse.up()
+            took, now = time.time() - start, b.page.evaluate("({...count})")
+            n = now["pictures"] - before["pictures"]
+            return round((now["points"] - before["points"]) / n), round((now["calls"] - before["calls"]) / n), round(n / took, 1)
+
+        time.sleep(3)
+        near = turning()
+        b.shot("large-behind")
+        b.tap("from")
+        for _ in range(30):
+            b.page.mouse.move(x, y)
+            b.page.mouse.wheel(0, 400)
+        time.sleep(2)
+        far = turning()
+        b.see("% of the points in view drawn", 10, "drawn")
+        assert picture(b)[0] > 0.01
+        b.shot("large-above")
+        assert max(near[0], far[0]) < 1_500_000, (near, far)  # 3.6 million are kept
+        # to another place, two kilometres from the scanner, and measure there
+        for _ in range(4):
+            b.page.mouse.move(x - 60, y)
+            b.page.mouse.down(button="right")
+            b.page.mouse.move(x + 60, y + 20, steps=4)
+            b.page.mouse.up(button="right")
+        b.see("To the scanner", 5)
+        b.shot("large-shifted")
+        b.tap("measure")
+        b.tap("follow")
+        time.sleep(1)
+        for _ in range(30):
+            b.page.mouse.move(x, y)
+            b.page.mouse.wheel(0, -400)
+        time.sleep(1)
+        b.page.mouse.wheel(0, 700)
+        time.sleep(1)
+        b.page.mouse.click(x - 40, y - 60)
+        time.sleep(0.5)
+        b.page.mouse.click(x + 40, y - 60)
+        time.sleep(0.5)
+        width = metres(b)
+        b.shot("large-measured")
+        walked = int(re.search(r"Walked from the start to here: about (\d+) m", b.page.locator("body").inner_text())[1])
+        assert width and 0.2 < width < 8 and 5900 < walked < 6300, (width, walked)
+        assert b.page.evaluate(f"{GL}.getError()") == 0
+        b.clean()
+        return f"there after {loaded:.0f} s; points, calls, pictures per second: near {near}, all {far}; {width} m measured"
+    finally:
+        large.end()
+
+
 def leaks(b, s):
     """Opened and left 40 times: no connection stays, and the memory does not grow."""
     b.open()
@@ -528,12 +724,12 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, switch_off, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, switch_off, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):
     start, b = time.time(), None
-    s = WebScanner(name.replace("_", "-"), ctl)
+    s = WebScanner(name.replace("_", "-"), ctl, **({"LIVE_PORT": two_ports()} if name == "large_map" else {}))  # its place is taken by the large map
     try:
         s.rest()
         with sync_playwright() as play:

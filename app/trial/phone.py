@@ -3,6 +3,7 @@
 usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb  SERIAL=emulator-5594  SHOTS=folder  REPLAY=cave.replay
 Shows what a person would see: it reads the screen and the notifications, and taps buttons by their label.
 """
+import io
 import os
 import pathlib
 import re
@@ -12,6 +13,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
+from large import LargeMap  # noqa: E402
 from trial import TOKEN, Scanner, two_ports  # noqa: E402
 
 ADB = [os.environ.get("ADB", "adb"), "-s", os.environ.get("SERIAL", "emulator-5594")]
@@ -38,9 +40,9 @@ def reader():
     return p
 
 
-def screen():
-    """Everything visible: (x, y, enabled, id, label, text)"""
-    READER.stdin.write("\n")
+def screen(fingers=""):
+    """Everything visible: (x, y, enabled, id, label, text). fingers: see ScreenReader.java"""
+    READER.stdin.write(f"{fingers}\n")
     out = []
     while (line := READER.stdout.readline().rstrip("\n")) != "end":
         if not line and READER.poll() is not None:
@@ -242,6 +244,121 @@ def stopped(s):
     tap("Stop")
     wait("Ready", 20)
     return f"told after {t} s with the phone locked, and {again} s after the data came again"
+
+
+def place(name):
+    """The middle of what has this id"""
+    return next((x, y) for x, y, _, n, _, _ in screen() if n == name)
+
+
+def distance():
+    """What the panel says, and its large number"""
+    said = [n[5] for n in screen() if n[5]]
+    main = next(n[5] for n in screen() if n[3] == "distance")
+    return said, float(main[:-2]) if re.fullmatch(r"\d+\.\d\d m", main) else main
+
+
+def pixels():
+    """Share of the map that is drawn on, and the number of pixels in the colour of a measured line"""
+    from PIL import Image
+    raw = subprocess.run([*ADB, "exec-out", "screencap", "-p"], capture_output=True, timeout=40).stdout
+    colors = Image.open(io.BytesIO(raw)).convert("RGB").crop((0, 350, 1080, 1100)).getcolors(1 << 24)
+    drawn = sum(n for n, c in colors if max(abs(a - b) for a, b in zip(c, (16, 20, 24))) > 6)
+    return drawn / (1080 * 750), sum(n for n, c in colors if c[0] > 240 and c[2] > 220 and c[1] < 110)
+
+
+def show_map(walked):
+    tap("tab-View")
+    tap("source")
+    wait("Following", 120)  # a long map has to be loaded before
+    start = time.time()
+    while not any((m := re.search(r"(\d+) m walked", x)) and int(m[1]) >= walked for x in texts()):
+        assert time.time() - start < 90, texts()
+        time.sleep(0.5)
+
+
+def measuring(s):
+    """Distances by tapping: only taps set points, walls are found, a pause keeps them."""
+    show_map(9)
+    tap("measure")
+    wait("Tap the first point", 10)
+    time.sleep(1)
+
+    def touch(*places):
+        """The first place with a wall: in a bend there can be none on one side."""
+        for x, y in places:
+            adb("shell", "input", "tap", str(x), str(y))
+            time.sleep(1.5)
+            if distance()[1] != "No point there. Tap on a wall.":
+                return
+
+    for _ in range(2):
+        adb("shell", "input", "swipe", "400", "700", "700", "700", "300")
+        adb("shell", "input", "swipe", "700", "700", "400", "700", "300")
+    screen("440 700 640 700 300 700 780 700")
+    screen("300 700 780 700 440 700 640 700")
+    adb("shell", "input", "swipe", "540", "700", "540", "700", "1200")  # a long press
+    time.sleep(1)
+    assert distance()[1] == "Tap the first point", distance()
+    touch((110, 700), (200, 700), (300, 700))
+    said, main = distance()
+    assert main == "Tap the next point" and any(re.match(r"Walked from the start to here: about \d+ m", x) for x in said), said
+    touch((960, 700), (860, 700), (760, 700), (660, 700))
+    said, first = distance()
+    assert isinstance(first, float) and 0.5 < first < 15, said
+    flat, up = next((float(m[1]), float(m[2].replace("−", "-"))) for x in said if (m := re.match(r"Horizontal (\S+) m, height (\S+) m", x)))
+    assert abs((flat ** 2 + up ** 2) ** 0.5 - first) < 0.02, said
+    assert any("not from north" in x for x in said) and any("not a survey measurement" in x for x in said), said
+    touch((540, 950), (440, 950), (640, 950))
+    said, second = distance()
+    total = next(float(m[1]) for x in said if (m := re.match(r"Total of 2 distances: (\S+) m", x)))
+    assert abs(total - first - second) < 0.02, said
+    shot("measuring")
+    pink = pixels()[1]
+    assert pink > 300, pink
+    tap("measure-undo")
+    time.sleep(1)
+    assert distance()[1] == first
+    wait("To the scanner", 40)  # the map grows on, the view stays
+    adb("shell", "input", "keyevent", "3")  # another app, and back
+    time.sleep(2)
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("Following", 30)
+    time.sleep(2)
+    assert distance()[1] == first, distance()
+    tap("measure-end")
+    wait("Keep picture" if s.status()["state"] == "recording" else "New map", 10)
+    return f"{first} m, then {total} m in all"
+
+
+def large_map(s):
+    """Six kilometres at once, more points than are kept: all of it is seen, thinned evenly, and says so."""
+    large = LargeMap(int(s.url.rsplit(":", 1)[1]) + 1, TOKEN, metres=6000)
+    try:
+        start = time.time()
+        show_map(6000)
+        loaded = time.time() - start
+        wait("1 of 2 points kept, evenly", 20)
+        time.sleep(1)
+        shot("large-behind")
+        assert pixels()[0] > 0.03, pixels()  # walls around the scanner, not only its way
+        tap("from")
+        for _ in range(16):  # until all of it is seen
+            screen("200 700 880 700 500 700 580 700")
+        time.sleep(2)
+        share = pixels()[0]
+        shot("large-above")
+        assert share > 0.01, share
+        wait("% of the points in view drawn", 20)
+        screen("300 700 500 700 600 800 800 800")  # both to the side: the map is shifted
+        wait("To the scanner", 10)
+        shot("large-shifted")
+        tap("follow")
+        wait("To the scanner", 10, gone=True)
+        memory = re.search(r"TOTAL PSS:\s+(\d+)", adb("shell", "dumpsys", "meminfo", APP))
+        return f"there after {loaded:.0f} s; the app uses {int(memory[1]) // 1024} MB"
+    finally:
+        large.end()
 
 
 def link_loss(s):
@@ -456,7 +573,7 @@ def refused(s):
     wait("Access refused", 30)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, follow, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, stopped, link_loss, locked, alerts, other_tabs, refused, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -466,7 +583,7 @@ if __name__ == "__main__":
     failed = False
     for name in names:  # one phone, so one after the other
         port, start, more = two_ports(), time.time(), {}
-        if name in ("follow", "stopped"):
+        if name in ("follow", "stopped", "measuring"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
         if name == "copy_files":
             more = {"COPY_MB_PER_S": 1.0}

@@ -10,9 +10,10 @@ const MAX_BYTES = 4_000_000;
 export type LiveMessage = { count: number; lidar: number; missed: number; gravity: [number, number, number]; points: Uint8Array };
 
 export type MapMessage =
-  | { kind: 'new' } // everything so far is void
+  | { kind: 'new'; map?: number; points?: number } // everything so far is void. map: its number, so that the same one is recognised after a lost link; points: how many it has already
+  | { kind: 'thin'; step: number } // only one in 2 ** step points is left, see rank() in tiles.ts
   | { kind: 'pose'; status: 0 | 1 | 2 | 3; breaks: number; pose: Matrix; walked: number }
-  | { kind: 'points'; count: number; points: Uint8Array };
+  | { kind: 'points'; count: number; points: Uint8Array; place?: number[] }; // counted from this place, in cm
 
 /** Puts messages together from pieces that may end anywhere. Throws when it is not the expected format. */
 export class MessageReader<T> {
@@ -65,14 +66,18 @@ export const liveReader = () => new MessageReader<LiveMessage>(28,
 export const mapReader = () => new MessageReader<MapMessage>(8,
   (head, kind) => {
     const size = head.getUint32(4, true);
-    if (!['MPX1', 'MPM1', 'MPP1'].includes(kind)) throw new Error(`Unknown message ${kind}`);
-    if (size > MAX_BYTES || (kind === 'MPP1' && size !== 48) || (kind === 'MPM1' && size % POINT_BYTES)) throw new Error(`Wrong size: ${size}`);
+    if (!['MPX1', 'MPX2', 'MPM1', 'MPM2', 'MPS1', 'MPP1'].includes(kind)) throw new Error(`Unknown message ${kind}`);
+    if (size > MAX_BYTES || (kind === 'MPP1' && size !== 48) || (kind === 'MPM1' && size % POINT_BYTES) || (kind === 'MPM2' && (size < 12 || (size - 12) % POINT_BYTES))
+      || (kind === 'MPX2' && size !== 8) || (kind === 'MPS1' && size !== 4)) throw new Error(`Wrong size: ${size}`);
     return size;
   },
   (_, kind, body): MapMessage => {
     if (kind === 'MPX1') return { kind: 'new' };
     if (kind === 'MPM1') return { kind: 'points', count: body.length / POINT_BYTES, points: body };
     const b = new DataView(body.buffer);
+    if (kind === 'MPX2') return { kind: 'new', map: b.getUint32(0, true), points: b.getUint32(4, true) };
+    if (kind === 'MPS1') return { kind: 'thin', step: b.getUint32(0, true) };
+    if (kind === 'MPM2') return { kind: 'points', count: (body.length - 12) / POINT_BYTES, points: body.subarray(12), place: [0, 4, 8].map((i) => b.getInt32(i, true)) };
     const [px, py, pz, x, y, z, w, walked] = Array.from({ length: 8 }, (_unused, i) => b.getFloat32(16 + 4 * i, true));
     return {
       kind: 'pose', status: b.getInt32(8, true) as 0 | 1 | 2 | 3, breaks: b.getInt32(12, true), walked,

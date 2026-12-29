@@ -45,3 +45,6 @@ allowed = true
 while_recording = false                     # it takes time from the stick and from the WiFi
 most_mb_per_s = 0.0                         # 0: as fast as it goes
 at_once = 2                                 # files sent at the same time, to all phones together
+
+[map]                                       # the map calculated on the scanner
+points_most = 4000000                       # with more, every second point is given up, evenly; 8 bytes each

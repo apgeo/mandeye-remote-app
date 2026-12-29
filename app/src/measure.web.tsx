@@ -7,10 +7,10 @@ import type { Renderer } from './live/renderer.ts';
 import { Button, Card, color, Row, s } from './ui.tsx';
 
 const SECONDS = 8;
-const CASES = [0, 100_000, 500_000, 1_600_000]; // 0: the live view
+const CASES = [0, 100_000, 500_000, 1_600_000, 4_000_000]; // 0: the live view
 
 export type Result = {
-  points: number; picturesPerSecond: number; slowestPerSecond: number; msPerPicture: number; pointsMB: number; width: number; height: number; chip: string;
+  points: number; drawn: number; picturesPerSecond: number; slowestPerSecond: number; msPerPicture: number; pointsMB: number; width: number; height: number; chip: string;
 };
 
 const nextFrame = () => new Promise<number>((done) => requestAnimationFrame(done));
@@ -48,18 +48,20 @@ async function measure(canvas: HTMLCanvasElement, renderer: Renderer, points: nu
   }
   // The work for one picture alone, also when the screen is the limit.
   const works: number[] = [];
+  let drawn = 0;
   for (let i = 0, end = performance.now() + 2000; i < 3 || (i < 60 && performance.now() < end); i++) {
     add();
     renderer.turn += 0.5;
     const start = performance.now();
     renderer.draw();
+    drawn += renderer.drawn;
     finish(gl);
     works.push(performance.now() - start);
     await nextFrame();
   }
   const sorted = (list: number[], part: number) => list.sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * part))];
   return {
-    points, picturesPerSecond: gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0), slowestPerSecond: 1000 / sorted(gaps, 0.95), msPerPicture: sorted(works, 0.5),
+    points, drawn: Math.round(drawn / works.length), picturesPerSecond: gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0), slowestPerSecond: 1000 / sorted(gaps, 0.95), msPerPicture: sorted(works, 0.5),
     pointsMB: renderer.graphicsBytes / 1e6,
     width: canvas.width, height: canvas.height, chip: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
   };
@@ -103,6 +105,7 @@ function MeasureScreen() {
             <Text style={s.heading}>{name(r.points)}</Text>
             <Row name="Pictures per second" value={`${r.picturesPerSecond.toFixed(1)} (slowest ${r.slowestPerSecond.toFixed(1)})`} />
             <Row name="Work for one picture" value={`${r.msPerPicture.toFixed(1)} ms`} />
+            {r.points > 0 && <Row name="Points in one picture" value={r.drawn.toLocaleString('en')} />}
             <Row name="Memory for points" value={`twice ${r.pointsMB.toFixed(1)} MB`} />
           </Card>
         ))}

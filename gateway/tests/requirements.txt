@@ -3,3 +3,4 @@ pyzmq
 pyyaml
 jsonschema
 openapi-spec-validator
+numpy

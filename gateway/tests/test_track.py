@@ -4,11 +4,16 @@ import sys
 import unittest
 from unittest import mock
 
+import aiohttp
 import numpy as np
+from aiohttp import web
 
-from mandeye_gateway import live, track
+from mandeye_gateway import live, spread, track
 from mandeye_gateway.track import FOLLOWING, LOST, Packets, Tracker
 from test_live import udp
+
+
+RANKS = [0, 228, 0, 50, 21, 17, 29]
 
 
 def room(n, seed, place=(0, 0, 0)):
@@ -61,6 +66,43 @@ class Trajectory(unittest.TestCase):
         self.tracker.scan(np.zeros((3000, 3)), self.t + np.arange(3000), np.empty((0, 7)))
         self.run_scans(3)
         self.assertIn(self.poses()[-1][1], (FOLLOWING, LOST))
+
+    def points(self):
+        """All points sent, in cm"""
+        out = []
+        for m in self.out:
+            if m[:4] in (b"MPM1", b"MPM2"):
+                head = 8 if m[:4] == b"MPM1" else 20
+                place = struct.unpack_from("<3i", m, 8) if head == 20 else (0, 0, 0)
+                out.append(np.frombuffer(m, "<i2", offset=head).reshape(-1, 4)[:, :3] + np.array(place))
+        return np.concatenate(out)
+
+    def test_rank_is_that_of_the_apps(self):  # the same numbers in tiles.test.ts and MapTilesTest.kt
+        places = [[0, 0, 0], [8, 0, 0], [7, 7, 7], [-1, -1, -1], [100, -250, 30], [31999, -32000, 5], [123456, -98765, 4321]]
+        self.assertEqual(spread.rank(np.array(places)).tolist(), RANKS)
+        many = spread.rank(np.random.default_rng(1).integers(-30000, 30000, (100_000, 3)))
+        self.assertLess(np.abs(np.bincount(many, minlength=256) - 390).max(), 120)
+
+    def test_points_far_from_the_origin_are_sent(self):
+        far = np.array([[1.0, 2, 3], [319.99, 0, 0], [320.0, 0, 0], [-2500.5, 1300.25, -40]])
+        self.tracker.show(far)
+        self.assertEqual([m[:4] for m in self.out[1:]], [b"MPM1", b"MPM2", b"MPM2"])
+        self.assertEqual(sorted(self.points().tolist()), sorted(np.round(far * 100).astype(int).tolist()))
+
+    def test_large_map_is_thinned_evenly(self):
+        self.tracker = Tracker(self.out.append, most=20_000)
+        self.out.clear()
+        corridor = np.random.default_rng(2).uniform((0, 0, 0), (900, 2, 2), (300_000, 3))
+        for part in np.array_split(corridor[np.argsort(corridor[:, 0])], 60):
+            self.tracker.show(part)
+        steps = [m[8] for m in self.out if m[:4] == b"MPS1"]
+        self.assertEqual(steps, list(range(1, len(steps) + 1)))
+        self.assertGreater(len(steps), 1)
+        self.out = [spread.thin(m, steps[-1]) for m in self.out if m[:3] == b"MPM"]
+        points = self.points()
+        self.assertTrue(9_000 < len(points) <= 20_000, len(points))
+        per_100_m = np.histogram(points[:, 0], 9, (0, 90_000))[0]
+        self.assertLess(per_100_m.max(), 1.3 * per_100_m.min(), per_100_m)
 
     def test_quaternion_is_that_of_the_matrix(self):
         for axis, angle in (((1, 0, 0), 0.4), ((0, 0, 1), -2.9), ((0.6, 0, 0.8), 1.7)):
@@ -115,6 +157,75 @@ class Trajectory(unittest.TestCase):
             self.assertIsNotNone(child.returncode)
 
         asyncio.run(asyncio.wait_for(main(), 20))
+
+    def test_only_a_phone_that_knows_large_maps_is_told_about_them(self):
+        near = b"MPM1" + struct.pack("<I", 800) + np.arange(400, dtype="<i2").tobytes()
+        far = b"MPM2" + struct.pack("<I3i", 812, 40000, 0, 0) + np.arange(400, dtype="<i2").tobytes()
+        code = f"import sys,time;w=sys.stdout.buffer.write;w({near!r}+{far!r}+b'MPS1'+bytes([4,0,0,0,1,0,0,0])+{near!r});sys.stdout.flush();time.sleep(9)"
+
+        def kinds(queue, told=None):
+            out = []
+            while not queue.empty():
+                data = queue.get_nowait()
+                while data:
+                    size = 8 + struct.unpack_from("<I", data, 4)[0]
+                    if told is not None and data[:4] == b"MPX2":
+                        told.append(struct.unpack_from("<I", data, 12)[0])
+                    out.append((data[:4].decode(), size))
+                    data = data[size:]
+            return out
+
+        async def main():
+            m = live.Map()
+            m.command = (sys.executable, "-c", code)
+            old, new, late = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
+            await m.add(old, False)
+            await m.add(new, False, True)
+            number = m.number
+            while not m.step or old.qsize() < 3:
+                await asyncio.sleep(0.02)
+            await m.add(late, False, True)
+            self.assertEqual(kinds(old), [("MPX1", 8), ("MPM1", 808), ("MPM1", 808)])
+            self.assertEqual(kinds(new), [("MPX2", 16), ("MPM1", 808), ("MPM2", 820), ("MPS1", 12), ("MPM1", 808)])
+            told = []
+            got = kinds(late, told)
+            self.assertEqual([k for k, _ in got], ["MPX2", "MPS1", "MPM1", "MPM2", "MPM1"])
+            self.assertEqual(got[2][1], 808)  # the newest first
+            self.assertLess(got[4][1], 700)  # about half of the first ones are gone
+            self.assertEqual(told, [(got[2][1] + got[3][1] + got[4][1] - 8 - 20 - 8) // 8])
+            self.assertEqual(m.number, number)
+            await m.add(asyncio.Queue(), True, True)
+            self.assertNotEqual(m.number, number)
+            self.assertEqual(kinds(late)[0], ("MPX2", 16))  # the others hear of it too
+            self.assertNotIn("MPX2", [k for k, _ in kinds(old)])
+            await m.end()
+
+        asyncio.run(asyncio.wait_for(main(), 20))
+
+    def test_slow_phone_gets_all_of_a_large_map(self):
+        """The time limit is for a piece: the whole map takes several times as long here."""
+        code = "import sys,time;m=b'MPM1'+(400000).to_bytes(4,'little')+bytes(400000);[sys.stdout.buffer.write(m) for _ in range(80)];sys.stdout.flush();time.sleep(9)"
+
+        async def main():
+            runner = web.AppRunner(live.build(live.Live(), "t" * 16))
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/v1/map"
+            async with aiohttp.ClientSession(headers={"X-Mandeye-Token": "t" * 16}) as s:
+                async with s.get(url) as first:
+                    await first.content.readexactly(8 + 80 * 400_008)
+                async with s.get(url) as slow:
+                    for _ in range(80):
+                        await slow.content.readexactly(400_000)
+                        await asyncio.sleep(0.03)
+                    await slow.content.readexactly(8 + 80 * 8)
+                    with self.assertRaises(asyncio.TimeoutError):  # it was not cut off, there is just nothing new
+                        await asyncio.wait_for(slow.content.readany(), 0.5)
+            await runner.cleanup()
+
+        with mock.patch.object(live, "PIECE_S", 0.6), mock.patch.object(live.Map, "command", (sys.executable, "-c", code)):
+            asyncio.run(asyncio.wait_for(main(), 40))
 
     def test_phones_that_come_together_share_one_calculation(self):
         async def main():

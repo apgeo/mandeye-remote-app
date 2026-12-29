@@ -69,7 +69,7 @@ class ScannerLinkModule : Module() {
     Function("stopTrial") { TrialService.stop() }
 
     View(LiveView::class) {
-      Events("onInfo", "onPicture")
+      Events("onInfo", "onPicture", "onDrawn", "onPick")
       Prop("pointsPerSecond") { view: LiveView, value: Int -> view.pointsPerSecond = value }
       Prop("seconds") { view: LiveView, value: Float -> view.setSeconds(value) }
       Prop("source") { view: LiveView, value: String -> view.setSource(value) }
@@ -77,6 +77,10 @@ class ScannerLinkModule : Module() {
       Prop("from") { view: LiveView, value: String -> view.setFrom(value) }
       Prop("marks") { view: LiveView, value: List<List<Double>> -> view.setMarks(value) }
       Prop("pictureNumber") { view: LiveView, value: Int -> view.setPictureNumber(value) }
+      Prop("limits") { view: LiveView, value: Map<String, Double> -> view.setLimits(value) }
+      Prop("measuring") { view: LiveView, value: Boolean -> view.setMeasuring(value) }
+      Prop("measured") { view: LiveView, value: List<List<Double>> -> view.setMeasured(value) }
+      Prop("followNumber") { view: LiveView, _: Int -> view.follow() }
     }
 
     AsyncFunction("request") { method: String, path: String, body: String? ->

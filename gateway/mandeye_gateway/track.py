@@ -5,7 +5,10 @@ Started by mandeye_gateway.live as a child process, which passes on what this on
   4s "MPP1"  I 48   Q time ns, lidar clock   I status   I breaks   3f place in m   4f turn x, y, z, w   f metres walked
                     status: 0 waiting for the lidar, 1 following, 2 poor view, 3 lost, a new part begins
   4s "MPM1"  I 8*n  n points as in live.py, but in the map's frame (z up, origin where the map began)
-A map reaches 320 m from its origin; points beyond are left out. Uses RKO-LIO (MIT licence) and numpy.
+  4s "MPM2"  I 12+8*n  3i a place in cm, then n points counted from there: what is more than 320 m from the origin
+  4s "MPS1"  I 4    I step: the map has become large. From now on it has only the points whose rank() is below 256 >> step,
+                    evenly spread; the receiver takes the others out of what it has
+Uses RKO-LIO (MIT licence) and numpy.
 """
 import math
 import os
@@ -18,14 +21,15 @@ import numpy as np
 from rko_lio import rko_lio_pybind as rko  # its Python part would need many more packages
 
 from .live import FORMATS, IMU_PORT, PACKET, capture, split
+from .spread import CELL_BITS, rank
 
 G = 9.80665
 SCAN_NS = 100_000_000
 POINTS_PER_SCAN = 3000    # more does not make it better, see research/odometry.py
 NEAR, FAR = 0.2, 60.0
 GRID = 0.3                # of the map that new scans are compared with
-SHOWN_GRID = 0.08         # of the points sent to the phone
-MAX_SHOWN = 1_500_000
+MAX_SHOWN = 4_000_000     # then every second point is given up
+REACH, PLACES = 32000, 20000  # cm: how far from its place a point can be, and the distance between two places
 GAP_NS = 1_500_000_000    # after a longer time without points the place is a guess
 MAX_SPEED = 4.0           # m/s; faster means the calculation has slipped
 WAITING, FOLLOWING, POOR, LOST = range(4)
@@ -48,14 +52,16 @@ def quaternion(m):
 class Tracker:
     """Takes scans and motion data, keeps the place. `write` gets the messages."""
 
-    def __init__(self, write):
+    def __init__(self, write, most=MAX_SHOWN):
         self.write = write
+        self.most = most
         self.breaks = 0
         self.walked = 0.0
         self.pose = np.eye(4)
         self.end = None
         self.marked = np.zeros(3)
-        self.shown = 0
+        self.shown = np.zeros(256, int)  # by rank
+        self.step = 0
         self.seen = np.zeros(1 << 25, bool)  # 32 MB; a few points in a hundred are wrongly taken as already shown
         self.lost_until = 0
         self.fresh()
@@ -121,20 +127,32 @@ class Tracker:
         self.write(b"MPP1" + struct.pack("<IQII8f", 48, when, status, self.breaks, *m[:3, 3], *quaternion(m[:3, :3]), self.walked))
 
     def show(self, points):
-        if self.shown >= MAX_SHOWN:
-            return
-        cell = np.floor(points / SHOWN_GRID).astype(np.int64)
+        cm = np.round(points * 100).astype(np.int64)
+        ranks = rank(cm)
+        kept = ranks < 256 >> self.step
+        cm, ranks = cm[kept], ranks[kept]
+        cell = cm >> CELL_BITS
         key = (cell[:, 0] * 73856093 ^ cell[:, 1] * 19349669 ^ cell[:, 2] * 83492791) & (len(self.seen) - 1)
         key, first = np.unique(key, return_index=True)
         new = ~self.seen[key]
         self.seen[key[new]] = True
-        cm = np.round(points[first[new]] * 100)
-        cm = cm[(np.abs(cm) < 32000).all(axis=1)]
+        cm, ranks = cm[first[new]], ranks[first[new]]
+        self.shown += np.bincount(ranks, minlength=256)
+        near = (np.abs(cm) < REACH).all(axis=1)
+        self.send(b"MPM1", b"", cm[near])
+        far = cm[~near]
+        places = np.round(far / PLACES).astype(np.int64) * PLACES
+        for place in np.unique(places, axis=0):
+            self.send(b"MPM2", struct.pack("<3i", *place), far[(places == place).all(axis=1)] - place)
+        while self.shown[:256 >> self.step].sum() > self.most and self.step < 8:
+            self.step += 1
+            self.write(b"MPS1" + struct.pack("<II", 4, self.step))
+
+    def send(self, kind, place, cm):
         if len(cm):
             out = np.zeros((len(cm), 4), "<i2")
             out[:, :3], out[:, 3] = cm, 255
-            self.shown += len(cm)
-            self.write(b"MPM1" + struct.pack("<I", 8 * len(cm)) + out.tobytes())
+            self.write(kind + struct.pack("<I", len(place) + 8 * len(cm)) + place + out.tobytes())
 
 
 class Packets:
@@ -189,7 +207,7 @@ def main():
     out = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)  # RKO-LIO prints; only messages may go to the parent
     source = capture()
-    packets = Packets(Tracker(out.write))
+    packets = Packets(Tracker(out.write, *map(int, sys.argv[1:])))
     parent, last = os.getppid(), time.monotonic()
     while os.getppid() == parent:
         ready = select.select([source], [], [], 0.5)[0]
