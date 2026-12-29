@@ -24,7 +24,7 @@ const char* const DEFAULTS = R"({
   },
   "calculation": {
     "threads": 1, "time_limit_s": 0.25, "samples_per_chunk": 20, "points_least": 100, "near_m": 0.3, "far_m": 70,
-    "settle_s": 3, "rest_dps": 3, "correct_gyro": true,
+    "settle_s": 3, "rest_dps": 3, "gyro_error_most_dps": 20, "correct_gyro": true,
     "map_radius_m": 40, "map_cells_most": 400000, "map_clean_every_m": 5, "recent_points": 1000000, "recent_grid_m": 0.05,
     "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
     "move_sigma_m": 0.0005, "turn_sigma_deg": 0.01, "damping": 10, "tilt_gain": 0.5
@@ -34,7 +34,7 @@ const char* const DEFAULTS = R"({
   "checks": {
     "lost":      { "on": true, "speed_mps": 4, "matched_share": 0.1,
                    "min_s": 0, "clear_s": 1, "repeat_s": 20, "show": true, "sound": true, "vibrate": true, "notify": true },
-    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12, "grace_s": 3,
+    "weak":      { "on": true, "matched_share": 0.35, "off_wall_m": 0.12, "grace_s": 3, "grace_m": 0.5,
                    "min_s": 1, "clear_s": 2, "repeat_s": 30, "show": true, "sound": true, "vibrate": false, "notify": false },
     "direction": { "on": true, "hold": 0.045,
                    "min_s": 1.5, "clear_s": 2, "repeat_s": 60, "show": true, "sound": false, "vibrate": false, "notify": false },
@@ -73,14 +73,14 @@ const Limits LIMITS[] = {
     { "heat_down", 1, 7 }, { "heat_up", 0, 6 },
     // calculation
     { "threads", 1, 16 }, { "time_limit_s", 0.01, 10 }, { "samples_per_chunk", 5, 32 }, { "points_least", 20, 5000 }, { "near_m", 0, 10 }, { "far_m", 1, 130 },
-    { "settle_s", 0, 60 }, { "rest_dps", 0, 100 }, { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 },
+    { "settle_s", 0, 60 }, { "rest_dps", 0, 100 }, { "gyro_error_most_dps", 0, 200 }, { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 },
     { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 }, { "bridge_s", 0.05, 5 }, { "new_part_after_s", 0.1, 10 },
     { "new_part_unmatched_s", 0.1, 60 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 }, { "tilt_gain", 0, 10 },
     // stream, shown
     { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 1600000 },
     // checks
     { "min_s", 0, 60 }, { "clear_s", 0, 60 }, { "repeat_s", 5, 3600 }, { "speed_mps", 0.5, 50 }, { "matched_share", 0, 1 }, { "off_wall_m", 0.01, 2 },
-    { "grace_s", 0, 60 }, { "hold", 0, 0.34 }, { "turn_dps", 10, 5000 }, { "near_share", 0, 1 }, { "empty_share", 0, 1 }, { "gap_s", 0.02, 60 },
+    { "grace_s", 0, 60 }, { "grace_m", 0, 20 }, { "hold", 0, 0.34 }, { "turn_dps", 10, 5000 }, { "near_share", 0, 1 }, { "empty_share", 0, 1 }, { "gap_s", 0.02, 60 },
     { "missed_packets", 1, 65535 }, { "jump_s", 5, 1e9 }, { "apart_m", 0.02, 100 }, { "apart_most_m", 0.1, 10 }, { "not_seen_for_s", 5, 600 },
     { "window_s", 1, 300 }, { "votes_least", 5, 10000 }, { "cells_most", 1000, 2000000 }, { "apart_share", 0, 1 }, { "behind_s", 0.5, 600 },
     // trial

@@ -4,6 +4,7 @@
 #include "live.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 
@@ -289,6 +290,33 @@ void losing()
     CHECK(run(40, State::Lost, false, 8'000'000'000) == "gap:begin(anew) lost:begin ");
 }
 
+//! At rest the map does not grow, and few points meet it: that is no poor view.
+void poor_view()
+{
+    const Settings s;
+    Odometry map(s);
+    Checks checks(s);
+    int64_t t = 1'000'000'000;
+    uint32_t n = 0;
+    const auto run = [&](int chunks, double matched, double speed)
+    {
+        static double x = 0;
+        std::string said;
+        for (int i = 0; i < chunks; i++, t += 100'000'000)
+        {
+            Step step;
+            step.state = State::Following, step.placed = true, step.hold = 0.3, step.matched = matched;
+            step.times = { t }, step.poses = { Eigen::Isometry3d(Eigen::Translation3d(x += speed * 0.1, 0, 0)) };
+            for (const Event& e : checks.add(quiet(t, n++), step, map, 0))
+                said += e.kind + ":" + e.phase + " ";
+        }
+        return said;
+    };
+    CHECK(run(600, 0.05, 0) == "");
+    CHECK(run(30, 0.9, 0.7) == "");
+    CHECK(run(20, 0.1, 0.7) == "weak:begin " && checks.poor());
+}
+
 void two_methods()
 {
     Methods m{ Settings() };
@@ -336,6 +364,41 @@ void scanner_messages()
     CHECK(error([&] { live.add(m.data(), 20, 0); }) != "");
 }
 
+//! A gyroscope that shows 12 degrees per second at rest, less and less while it warms up: found with real recordings.
+void gyro_error()
+{
+    Cave cave(0.1f, true);
+    std::atomic<float> progress{ 0 };
+    cave.prepare(30, 4, progress, std::atomic<bool>{ false });
+    const Settings s(R"({"quality":"balanced"})");
+    for (const int waiting : { 0, 600 }) // chunks at rest before walking
+    {
+        Odometry map(s);
+        double off = 0, tilted = 0;
+        for (int i = 0; i < waiting + 300; i++)
+        {
+            const int same = i < waiting ? i % 25 : i - waiting;
+            Chunk c = cave.chunk(same);
+            for (Motion& m : c.motion)
+            {
+                m.t += (i - same) * 100'000'000ll;
+                m.gyro[1] += (12 - 0.005 * i) * M_PI / 180; // 3 degrees per second less after a minute
+            }
+            const Step step = map.add(c);
+            if (!step.placed || i < waiting + 5)
+                continue;
+            const Eigen::Isometry3d truth = cave.truth(cave.chunk(same).motion.back().t * 1e-9 - 1000), start = cave.truth(0);
+            off = std::max(off, std::abs(step.poses.back().translation().norm() - (truth.translation() - start.translation()).norm()));
+            const Eigen::Vector3d up = step.poses.back().linear().row(2), up_truth = truth.linear().row(2);
+            tilted = std::max(tilted, std::acos(std::min(1.0, up.dot(up_truth))) * 180 / M_PI);
+        }
+        CHECK(off < 0.25);
+        CHECK(tilted < 1.5);
+        if (std::getenv("SHOW"))
+            std::printf("gyro error, %d s at rest: off by at most %.2f m, tilted by at most %.2f degrees\n", waiting / 10, off, tilted);
+    }
+}
+
 void other_grid()
 {
     const Settings s;
@@ -364,8 +427,10 @@ int main()
     choice();
     warnings();
     losing();
+    poor_view();
     two_methods();
     scanner_messages();
+    gyro_error();
     other_grid();
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);
     return failed ? 1 : 0;

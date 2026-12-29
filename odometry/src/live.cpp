@@ -87,8 +87,7 @@ void Live::show(const Step& step)
         lost_ = true, lost_until_ = now_ + 1;
     else if (step.placed)
         lost_ = false;
-    const bool poor = step.placed && step.matched < settings_.check("weak", "matched_share");
-    const uint32_t status = lost_ || now_ < lost_until_ ? 3 : !step.placed ? 0 : poor ? 2 : 1;
+    const uint32_t status = lost_ || now_ < lost_until_ ? 3 : !step.placed ? 0 : checks_.poor() ? 2 : 1;
     if (step.placed)
     {
         const Eigen::Vector3d at = step.poses.back().translation();

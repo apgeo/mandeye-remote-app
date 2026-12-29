@@ -278,9 +278,14 @@ std::vector<Event> Checks::add(const Chunk& chunk, const Step& step, const Odome
 
     const bool fine = step.placed && !lost;
     if (!fine)
-        part_since_ = now_;
-    const bool settled = now_ - part_since_ > v("weak", "grace_s"); // a map that has just begun has few cells to match
-    watch("weak", fine && settled && (step.matched < v("weak", "matched_share") || step.off_wall > v("weak", "off_wall_m")), step.matched, step, out);
+        part_since_ = now_, moved_ = false;
+    else if (now_ - part_since_ <= v("weak", "grace_s"))
+        part_place_ = place_;
+    else
+        moved_ |= (place_ - part_place_).norm() > v("weak", "grace_m");
+    // The map grows only while moving: at rest it has a tenth of a second of points, and few of the next ones meet them.
+    poor_ = moved_ && fine && (step.matched < v("weak", "matched_share") || step.off_wall > v("weak", "off_wall_m"));
+    watch("weak", poor_, step.matched, step, out);
     watch("direction", fine && step.hold < v("direction", "hold"), step.hold, step, out);
     watch("turn", step.turn > v("turn", "turn_dps"), step.turn, step, out);
 
