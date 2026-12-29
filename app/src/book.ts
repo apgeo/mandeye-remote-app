@@ -35,10 +35,12 @@ const place = (w: Waiting) => `${MARK}${w.page}|${w.id}`;
 const whole = (s: Survey): Survey => ({ ...s, project: s.project ?? null, team: s.team ?? null, note: s.note ?? null, marks: s.marks ?? [], problems: s.problems ?? [],
   notes_files: s.notes_files ?? [], segments: s.segments ?? [], watched: s.watched ?? 'none' });
 
-const LATE_MS = 300_000;
+const LATE_MS = 3_600_000;
 
 export class Book {
   available = true;
+  /** Marks set in this app whose place is not known yet. Those of another phone have its clock and perhaps another map. */
+  private placeless = new Set<string>();
   writable = true;
   error: string | null = null;
   private saved = new Map<string, Saved>();
@@ -76,6 +78,7 @@ export class Book {
         }
       };
       await read(MARK, (w: Waiting | null) => { if (w?.id && w.page && !this.waiting.some((x) => place(x) === place(w))) this.waiting.push(w); });
+      for (const w of this.waiting) if (w.mark && !w.mark.place) this.placeless.add(w.id);
       this.changed();
       await read(PAGE, (p: Saved | null) => { if (p?.survey?.id && !this.saved.has(key(p.survey))) this.saved.set(key(p.survey), { ...p, survey: whole(p.survey) }); });
     } catch {
@@ -188,6 +191,8 @@ export class Book {
   /** Kept on the phone first, so a mark is never lost with the link. The same id again changes it; null removes it. */
   async mark(link: ScannerLink | null, page: string, id: string, given: NewMark | null) {
     const mark = given && { ...given, place: given.place ?? this.marks(page).find((m) => m.id === id)?.place ?? null }; // it may have been found meanwhile
+    if (mark && !mark.place) this.placeless.add(id);
+    else this.placeless.delete(id);
     const w: Waiting = { page, id, mark };
     this.waiting = [...this.waiting.filter((x) => place(x) !== place(w)), w];
     this.changed();
@@ -226,12 +231,15 @@ export class Book {
     this.changed();
   }
 
-  /** A slow phone is behind with its calculation: where the newest marks were set is known only a little later. */
+  /** Where a mark was set is known only later when the phone is behind with its calculation, or had no link. */
   async findPlaces(link: ScannerLink | null, page: string, placeAt: (ms: number) => number[] | null, now = Date.now()) {
-    for (const { id, kind, text, at_s, phone_time, place: known } of this.marks(page)) {
-      const set = Date.parse(phone_time ?? '');
-      const found = !known && now - set < LATE_MS ? placeAt(set) : null;
-      if (found) await this.mark(link, page, id, { kind, text, at_s, phone_time, place: found });
+    for (const id of [...this.placeless]) {
+      const m = this.marks(page).find((x) => x.id === id); // as it is now: it may have changed while the last one was sent
+      if (!m) continue;
+      const set = Date.parse(m.phone_time ?? '');
+      if (!(now - set < LATE_MS)) this.placeless.delete(id);
+      const found = this.placeless.has(id) ? placeAt(set) : null;
+      if (found) await this.mark(link, page, id, { kind: m.kind, text: m.text, at_s: m.at_s, phone_time: m.phone_time, place: found });
     }
   }
 

@@ -113,8 +113,11 @@ std::string Live::moved(const std::string& places) const
         for (const Point& w : way_) // not sorted if the clock jumped
         {
             if (w.t > t)
+            {
+                now = std::min(now, w.now);
                 break;
-            now = w.now;
+            }
+            now = std::min(now_, w.now + (t - w.t) * 1e-9); // while standing there are no more of them, but the map can be straightened
         }
         const Eigen::Vector3d x = loops_.moved(now, { p.at(1).get<double>(), p.at(2).get<double>(), p.at(3).get<double>() });
         out.push_back({ x.x(), x.y(), x.z() });

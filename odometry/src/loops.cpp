@@ -514,7 +514,7 @@ bool Loops::undo()
 Vector3d Loops::moved(double now, const Vector3d& place) const
 {
     auto then = shown_.begin();
-    for (auto it = shown_.begin(); it != shown_.end() && it->first <= now; ++it)
+    for (auto it = shown_.begin(); it != shown_.end() && it->first < now; ++it) // at the same moment it was not straightened yet
         then = it;
     return straight().at(now) * (then->second.at(now).inverse() * place);
 }

@@ -15,8 +15,8 @@ class Here(private val nearMs: Long = 3000, private val keepMs: Long = 600_000) 
     when (message) {
       is MapMessage.New -> steps.clear()
       is MapMessage.Pose -> {
-        // Four in a second are enough. After a lost link the whole way comes at once, and only its end is of now.
-        while (steps.isNotEmpty() && steps.last().at > at - 250) steps.removeLast()
+        while (steps.isNotEmpty() && steps.last().at > at) steps.removeLast() // the estimate of the lidar's clock has become better
+        if (steps.size >= 2 && steps[steps.size - 2].at > at - 250) steps.removeLast() // four in a second are enough
         steps.addLast(Step(at, if (message.status == FOLLOWING) message.pose.slice(12..14).map { it.toDouble() } else null))
         while (steps.first().at < at - keepMs) steps.removeFirst()
       }
@@ -32,13 +32,43 @@ class Here(private val nearMs: Long = 3000, private val keepMs: Long = 600_000) 
 }
 
 /**
+ * The same for the way that the scanner sends. After a connection comes the way so far, a place for every second, and after a gap in the WiFi everything
+ * that waited, so the moment when something arrives does not say when it was. The lidar's time does, and the fastest message says how far that is from the phone's.
+ */
+class HereFromScanner {
+  private val here = Here(1500, 3_600_000)
+  private var before = Long.MIN_VALUE
+  private var apart = Long.MAX_VALUE
+  private var live = false // the way so far has come
+
+  /** @param now uptime of the phone in ms */
+  @Synchronized fun step(message: MapMessage, now: Long) {
+    if (message is MapMessage.New || message is MapMessage.Pose && message.timeMs < before) clear() // the lidar's clock was set back
+    if (message !is MapMessage.Pose) return
+    if (before != Long.MIN_VALUE && message.timeMs - before < 1000) live = true
+    before = message.timeMs
+    apart = minOf(apart, now - message.timeMs)
+    here.step(message, message.timeMs)
+  }
+
+  @Synchronized fun clear() {
+    here.clear()
+    before = Long.MIN_VALUE
+    apart = Long.MAX_VALUE
+    live = false
+  }
+
+  @Synchronized fun at(time: Long): List<Double>? = if (live) here.at(time - apart) else null
+}
+
+/**
  * The way that the scanner calculates, without the map's points. Wanted during a recording, so that the map begins with it
  * and a mark gets its place whatever is on the screen. When the phone calculates itself, [Odometry] knows the place.
  */
 object Whereabouts {
   private const val AGAIN_MS = 3000L
   private var run: Run? = null
-  private val here = Here()
+  private val here = HereFromScanner()
 
   @Synchronized fun follow(on: Boolean) {
     if (on == (run != null)) return
@@ -48,7 +78,7 @@ object Whereabouts {
   }
 
   /** @param time of the phone, in ms */
-  fun place(time: Long): List<Double>? = (if (Odometry.here) Odometry.placed else here).at(time - System.currentTimeMillis() + SystemClock.elapsedRealtime())
+  fun place(time: Long): List<Double>? = (time - System.currentTimeMillis() + SystemClock.elapsedRealtime()).let { if (Odometry.here) Odometry.placed.at(it) else here.at(it) }
 
   private class Run : Thread("whereabouts") {
     @Volatile private var running = true

@@ -443,11 +443,39 @@ class OdometryTest {
     assertEquals(7.0, here.at(4000)!![0], 0.0)
     here.step(read(pose(3, 7f)), 6000)
     assertNull("lost", here.at(6000))
-    for (x in 1..9) here.step(read(pose(1, x.toFloat())), 8000L + x) // the way so far, after a lost link
-    assertEquals(9.0, here.at(8000)!![0], 0.0)
+    // ten in a second, on a phone that is 10 s behind
+    here.clear()
+    for (i in 0..600) here.step(read(pose(1, i / 10f)), 100_000L + 100 * i)
+    assertNull("not calculated yet", here.at(170_000))
+    for (t in 100_000L..160_000L step 700) assertEquals((t - 100_000) / 1000.0, here.at(t)!![0], 0.21)
+    here.clear()
+    here.step(read(pose(1, 1f)), 8000)
     here.step(read(pose(1, 1f)), 70_000)
     assertNull("too long ago", here.at(8000))
     here.step(read(message("MPX1")), 70_000)
     assertNull("a new map", here.at(70_000))
+  }
+
+  @Test fun `the way that the scanner sends is known by the time of the lidar`() {
+    val here = HereFromScanner()
+    fun pose(ms: Long, status: Int = 1) = MapMessage.Pose(status, 0, FloatArray(16).also { it[12] = ms / 1000f }, 0f, ms) // 1 m/s
+    val phone = 5_000_000L // the uptime of the phone when the lidar's clock was 0
+    fun check(from: Long, to: Long) = (from..to step 300).forEach { assertEquals("$it", it / 1000.0, here.at(phone + it)!![0], 0.61) }
+    here.step(MapMessage.New(1), phone + 100_000)
+    for (s in 0..99) here.step(pose(s * 1000L), phone + 100_000) // the way so far, at once
+    assertNull("not all of it has come", here.at(phone + 100_000))
+    for (i in 1..100) here.step(pose(99_000 + 100L * i), phone + 99_000 + 100L * i + 50)
+    check(60_000, 109_000)
+    assertNull("not yet", here.at(phone + 111_000))
+    for (i in 1..100) here.step(pose(109_000 + 100L * i), phone + 119_500) // a gap in the WiFi, then all at once
+    check(105_000, 119_000)
+    here.step(MapMessage.New(1), phone + 200_000) // the link was lost for longer
+    for (s in 0..199) here.step(pose(s * 1000L), phone + 200_000)
+    here.step(pose(199_900), phone + 200_000)
+    check(119_000, 199_000)
+    here.step(pose(200_000, 3), phone + 200_100)
+    assertNull("lost", here.at(phone + 200_100))
+    here.step(pose(5000), phone + 201_000)
+    assertNull("the clock was set back", here.at(phone + 150_000))
   }
 }

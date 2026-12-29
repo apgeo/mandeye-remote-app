@@ -18,7 +18,7 @@ import { ViewNotes } from './ViewNotes.tsx';
 const NOTHING: LiveInfo = { state: 'connecting', pictures: 0, points: 0, missed: 0, tracking: 0, breaks: 0, walked: 0 };
 
 /** What the lidar sees now, or the map that grows while walking. */
-export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; kinds: string[]; recording: { page: string; at: () => number } | null; mapSince: number; onNewMap: () => void;
+export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; kinds: string[]; recording: { page: string; at: () => number } | null; followed: boolean; mapSince: number; onNewMap: () => void;
   onMark: (id: string, mark: ReturnType<typeof newMark>['mark']) => void }) {
   const [info, setInfo] = useState(NOTHING);
   const [source, setSource] = useState<'now' | 'map'>('now');
@@ -26,6 +26,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const [mapNumber, setMapNumber] = useState(0);
   const [pictureNumber, setPictureNumber] = useState(0);
   const [said, setSaid] = useState('');
+  const [marked, setMarked] = useState<{ id: string; kind: string } | null>(null);
   const [marking, setMarking] = useState(false);
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   const [followNumber, setFollowNumber] = useState(0);
@@ -41,15 +42,22 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const distances = useDistances(`${since} ${useLoop()?.changes ?? 0}`, info.map, source === 'map');
   if (!p.possible) return <View style={v.empty}><Text style={s.text}>The view of the lidar needs a real scanner.</Text></View>;
   const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
-  const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
+  const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); setMarked(null); };
+  // The picture may be behind the way, and while a map is loading it shows where the scanner was at the beginning of that.
+  const placeNow = () => {
+    const phone = odometry()?.state();
+    if (p.followed || (phone?.available && phone.where !== 'scanner')) return p.online ? placeAt(Date.now()) : null;
+    return (source === 'map' && info.state === 'live' && info.tracking === 1 && info.loading === undefined && info.place) || null;
+  };
   const mark = (kind: string) => {
-    const made = newMark(kind, recording!.at(), source === 'map' ? (info.state === 'live' && info.tracking === 1 && info.place) || null : p.online ? placeAt(Date.now()) : null);
+    const made = newMark(kind, recording!.at(), placeNow());
     p.onMark(made.id, made.mark);
-    setSaid(`${kind} kept${made.mark.place ? '' : ', without a place on the map'}`);
+    setMarked({ id: made.id, kind });
     setMarking(false);
   };
   const keep = async (data: string) => {
     setPictureNumber(0); // or a view that is made again would take another one
+    setMarked(null);
     if (recording) setSaid(await p.book.addPicture(recording.page, data) ? 'Picture kept with the survey' : 'The picture could not be kept');
   };
   return (
@@ -63,7 +71,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
       </View>
       {source === 'map' && set.length > marks.length && <Text testID="no-place" style={[s.text, v.hint]}>{marksWithoutPlace(set.length - marks.length)}</Text>}
       {source === 'map' && <ProblemList seen={problems} />}
-      {!!said && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{said}</Text>}
+      {((marked && recording) || !!said) && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{marked && recording ? `${marked.kind} kept${set.some((m) => m.id === marked.id && m.place) ? '' : ', without a place on the map'}` : said}</Text>}
       {marking && recording && <View style={v.buttons}>{p.kinds.map((k) => <Button key={k} testID={`mark-${k}`} tone="active" label={k} onPress={() => mark(k)} />)}</View>}
       {distances.on ? <DistancePanel {...distances} /> : <View style={v.buttons}>
         <Button testID="source" tone="active" label={source === 'map' ? 'Show now' : 'Show map'} onPress={() => show(source === 'map' ? 'now' : 'map')} />

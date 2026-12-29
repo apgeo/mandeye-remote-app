@@ -266,3 +266,29 @@ test('a mark gets its place later when the phone is behind, and keeps it', async
   await b.mark(null, 'page', id, { ...mark, text: 'typed meanwhile' }); // the screen does not know the place
   assert.deepEqual(b.marks('page').map((m) => [m.kind, m.text, m.place]), [['Note', null, null], ['Junction', 'typed meanwhile', [1, 2, 3]]]);
 });
+
+test('looking for places neither brings back what was removed nor touches the marks of others', async () => {
+  const slow = memory();
+  const keep = slow.setItem;
+  slow.setItem = async (k, v) => { await new Promise((done) => setTimeout(done, 20)); await keep(k, v); };
+  const b = new Book(slow, 'x', () => {});
+  const [one, two, three] = [newMark('Junction', 1), newMark('Station', 2), newMark('Note', 3)];
+  for (const m of [one, two, three]) await b.mark(null, 'page', m.id, m.mark);
+  const looking = b.findPlaces(null, 'page', () => [1, 2, 3]);
+  const typing = b.mark(null, 'page', two.id, { ...two.mark, text: 'typed' });
+  const removing = b.mark(null, 'page', three.id, null);
+  await Promise.all([looking, typing, removing]);
+  assert.deepEqual(b.marks('page').map((m) => [m.kind, m.text, !!m.place]), [['Junction', null, true], ['Station', 'typed', true]]);
+  // set without a link, and then the app was closed
+  const offline = newMark('Problem', 4);
+  await b.mark(null, 'page', offline.id, offline.mark);
+  const again = new Book(slow, 'x', () => {});
+  await again.load();
+  await again.findPlaces(null, 'page', () => [4, 5, 6]);
+  assert.deepEqual(again.marks('page').find((m) => m.id === offline.id)?.place, [4, 5, 6]);
+  // one that another phone has sent to the scanner
+  const theirs = survey({ marks: [{ id: 'theirs', kind: 'Note', text: null, at_s: 5, phone_time: new Date().toISOString(), place: null, folder: null, file: null }] });
+  await again.refresh({ surveys: async () => ({ available: true, writable: true, surveys: [theirs] }) } as unknown as ScannerLink);
+  await again.findPlaces(null, again.pages()[0].key, () => assert.fail('asked for the mark of another one'));
+  assert.equal(again.marks(again.pages()[0].key)[0].place, null);
+});

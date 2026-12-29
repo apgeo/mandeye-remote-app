@@ -11,7 +11,7 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
   then per point  3h  x, y, z in cm, lidar frame     B  reflectivity     B  0
 
 GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
-calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
+calculation starts with the first request, survives lost links, and ends KEEP_S after the last one, or IDLE_S when nothing is recorded any more. ?new=1 begins again.
 With ?large=1 it begins with  4s "MPX2"  I 8  I number of the map  I points so far  instead of "MPX1", so that a phone that comes
 back knows whether it is still the same map, and how much of it is still to come: the newest points come first. And it can have
 the messages "MPM2" and "MPS1". Older apps know none of these. ?points=0 leaves the points out: only the way, half a kilobyte per second,
@@ -30,7 +30,7 @@ import struct
 import sys
 import time
 
-from aiohttp import web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from . import config as configuration
 from .server import check_token, listen, TOKEN
@@ -44,6 +44,7 @@ FORMATS = {MILLIMETRES: ("iiiBB", 14), CENTIMETRES: ("hhhBB", 8)}
 FRAME_S = 0.05
 RATES = (1_000, 200_000)
 KEEP_S = 7200  # the phone may be in a pocket for a long time
+IDLE_S = 900  # after the recording nobody walks on, but may still want to look at the map
 PIECE, PIECE_S = 1 << 18, 10  # bytes written at once and the time for them, because a large map may take a minute
 LARGE, BEHIND = 100_000, 24_000_000  # bytes: messages of points that are not joined any more; how far a phone may be behind
 
@@ -245,8 +246,9 @@ class Map:
 
     command = (sys.executable, "-m", "mandeye_gateway.track")
 
-    def __init__(self, most=configuration.Map.points_most):
+    def __init__(self, most=configuration.Map.points_most, recording=None):
         self.most = most
+        self.recording = recording  # tells whether something is recorded, None if it is not known
         self.watchers = {}  # queue: whether it knows the messages of large maps, and wants points
         self.child = self.task = self.ending = None
         self.changing = asyncio.Lock()  # two phones, or one that comes back quickly, must not start two
@@ -282,7 +284,21 @@ class Map:
     def remove(self, queue):
         self.watchers.pop(queue, None)
         if not self.watchers and self.task:
-            self.ending = asyncio.get_running_loop().call_later(KEEP_S, lambda: asyncio.ensure_future(self.end()))
+            self.ending = asyncio.create_task(self.end_later())
+
+    async def end_later(self):
+        waited = 0
+        while waited < KEEP_S:
+            await asyncio.sleep(min(IDLE_S, KEEP_S - waited))
+            waited += IDLE_S
+            if self.recording and await self.recording() is False:
+                break
+        asyncio.ensure_future(self.end_unwatched())  # not here, because add() may cancel this
+
+    async def end_unwatched(self):
+        async with self.changing:  # a phone that comes now waits, and gets a new calculation
+            if not self.watchers:
+                await self.end()
 
     async def read(self, child):
         try:
@@ -319,6 +335,18 @@ class Map:
         self.task = None
 
 
+def asks(url, token):
+    """For Map: whether the gateway says that something is recorded."""
+    async def recording():
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=5)) as s, s.get(url + "/v1/status", headers={"X-Mandeye-Token": token}) as answer:
+                status = await answer.json()
+                return bool(status["recording"]) or status["state"] in ("offline", "starting")
+        except (ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError):
+            return None
+    return recording
+
+
 def own_page(request):
     """The sender, if it is the gateway's web page: the same host as asked here, one port lower. Otherwise None."""
     host, _, port = request.host.rpartition(":")
@@ -345,12 +373,12 @@ async def allow_own_page(request, response):
         response.headers["Access-Control-Allow-Origin"] = page
 
 
-def build(live, token, limits=configuration.Chunks(), most=configuration.Map.points_most):
+def build(live, token, limits=configuration.Chunks(), most=configuration.Map.points_most, recording=None):
     app = web.Application(middlewares=[answer_preflight, check_token])
     app[TOKEN] = token
     app.on_response_prepare.append(allow_own_page)
     streams = set()
-    tracked = Map(most)
+    tracked = Map(most, recording)
     collected = None  # chunks.Chunks, made with the first request because it needs numpy
 
     async def stream(request):
@@ -445,4 +473,4 @@ if __name__ == "__main__":
     config = configuration.load(parser.parse_args().config)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     capture().close()  # fail at once without the right to do this
-    web.run_app(build(Live(), config.token, config.chunks, config.map.points_most), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)
+    web.run_app(build(Live(), config.token, config.chunks, config.map.points_most, asks(f"http://{config.listen_address}:{config.listen_port}", config.token)), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)

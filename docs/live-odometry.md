@@ -297,7 +297,7 @@ To repeat it with recordings of your own, which need not leave the PC and print 
 ## PC program
 
     cmake -S odometry -B build/odometry -G Ninja && ninja -C build/odometry       # fetches the sources the first time
-    build/odometry/odometry-tests
+    build/odometry/odometry-tests                            # `list` prints the names, NAME... runs only these: faster side by side
     build/odometry/mandeye-odometry play cave.replay --truth cave.truth.csv --set quality=precise
     build/odometry/mandeye-odometry speed --minutes 1        # what the speed trial in the app does
     build/odometry/mandeye-odometry faults                   # causes each problem and says which check noticed it

@@ -6,6 +6,7 @@ import type { LiveInfo } from '../view.ts';
 import { level, liveAddress, type LiveMessage, liveReader, type MapMessage, mapReader, type MessageReader } from './messages.ts';
 import { cameraMatrix, markPlaces, pictureSize } from './renderer.ts';
 import { follow } from './stream.ts';
+import { Whereabouts } from './whereabouts.ts';
 
 // made by gateway/tests, the same as in LinkTest.kt: two points, 3 packets missed, gravity (0.1, 0, 0.995)
 const LIVE = Buffer.from('4d5043310200000015cd5b070000000000000300' + '64000000e3030000' + '0a00ecff1e002500' + 'ff7f0080000001' + '00', 'hex');
@@ -185,4 +186,28 @@ test('messages of large maps: number, points far from the origin, thinning', () 
     assert.equal(new Int16Array(points.points.buffer, points.points.byteOffset)[0], -7);
   }
   for (const bad of [message('MPX2'), message('MPS1', Buffer.alloc(8)), message('MPS1', Buffer.from([32, 0, 0, 0])), message('MPM2', Buffer.alloc(8)), message('MPM2', Buffer.alloc(16))]) assert.throws(() => [...mapReader().push(bad)], /Wrong (size|step)/);
+});
+
+test('where the scanner was at some time, by the time of the lidar', () => {
+  const pose = (time: number, status: 0 | 1 | 2 | 3 = 1): MapMessage => ({ kind: 'pose', status, breaks: 0, walked: 0, time, pose: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, time / 1000, 2, 3, 1]) }); // 1 m/s
+  const here = new Whereabouts();
+  const phone = 5_000_000; // this computer's time when the lidar's clock was 0
+  const check = (from: number, to: number) => { for (let t = from; t <= to; t += 300) assert.ok(Math.abs(here.at(phone + t)![0] - t / 1000) < 0.61, `${t}`); };
+  assert.equal(here.at(0), null);
+  here.step({ kind: 'new' }, phone + 100_000);
+  for (let s = 0; s < 100; s++) here.step(pose(s * 1000), phone + 100_000); // the way so far, at once
+  assert.equal(here.at(phone + 100_000), null, 'not all of it has come');
+  for (let i = 1; i <= 100; i++) here.step(pose(99_000 + 100 * i), phone + 99_000 + 100 * i + 50);
+  check(60_000, 109_000);
+  assert.equal(here.at(phone + 111_000), null, 'not yet');
+  for (let i = 1; i <= 100; i++) here.step(pose(109_000 + 100 * i), phone + 119_500); // a gap in the WiFi, then all at once
+  check(105_000, 119_000);
+  here.step({ kind: 'new' }, phone + 200_000); // the link was lost for longer
+  for (let s = 0; s < 200; s++) here.step(pose(s * 1000), phone + 200_000);
+  here.step(pose(199_900), phone + 200_000);
+  check(119_000, 199_000);
+  here.step(pose(200_000, 3), phone + 200_100);
+  assert.equal(here.at(phone + 200_100), null, 'lost');
+  here.step(pose(5000), phone + 201_000);
+  assert.equal(here.at(phone + 150_000), null, 'the clock was set back');
 });

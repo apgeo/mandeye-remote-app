@@ -12,7 +12,7 @@ export type LiveMessage = { count: number; lidar: number; missed: number; gravit
 export type MapMessage =
   | { kind: 'new'; map?: number; points?: number } // everything so far is void. map: its number, so that the same one is recognised after a lost link; points: how many it has already
   | { kind: 'thin'; step: number } // only one in 2 ** step points is left, see rank() in tiles.ts
-  | { kind: 'pose'; status: 0 | 1 | 2 | 3; breaks: number; pose: Matrix; walked: number }
+  | { kind: 'pose'; status: 0 | 1 | 2 | 3; breaks: number; pose: Matrix; walked: number; time: number } // time: of the lidar, in ms
   | { kind: 'points'; count: number; points: Uint8Array; place?: number[] }; // counted from this place, in cm
 
 /** Puts messages together from pieces that may end anywhere. Throws when it is not the expected format. */
@@ -84,7 +84,7 @@ export const mapReader = () => new MessageReader<MapMessage>(8,
     if (kind === 'MPM2') return { kind: 'points', count: (body.length - 12) / POINT_BYTES, points: body.subarray(12), place: [0, 4, 8].map((i) => b.getInt32(i, true)) };
     const [px, py, pz, x, y, z, w, walked] = Array.from({ length: 8 }, (_unused, i) => b.getFloat32(16 + 4 * i, true));
     return {
-      kind: 'pose', status: b.getInt32(8, true) as 0 | 1 | 2 | 3, breaks: b.getInt32(12, true), walked,
+      kind: 'pose', status: b.getInt32(8, true) as 0 | 1 | 2 | 3, breaks: b.getInt32(12, true), walked, time: Number(b.getBigUint64(0, true) / 1_000_000n),
       pose: new Float32Array([
         1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0,
         2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0,

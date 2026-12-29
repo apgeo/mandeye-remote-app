@@ -458,7 +458,7 @@ object Odometry {
       }
     }
 
-    private fun scanner() = again({ follow("/v1/map") { if (Messages.kind(it) == "MPP1") others.offer(it) } }) { }
+    private fun scanner() = again({ follow("/v1/map?points=0") { if (Messages.kind(it) == "MPP1") others.offer(it) } }) { }
 
     private fun calculate() {
       val attempts = Attempts()
@@ -501,7 +501,8 @@ object Odometry {
       try {
         handle = Native.create(ran.toByteArray())
         kept.add(mine, Native.messages(handle))
-        unread = earlier != null && !maps.give(earlier) { Native.earlier(handle, it) } // then it is a map as always
+        val given = earlier == null || maps.give(earlier) { Native.earlier(handle, it) } // if not, it is a map as always
+        synchronized(Odometry) { if (running) unread = !given } // another one may have been chosen meanwhile
         while (running) {
           val arrived = queue.take(1000)
           var asked = false

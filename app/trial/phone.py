@@ -172,14 +172,17 @@ def survey_steps(s):
     adb("shell", "am", "force-stop", APP)  # the phone ends the app before the link is back
     subprocess.run(["docker", "exec", s.name, "pkill", "-CONT", "-f", "mandeye_gateway --config"], check=True)
     assert len(saved()["marks"]) == 1
+    away = f"/v1/surveys/{saved()['id']}/marks/of-another-phone"
+    s.call("PUT", away, {"kind": "Note", "text": None, "at_s": 5, "phone_time": None, "place": None})
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
     wait("Recording", 40)
-    s.until("the other mark after the app was opened again", lambda _: len(saved()["marks"]) == 2, 25)
-    assert [(m["kind"], len(m["place"] or [])) for m in saved()["marks"]] == [("Junction", 3), ("Problem", 0)], saved()["marks"]
+    s.until("the other mark after the app was opened again", lambda _: len(saved()["marks"]) == 3, 25)
+    s.until("its place, although it was set without a link", lambda _: [(m["kind"], len(m["place"] or [])) for m in saved()["marks"] if m["kind"] != "Note"] == [("Junction", 3), ("Problem", 3)], 25)
     tap("tab-View")
     tap("source")
     wait("Following", 40)
-    wait("1 mark is not on this map", 10)
+    wait("1 mark is not on this map", 15)
+    s.call("DELETE", away)
     shot("steps-map-after")
     tap("tab-Scanner")
     tap("Stop")
@@ -250,6 +253,9 @@ def laps(s):
     time.sleep(6)  # the map is kept when all of the data is calculated
     tap("earlier")
     time.sleep(1)
+    if not any(n[3].startswith("earlier-") for n in screen()):
+        swipe()  # the list opens below what is on the screen
+        time.sleep(1)
     kept = [n[3] for n in screen() if n[3].startswith("earlier-")]
     assert len(kept) == 1, kept
     tap(kept[0])

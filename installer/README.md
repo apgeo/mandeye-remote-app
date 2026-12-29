@@ -30,7 +30,8 @@ What it changes:
   somebody puts in later is not touched by `uninstall`.
 - **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller.
 - **Live view and map:** a second service from the same folder, which receives copies of the lidar's network packets. It works only while
-  a phone shows the view, and for the map until two hours after that, with at most 60 % of one processor core. `mandeye-remote live off` switches it off for good.
+  a phone shows the view. The map also goes on while the app follows a recording (setting "Map from the start of the recording"), and after the
+  phone has gone for at most two hours, or about 15 minutes if nothing is recorded. At most 60 % of one processor core. `mandeye-remote live off` switches it off for good.
 - **Switching off from the app:** a small service of its own, `mandeye-poweroff`, that can do nothing else. The gateway has no rights for it and
   only asks, after everything is written to the stick and never while something is being recorded.
 - **WiFi:** `hostapd` and `dnsmasq` with their own settings, for the USB adapter only: 5 GHz, WPA2, a random password,

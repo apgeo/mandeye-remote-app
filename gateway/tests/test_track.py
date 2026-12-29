@@ -289,6 +289,71 @@ class Trajectory(unittest.TestCase):
         with mock.patch.object(live, "PIECE_S", 0.6), mock.patch.object(live.Map, "command", (sys.executable, "-c", code)):
             asyncio.run(asyncio.wait_for(main(), 40))
 
+    def test_ends_soon_after_the_recording(self):
+        async def main():
+            said, ended = [None, True, False], []
+
+            async def recording():
+                return said.pop(0)
+
+            async def end():
+                ended.append(len(said))
+            m = live.Map(recording=recording)
+            m.task, m.end = True, end
+            m.remove(None)
+            await asyncio.sleep(0.02)
+            self.assertEqual(ended, [])
+            await asyncio.sleep(0.4)
+            self.assertEqual(ended, [0])  # not before the answer "no"
+            said[:] = [None] * 9
+            m.remove(None)
+            await asyncio.sleep(0.6)
+            self.assertEqual(ended, [0, 5])  # KEEP_S, whatever is known
+
+        with mock.patch.object(live, "IDLE_S", 0.05), mock.patch.object(live, "KEEP_S", 0.2):
+            asyncio.run(asyncio.wait_for(main(), 10))
+
+    def test_a_phone_that_comes_while_the_calculation_ends_gets_a_new_one(self):
+        async def main():
+            m = live.Map()
+            m.command = (sys.executable, "-c", "import sys, time; sys.stdout.buffer.write(b'MPP1' + (48).to_bytes(4, 'little') + bytes(48)); sys.stdout.flush(); time.sleep(60)")
+            await m.add(asyncio.Queue(), False)
+            first = m.child
+            m.watchers.clear()
+            ending = asyncio.ensure_future(m.end_unwatched())
+            await asyncio.sleep(0)  # it has begun, but the old one is still there
+            queue = asyncio.Queue()
+            await m.add(queue, False)
+            await ending
+            self.assertIsNot(m.child, first)
+            self.assertIsNone(m.child.returncode)
+            while (await queue.get())[:4] != b"MPP1":
+                pass
+            await m.end()
+        asyncio.run(asyncio.wait_for(main(), 20))
+
+    def test_asks_the_gateway_whether_something_is_recorded(self):
+        async def main():
+            now = {}
+            app = web.Application()
+
+            async def status(request):
+                return web.json_response(now, status=200 if request.headers["X-Mandeye-Token"] == "t" else 401)
+            app.router.add_get("/v1/status", status)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            recording = live.asks("http://127.0.0.1:%d" % site._server.sockets[0].getsockname()[1], "t")
+            got = []
+            for answer in ({"state": "recording", "recording": {"kind": "continuous"}}, {"state": "idle", "recording": None}, {"state": "offline", "recording": None}, {}):
+                now = answer
+                got.append(await recording())
+            self.assertEqual(got, [True, False, True, None])
+            await runner.cleanup()
+            self.assertIsNone(await recording())
+        asyncio.run(main())
+
     def test_phones_that_come_together_share_one_calculation(self):
         async def main():
             m, started = live.Map(), []

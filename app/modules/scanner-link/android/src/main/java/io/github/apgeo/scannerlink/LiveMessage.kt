@@ -14,8 +14,8 @@ sealed class MapMessage {
   /** Only one in 2 to the power of [step] points is left, see [rank]. */
   class Thin(val step: Int) : MapMessage()
 
-  /** @param pose column by column, 4x4  @param status 0 waiting, 1 following, 2 poor view, 3 lost */
-  class Pose(val status: Int, val breaks: Int, val pose: FloatArray, val walked: Float) : MapMessage()
+  /** @param pose column by column, 4x4  @param status 0 waiting, 1 following, 2 poor view, 3 lost  @param timeMs of the lidar */
+  class Pose(val status: Int, val breaks: Int, val pose: FloatArray, val walked: Float, val timeMs: Long) : MapMessage()
 
   /** @param place in cm, from where they are counted */
   class Points(val points: ByteBuffer, val place: IntArray) : MapMessage() {
@@ -55,7 +55,7 @@ sealed class MapMessage {
             1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0f,
             2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0f,
             2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0f,
-            v[0], v[1], v[2], 1f), v[7])
+            v[0], v[1], v[2], 1f), v[7], b.getLong(0) / 1_000_000)
         }
         else -> throw IOException("Unknown message $kind")
       }

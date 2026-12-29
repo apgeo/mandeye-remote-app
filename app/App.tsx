@@ -40,6 +40,7 @@ export default function App() {
   const [mapSince, setMapSince] = useState(0);
   const [scanners, setScanners] = useState<Connection[]>([]);
   const known = useRef<Connection[]>([]);
+  const unread = useRef(false); // the list on this phone could not be read, so it must not be written over
   const [info, setInfo] = useState<Info | null>(null);
   const [offAt, setOffAt] = useState<number | null>(null);
   const [asked, setAsked] = useState<Mode | null>(null);
@@ -69,7 +70,16 @@ export default function App() {
   const keepScanners = useCallback((list: Connection[]) => {
     known.current = list;
     setScanners(list);
-    if (Platform.OS !== 'web') AsyncStorage.setItem('scanners', JSON.stringify(list)).catch(() => {}); // in a browser every scanner has its own page
+    if (Platform.OS === 'web') return; // in a browser every scanner has its own page
+    (async () => {
+      if (unread.current) {
+        const missing = readScanners(await AsyncStorage.getItem('scanners'), null).filter((c) => !known.current.some((x) => sameScanner(x, c)));
+        unread.current = false;
+        known.current = [...missing, ...known.current];
+        setScanners(known.current);
+      }
+      await AsyncStorage.setItem('scanners', JSON.stringify(known.current));
+    })().catch(() => {});
   }, []);
 
   const change = useCallback((given: Mode) => {
@@ -87,15 +97,15 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      let unread = false; // what could not be read just now must not be written over
-      const [savedMode, savedWait, connection] = await Promise.all([AsyncStorage.getItem('mode'), AsyncStorage.getItem('lostAfter'), opened()])
-        .catch(() => { unread = true; return [null, null, null]; });
+      const failed = () => { unread.current = true; return [null, null, null]; };
+      const [savedMode, savedWait, connection] = await Promise.all([AsyncStorage.getItem('mode'), AsyncStorage.getItem('lostAfter'), opened().catch(() => null)])
+        .catch(failed);
       if (savedWait) setLostAfter(Number(savedWait));
-      const [steps, last, list] = await Promise.all([AsyncStorage.getItem('workflow'), AsyncStorage.getItem('remembered'), AsyncStorage.getItem('scanners')]).catch(() => { unread = true; return [null, null, null]; });
+      const [steps, last, list] = await Promise.all([AsyncStorage.getItem('workflow'), AsyncStorage.getItem('remembered'), AsyncStorage.getItem('scanners')]).catch(failed);
       setWorkflow(readWorkflow(steps));
       if (last) setRemembered(JSON.parse(last));
       const saved: Mode = savedMode ? JSON.parse(savedMode) : { kind: 'none' };
-      if (Platform.OS !== 'web' && !unread) keepScanners(readScanners(list, saved.kind === 'scanner' ? saved.connection : null));
+      if (Platform.OS !== 'web' && !unread.current) keepScanners(readScanners(list, saved.kind === 'scanner' ? saved.connection : null));
       if (connection) change({ kind: 'scanner', connection });
       else {
         setMode(saved);
@@ -176,7 +186,7 @@ export default function App() {
           <OdometryBanner />
           {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
             recording={recording && current ? { page: book.running(current), at: () => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000) } : null}
-            onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
+            onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} followed={!!followed} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
             {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} book={book} workflow={workflow} remembered={remembered}
               onRemember={(r) => { setRemembered(r); if (mode?.kind === 'scanner') store('remembered', r); }} drafts={drafts} checking={checking} finished={finished} onFinished={setFinished} onDetails={(key) => { setOpen(key); setTab('Surveys'); }}

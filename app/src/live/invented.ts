@@ -42,7 +42,7 @@ export function* inventedMap(count: number): Generator<MapMessage> {
     const [y, z] = middle(s % LENGTH);
     const pose = STILL.slice();
     pose.set([s % LENGTH - LENGTH / 2, 15 * Math.floor(s / LENGTH) + y, z], 12);
-    yield { kind: 'pose', status: 1, breaks: 0, walked: s, pose };
+    yield { kind: 'pose', status: 1, breaks: 0, walked: s, pose, time: s * 1000 };
   }
 }
 

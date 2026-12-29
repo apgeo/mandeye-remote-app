@@ -1,13 +1,13 @@
 import type { Connection } from './connect.ts';
 import { follow } from './live/stream.ts';
+import { Whereabouts } from './live/whereabouts.ts';
 
-const FRESH_MS = 3000;
-let last: { place: number[]; at: number } | null = null;
+const here = new Whereabouts();
 
 export function followWay(c: Connection): () => void {
-  const end = follow({ url: c.url, token: c.token, map: true, begin: false, pointsPerSecond: 0, onlyWay: true }, { live() {}, map() {}, pictures: 0 },
-    (info) => { last = info.state === 'live' && info.tracking === 1 && info.place ? { place: info.place, at: Date.now() } : null; });
-  return () => { end(); last = null; };
+  const end = follow({ url: c.url, token: c.token, map: true, begin: false, pointsPerSecond: 0, onlyWay: true },
+    { live() {}, map: (m) => here.step(m, Date.now()), pictures: 0 }, () => {});
+  return () => { end(); here.clear(); };
 }
 
-export const placeAt = (ms: number): number[] | null => (last && ms - last.at < FRESH_MS && last.at - ms < 1000 ? last.place : null);
+export const placeAt = (ms: number): number[] | null => here.at(ms);

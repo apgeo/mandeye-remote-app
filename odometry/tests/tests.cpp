@@ -1068,6 +1068,22 @@ void straightened_map()
     m = live.take_messages();
     CHECK(count(m, poses, now) == points && (now - end).norm() < 1e-4f);
     CHECK(nlohmann::json::parse(live.numbers())["loop"]["gap_m"] == gap);
+    // straightened, and then marked before the next point of the way, which comes only after 20 cm: the place is already the new one
+    live.add(cave.chunk(1250), 0); // here is the last point of the way
+    live.add(cave.chunk(1251), 0);
+    live.loop(Live::Loop::Straighten);
+    live.take_messages();
+    for (int i = 1252; i < 1255; i++)
+    {
+        const Chunk c = cave.chunk(i);
+        t = c.motion.back().t;
+        live.add(c, 0);
+        count(live.take_messages(), poses, now);
+        const auto same = nlohmann::json::parse(live.moved(nlohmann::json{ { t, now.x(), now.y(), now.z() } }.dump()));
+        CHECK((Eigen::Vector3f(same[0][0], same[0][1], same[0][2]) - now).norm() < 0.05f);
+    }
+    live.loop(Live::Loop::Undo);
+    live.take_messages();
 
     // the next recording begins at the same place
     const std::vector<uint8_t> kept = live.kept();
@@ -1144,32 +1160,46 @@ void large_room()
     CHECK(points.size() <= 3000 && points.size() > 1000);
 }
 
-int main()
+int main(int argc, char** argv)
 {
-    messages();
-    thinning();
-    cutting();
-    holes();
-    settings();
-    choice();
-    warnings();
-    losing();
-    poor_view();
-    tilting();
-    resting();
-    two_methods();
-    coming_back();
-    earlier_map();
-    straightened_map();
-    ranks();
-    large_map();
-    scanner_messages();
-    gyro_error();
-    even_turns();
-    levelling();
-    larger_cells();
-    other_grid();
-    large_room();
+    const std::vector<std::pair<std::string, void (*)()>> all = {
+        { "messages", messages },
+        { "thinning", thinning },
+        { "cutting", cutting },
+        { "holes", holes },
+        { "settings", settings },
+        { "choice", choice },
+        { "warnings", warnings },
+        { "losing", losing },
+        { "poor_view", poor_view },
+        { "tilting", tilting },
+        { "resting", resting },
+        { "two_methods", two_methods },
+        { "coming_back", coming_back },
+        { "earlier_map", earlier_map },
+        { "straightened_map", straightened_map },
+        { "ranks", ranks },
+        { "large_map", large_map },
+        { "scanner_messages", scanner_messages },
+        { "gyro_error", gyro_error },
+        { "even_turns", even_turns },
+        { "levelling", levelling },
+        { "larger_cells", larger_cells },
+        { "other_grid", other_grid },
+        { "large_room", large_room },
+    };
+    const std::vector<std::string> wanted(argv + 1, argv + argc);
+    size_t done = 0;
+    for (const auto& [name, test] : all)
+    {
+        if (wanted == std::vector<std::string>{ "list" })
+            std::printf("%s\n", name.c_str());
+        else if (wanted.empty() || std::find(wanted.begin(), wanted.end(), name) != wanted.end())
+            test(), done++;
+    }
+    if (wanted == std::vector<std::string>{ "list" })
+        return 0;
+    CHECK(done == (wanted.empty() ? all.size() : wanted.size())); // a wrong name is not a test that passed
     std::printf(failed ? "%d failed\n" : "all passed\n", failed);
     return failed ? 1 : 0;
 }

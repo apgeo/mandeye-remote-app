@@ -211,11 +211,14 @@ def survey_steps(b, s):
     b.see("Following", 25, "live")
     time.sleep(3)
     white = picture(b)[0]
+    away = f"/v1/surveys/{saved()['id']}/marks/of-another-phone"
+    s.call("PUT", away, {"kind": "Note", "text": None, "at_s": 5, "phone_time": None, "place": None})
     b.tap("mark")
     b.tap("mark-Station")
     b.see("Station", 5, "said")
-    b.see("1 mark is not on this map", 5, "no-place")
-    s.until("places of the marks", lambda _: [(m["kind"], len(m["place"] or [])) for m in saved()["marks"]] == [("Junction", 3), ("Problem", 0), ("Station", 3)], 8)
+    b.see("1 mark is not on this map", 5, "no-place")  # the app hears of it with the answer to its own
+    s.call("DELETE", away)
+    s.until("places of the marks", lambda _: [(m["kind"], len(m["place"] or [])) for m in saved()["marks"]] == [("Junction", 3), ("Problem", 3), ("Station", 3)], 8)  # the second one was set without a link
     b.tap("take-picture")
     b.see("icture", 8, "said")
     time.sleep(1)
