@@ -4,7 +4,7 @@ import { requireNativeModule } from 'expo';
 import { calls } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
-import type { Command, CommandResult, Details, LinkState, NewMark, Status, Survey } from './view.ts';
+import type { Command, CommandResult, Details, Info, LinkState, NewMark, Status, Survey } from './view.ts';
 
 /** at: when the status arrived, if it is not new */
 export type Snapshot = { link: LinkState; status: Status | null; at?: number };
@@ -20,6 +20,9 @@ export interface ScannerLink {
   /** Adds or changes a mark. The same one can be sent again. */
   mark(survey: string, id: string, mark: NewMark): Promise<Survey>;
   unmark(survey: string, id: string): Promise<Survey>;
+  info(): Promise<Info>;
+  /** anyway: also when it is not certain that everything is saved */
+  powerOff(anyway: boolean): Promise<CommandResult>;
   stop(): void;
 }
 

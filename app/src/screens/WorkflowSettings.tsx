@@ -28,6 +28,10 @@ export function WorkflowSettings({ value, onChange }: { value: Workflow; onChang
       <View style={s.buttons}>
         {[10, 60, 600].map((n) => <Button key={n} label={n < 60 ? `${n} s` : `${n / 60} min`} tone={value.maxClockS === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, maxClockS: n })} />)}
       </View>
+      <Text style={s.dim}>After switching the scanner off, wait before cutting the power</Text>
+      <View style={s.buttons}>
+        {[10, 20, 40].map((n) => <Button key={n} label={`${n} s`} tone={value.offS === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, offS: n })} />)}
+      </View>
     </>
   );
 }

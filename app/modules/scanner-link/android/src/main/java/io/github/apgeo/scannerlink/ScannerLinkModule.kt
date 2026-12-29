@@ -14,7 +14,7 @@ class ScannerLinkModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("ScannerLink")
-    Events("onLink", "onStatus", "onOdometryEvent", "onTrial")
+    Events("onLink", "onStatus", "onOdometryEvent", "onTrial", "onCopy")
 
     OnCreate {
       Odometry.prepare(context)
@@ -34,6 +34,18 @@ class ScannerLinkModule : Module() {
       context.getSharedPreferences(LinkService.PREFS, Context.MODE_PRIVATE).edit().clear().apply()
       context.stopService(Intent(context, LinkService::class.java))
     }
+
+    // Copies of recordings on this phone. page: how the app knows a survey, see book.ts
+    Function("copyState") { page: String -> Copier.state(context, page) }
+    Function("startCopy") { page: String, survey: String, title: String ->
+      try {
+        Copier.start(context, page, survey, title)
+      } catch (e: IllegalStateException) {
+        throw CodedException("ERR_COPY", e.message ?: "Not possible now", e)
+      }
+    }
+    Function("stopCopy") { Copier.stop() }
+    AsyncFunction("deleteCopy") { page: String -> Copier.delete(context, page) }
 
     // The way and the map, calculated on this phone. Texts are JSON, see src/odometry.ts.
     Function("odometry") { Odometry.state() }

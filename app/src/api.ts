@@ -149,6 +149,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/surveys/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything on the stick that belongs to a survey, to copy it */
+        get: operations["listFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/surveys/{id}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One file of the list. Goes on from the middle with a header such as `Range: bytes=1000-`
+         * @description Not while something is being recorded (409). If a recording starts meanwhile, the connection is cut, and the rest can be asked for later.
+         */
+        get: operations["getFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/power/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write everything to the stick, then switch the computer off. Rejected while something is being recorded or saved */
+        post: operations["powerOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/surveys/{id}/marks/{mark}": {
         parameters: {
             query?: never;
@@ -279,14 +333,24 @@ export interface components {
             };
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds")[];
+            /** @description What this gateway offers beyond the recording. Missing in older ones */
+            can?: ("copy" | "power-off")[];
         };
         CommandResult: {
             /** @enum {string} */
             result: "accepted" | "rejected";
             state: components["schemas"]["State"];
             /** @enum {string|null} */
-            reason: "not_idle" | "not_recording" | "starting" | "lidar_error" | "storage_error" | "offline" | "no_reaction" | null;
+            reason: "not_idle" | "not_recording" | "starting" | "lidar_error" | "storage_error" | "offline" | "no_reaction" | "not_possible" | "copying" | "not_saved" | "switching_off" | null;
             message: string | null;
+        };
+        FileList: {
+            bytes: number;
+            files: {
+                /** @description Folder and name */
+                path: string;
+                bytes: number;
+            }[];
         };
         /** @description A run of files in one folder. The controller starts a new folder after every restart */
         Segment: {
@@ -583,6 +647,85 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    listFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description As in the list, with the slash */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The rest of the file */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            416: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    powerOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Also when files are being copied, or when it is not known whether everything is saved */
+                    anyway?: boolean;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["CommandResult"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     putMark: {

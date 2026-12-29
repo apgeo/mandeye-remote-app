@@ -7,6 +7,7 @@ export type State = Schemas['State'];
 export type Alert = Schemas['Alert'];
 export type Survey = Schemas['Survey'];
 export type CommandResult = Schemas['CommandResult'];
+export type Info = Schemas['Info'];
 export type Details = Schemas['Details'];
 export type Mark = Schemas['Mark'];
 export type NewMark = Schemas['NewMark'];
@@ -72,6 +73,18 @@ export function mainView(link: LinkState, status: Status | null, browser = false
   const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
   const hint = browser && link === 'unauthorized' ? 'The access code is wrong or has changed. Open the link of the scanner again, or enter the code in Settings.' : l.hint;
   return { ...l, hint, can: none, stale: false };
+}
+
+/**
+ * After the scanner was told to switch off. Nobody can see from here that it is off, only that it is silent and that the usual time has passed.
+ * @return null when it does not count any more, because the scanner answers again
+ */
+export function offView(seconds: number, link: LinkState, waitS: number): View | null {
+  if (link === 'online' && seconds > 45) return null;
+  const left = Math.ceil(waitS - seconds);
+  const sure = left <= 0 && link !== 'online';
+  return { title: sure ? 'Switched off' : 'Switching off', tone: sure ? 'good' : 'warning', can: { start: false, stop: false, still: false }, stale: false,
+    hint: sure ? 'It is silent. You can cut the power when its lights are out.' : left > 0 ? `Do not cut the power yet. ${left} s` : 'Do not cut the power yet, it still answers.' };
 }
 
 /** For the tabs that do not list the alerts: the critical ones in one line. */
