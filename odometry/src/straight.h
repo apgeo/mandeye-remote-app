@@ -17,7 +17,8 @@ class Straight
 public:
     Straight() = default; // changes nothing
     //! Spreads what is missing over the way between both visits. Only turns about the vertical: up is known from gravity.
-    Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>& loops, const Settings& settings);
+    //! @param old so many places at the beginning are of an earlier map: they stay as they are, and the others may be anywhere before the first loop
+    Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>& loops, const Settings& settings, int old = 0);
 
     //! From the map as calculated to the map as shown, for what was seen or placed at that time (s of data).
     Eigen::Isometry3d at(double now) const;

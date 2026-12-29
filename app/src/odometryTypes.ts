@@ -18,11 +18,16 @@ export type Loop = {
   straightened: number; // so many times "undo" is possible
   changes: number; // grows with every change of the whole map: marks have to be moved then
   checking: boolean; said: string; // what came out of the last check
+  earlier: 'none' | 'looking' | 'found' | 'not'; // whether the way goes on in the earlier map that was chosen
 };
+
+/** The map of a recording, kept on the phone. */
+export type KeptMap = { survey: string; name: string | null; time: string; metres: number; bytes: number };
 
 export type OdometryState = {
   available: boolean; where: Where; state: 'off' | 'connecting' | 'live' | 'silent' | 'unavailable' | 'failed';
   numbers: { preset?: string; reason?: string; load?: number; waiting_s?: number; matched?: number; walked_m?: number; breaks?: number; rest_s?: number; loop?: Loop };
+  earlier: string | null; // the recording whose map the next one is to go on in
   recording_s: number | null; // since the start of the recording, null: none runs
   mapSince: number; open: OdometryEvent[];
   dropped: string[]; // settings that an update of the app no longer takes, until droppedRead()
@@ -32,7 +37,7 @@ export type OdometryState = {
 export type Followed = { survey: string; walkedM: number; losses: number; sinceS: number | null; untilS: number | null; anew: number };
 
 export type Check = { on: boolean; show: boolean; sound: boolean; vibrate: boolean; notify: boolean };
-export type OdometrySettings = { where: Where; quality: Quality; rest: { enough_s: number; again_s: number; hints: boolean }; loops: { on: boolean; automatic: boolean }; trial: { minutes: number; paced: string }; checks: Record<Kind, Check> };
+export type OdometrySettings = { where: Where; quality: Quality; rest: { enough_s: number; again_s: number; hints: boolean }; loops: { on: boolean; automatic: boolean }; maps: { keep: number }; trial: { minutes: number; paced: string }; checks: Record<Kind, Check> };
 
 export type Trial = { available: boolean; running: boolean; step: string; part: number; report: string };
 
@@ -48,6 +53,12 @@ export interface Odometry {
   loop(what: 'check' | 'start' | 'straighten' | 'undo'): void;
   /** Where places are now that were taken from the map at `time` (of the phone, ISO), after it was straightened. null: not known. */
   moved(places: { time: string; place: number[] }[]): Promise<number[][] | null>;
+  /** The newest first. */
+  maps(): KeptMap[];
+  /** For a recording that is deleted from the phone. */
+  forgetMap(survey: string): void;
+  /** The next recording goes on in this map if it begins at a place known from there; null: it does not. Does nothing during a recording. */
+  continueMap(survey: string | null): void;
   droppedRead(): void;
   events(): OdometryEvent[];
   recording(survey: string): Followed | null;

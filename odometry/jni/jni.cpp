@@ -108,6 +108,24 @@ NATIVE(void, loop)(JNIEnv* env, jobject, jlong handle, jint what)
     guarded(env, [&] { of<Live>(handle).loop(static_cast<Live::Loop>(what)); });
 }
 
+NATIVE(void, earlier)(JNIEnv* env, jobject, jlong handle, jbyteArray map)
+{
+    guarded(env, [&]
+            {
+                const std::string m = text(env, map);
+                of<Live>(handle).earlier(reinterpret_cast<const uint8_t*>(m.data()), m.size());
+            });
+}
+
+NATIVE(jbyteArray, kept)(JNIEnv* env, jobject, jlong handle)
+{
+    return guarded(env, [&]
+                   {
+                       const auto m = of<Live>(handle).kept();
+                       return bytes(env, m.data(), m.size());
+                   });
+}
+
 NATIVE(jbyteArray, moved)(JNIEnv* env, jobject, jlong handle, jbyteArray places)
 {
     return guarded(env, [&] { return bytes(env, of<Live>(handle).moved(text(env, places))); });

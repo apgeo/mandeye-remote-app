@@ -32,7 +32,7 @@ private:
 
 struct Place
 {
-    double now = 0; // s of data since the map began
+    double now = 0; // s of data since the map began; negative: of an earlier map
     double walked = 0; // m, along the way
     int part = 0; // grows when the way broke
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity(); // as calculated, never corrected; z is up
@@ -114,6 +114,13 @@ struct Range
     Eigen::Vector3d at = Eigen::Vector3d::Zero(); // the same for the middle
     double side_most = 4, height_most = 2.5; // m
 };
+
+//! How well two views of the same walls agree that need no moving, because they follow each other: the best that fit() can reach here.
+struct Same
+{
+    double share = 0, off = 0; // as in Fit
+};
+Same same(const Around& now, const Around& before);
 
 //! Looks for the position without any first guess but the range. Takes about a tenth of a second.
 std::optional<Fit> fit(const Around& now, const Around& before, const Range& range, const std::atomic<bool>& stop);

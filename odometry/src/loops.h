@@ -18,13 +18,28 @@ struct Look
     } how = No;
     std::string why; // not
 };
-Look judge(const std::optional<Fit>& fit, const Settings& settings);
+//! @param own how well the walls of now fit themselves; unknown: never "surely"
+Look judge(const std::optional<Fit>& fit, const std::optional<Same>& own, const Settings& settings);
 
 class Loops
 {
 public:
     explicit Loops(const Settings& settings);
     ~Loops();
+
+    //! Places of an earlier map, before the first step: looks from now on whether this is one of them.
+    void earlier(const std::vector<PlacePtr>& places);
+    enum class Earlier
+    {
+        None,
+        Looking,
+        Found, // the way goes on in the earlier map
+        Not
+    };
+    Earlier earlier() const { return earlier_; }
+    //! The whole map has moved, because the earlier one was recognised, or was not the right one after all.
+    bool remade() { return std::exchange(remade_, false); }
+    int old() const { return old_; } // so many of places() are of the earlier map
 
     //! To be called with every step. The search runs beside it.
     //! @param part grows when the way broke  @param now s of data so far
@@ -82,7 +97,11 @@ private:
     void close(const Hit& hit);
     double apart(const Loop& loop) const;
     std::vector<Candidate> candidates(int now, bool wide) const;
-    static Result search(std::vector<PlacePtr> places, std::vector<Candidate> candidates, const Settings& settings, const std::atomic<bool>& stop);
+    //! @param old without candidates: looks for them among so many places at the beginning
+    static Result search(std::vector<PlacePtr> places, std::vector<Candidate> candidates, int old, const Settings& settings, const std::atomic<bool>& stop);
+    void recognised(const Loop& loop);
+    bool confirming() const { return earlier_ == Earlier::Found && places_.back()->walked - recognised_at_ < settings_.number("loops", "earlier_confirm_m"); }
+    void confirm(const Result& result);
 
     const Settings settings_;
     const bool on_, beside_; // beside_: in a thread of its own; without it the result does not depend on the time
@@ -101,5 +120,10 @@ private:
     std::optional<double> closed_;
     std::string said_;
     bool fresh_ = false; // a place that was not looked at yet
+    Earlier earlier_ = Earlier::None;
+    int old_ = 0, against_ = 0; // against_: how often the earlier map did not fit since it was recognised
+    double recognised_at_ = 0; // m of way
+    double first_look_ = 5; // s
+    bool remade_ = false;
 };
 } // namespace live

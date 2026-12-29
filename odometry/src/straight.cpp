@@ -19,7 +19,7 @@ Matrix3d turn(double yaw)
 }
 } // namespace
 
-Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>& loops, const Settings& s)
+Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>& loops, const Settings& s, int old)
 {
     if (places.empty() || loops.empty())
         return;
@@ -36,7 +36,7 @@ Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>&
     {
         const Vector3d d = places[k + 1]->pose.translation() - places[k]->pose.translation();
         // the error grows with the root of the way; where the way broke, next to nothing is known
-        const double w = 1 / std::sqrt(std::max(0.1, d.norm())) / (places[k]->part == places[k + 1]->part ? 1 : 30);
+        const double w = (k + 1 < old ? 100 : k + 1 == old ? 1e-6 : 1) / std::sqrt(std::max(0.1, d.norm())) / (places[k]->part == places[k + 1]->part ? 1 : 30);
         edges.push_back({ k, k + 1, d, 0, w / step_m, w / step_up, w / step_yaw, false });
     }
     for (const Loop& l : loops)
@@ -47,6 +47,14 @@ Straight::Straight(const std::vector<PlacePtr>& places, const std::vector<Loop>&
     std::vector<double> yaw(n, 0);
     for (int k = 0; k < n; k++)
         at[k] = places[k]->pose.translation();
+    for (const Loop& l : loops)
+        if (l.before < old && l.now >= old) // begins from there
+        {
+            const Matrix3d r = l.move.linear();
+            for (int k = old; k < n; k++)
+                at[k] = places[l.before]->pose.translation() + l.move * (at[k] - places[l.now]->pose.translation()), yaw[k] = yaw_of(r);
+            break;
+        }
     using Sparse = Eigen::SparseMatrix<double>;
     Eigen::SimplicialLDLT<Sparse> solver;
     for (int again = 0; again < 8; again++)
@@ -107,7 +115,7 @@ Eigen::Isometry3d Straight::at(double now) const
         return m;
     const auto next = std::upper_bound(nodes_.begin(), nodes_.end(), now, [](double t, const Node& n) { return t < n.now; });
     const Node& b = next == nodes_.end() ? nodes_.back() : *next;
-    const Node& a = next == nodes_.begin() ? b : *std::prev(next);
+    const Node& a = next == nodes_.begin() || (std::prev(next)->now < 0 && now >= 0) ? b : *std::prev(next); // before 0 is the earlier map
     const double part = b.now > a.now ? std::clamp((now - a.now) / (b.now - a.now), 0.0, 1.0) : 0;
     const auto between = [&](const auto& x, const auto& y) { return (x * (1 - part) + y * part).eval(); };
     const Vector3d from = between(a.from, b.from);

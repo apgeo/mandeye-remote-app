@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { odometry } from './odometry'; // without extension: odometry.web.ts takes its place in a browser
 import { KINDS, type OdometryEvent, openAfter, problems } from './odometryTypes.ts';
+import { EarlierLine } from './EarlierMap.tsx';
 import { LoopPanel } from './LoopPanel.tsx';
 import { StillHint } from './StillHint.tsx';
 import { Button, s, TONE } from './ui.tsx';
@@ -25,6 +26,7 @@ export function OdometryBanner() {
         return <Text key={e.kind} testID={`odometry-${e.kind}`} accessibilityLiveRegion="assertive" style={[v.banner, { backgroundColor: tone.back, color: tone.text }]}>{e.text}</Text>;
       })}
       <StillHint />
+      <EarlierLine />
       {dropped.length > 0 && (
         <Pressable testID="odometry-dropped" accessibilityRole="button" onPress={() => { odometry()?.droppedRead(); setDropped([]); }}>
           <Text style={[v.banner, { backgroundColor: TONE.warning.back, color: TONE.warning.text }]}>Way and map: some settings do not fit this version of the app and are back to their defaults: {dropped.join(', ')}. Tap to close.</Text>

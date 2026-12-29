@@ -42,7 +42,7 @@ test('distances', () => assert.deepEqual([distance(0.351), distance(1.24)], ['35
 test('standing still: asked for, praised, and then quiet', () => {
   const rest = { enough_s: 3, again_s: 12, hints: true };
   const state = (rest_s: number, recording_s: number | null, open: OdometryEvent[] = []): OdometryState =>
-    ({ available: true, where: 'phone', state: 'live', numbers: { rest_s }, recording_s, mapSince: 0, open, dropped: [] });
+    ({ available: true, where: 'phone', state: 'live', numbers: { rest_s }, recording_s, mapSince: 0, open, dropped: [], earlier: null });
   assert.equal(stillBefore(state(1, null), rest)?.text, 'Stand still for a moment.');
   assert.equal(stillBefore(state(3, null), rest)?.text, 'Good, start.');
   assert.equal(stillBefore(state(3, 1), rest), null);

@@ -404,6 +404,20 @@ double through(const Eigen::Isometry3f& m, const std::vector<Around::Seen>& now,
 }
 } // namespace
 
+Same same(const Around& now, const Around& before)
+{
+    std::vector<float> off;
+    Eigen::Isometry3f between = Eigen::Isometry3f::Identity();
+    between.translation() = (now.middle() - before.middle()).cast<float>();
+    Same out;
+    out.share = lying(between, some(now.walls(), 700), before, &off);
+    if (off.empty())
+        return out;
+    std::nth_element(off.begin(), off.begin() + off.size() / 2, off.end());
+    out.off = off[off.size() / 2];
+    return out;
+}
+
 std::optional<Fit> fit(const Around& now, const Around& before, const Range& range, const std::atomic<bool>& stop)
 {
     if (now.walls().size() < 100 || before.walls().size() < 100)

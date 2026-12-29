@@ -10,6 +10,8 @@ namespace live
 class Live
 {
 public:
+    static constexpr int EARLIER = 1; // in the last byte of a point of "MPM1": it is of the earlier map. Otherwise 0
+
     explicit Live(const Settings& settings);
 
     //! One message of /v1/chunks: "MLC1", or "MLG1" for chunks that the scanner no longer has. Throws std::runtime_error.
@@ -29,6 +31,10 @@ public:
     };
     //! What a person asks for. The answer is in numbers() under "loop", and after the last two the whole map comes again.
     void loop(Loop what);
+    //! What kept() gave for another recording, before the first chunk: the way goes on in that map if it begins at a place known from there. Throws.
+    void earlier(const uint8_t* data, size_t size);
+    //! The walls along the way, as the map is shown now. Compact, about 9 KB for each metre; empty before the first metre.
+    std::vector<uint8_t> kept() const;
     //! Places that were marked in the map, and where they are after it was straightened. JSON: [[ns of the lidar's clock, x, y, z], ...], and [[x, y, z], ...]
     std::string moved(const std::string& places) const;
 
@@ -83,6 +89,7 @@ private:
     ankerl::unordered_dense::set<uint64_t> shown_;
     const bool keep_; // points and way, for straightening them
     std::vector<Shown> points_;
+    std::vector<int16_t> old_points_; // of the earlier map, as they are sent
     std::vector<Point> way_; // every 20 cm
     Point here_{};
     double loop_until_ = -1;

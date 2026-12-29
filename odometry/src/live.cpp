@@ -60,6 +60,13 @@ void Live::calculate(const Chunk& chunk, double waiting)
     for (const Event& e : checks_.add(chunk, step_, odometry_, waiting))
         event(e);
     loops_.add(step_, static_cast<int>(breaks_), now_);
+    if (loops_.remade()) // recognised the earlier map, or was wrong about that
+    {
+        again();
+        Event e{ "loop", "begin", last_t_, pose_.translation(), 0, loops_.said() };
+        event(e);
+        loop_until_ = now_ + settings_.check("loop", "clear_s");
+    }
     if (const auto gap = loops_.closed())
     {
         event({ "loop", "begin", last_t_, pose_.translation(), *gap, message("loop", *gap) });
@@ -113,6 +120,41 @@ std::string Live::moved(const std::string& places) const
         out.push_back({ x.x(), x.y(), x.z() });
     }
     return out.dump();
+}
+
+void Live::earlier(const uint8_t* data, size_t size)
+{
+    const std::vector<PlacePtr> places = read_places(data, size);
+    loops_.earlier(places);
+    ankerl::unordered_dense::set<uint64_t> seen;
+    const double grid = settings_.number("shown", "earlier_grid_m");
+    for (const PlacePtr& p : places)
+        for (const Wall& w : p->walls)
+        {
+            const Eigen::Vector3d at = p->pose.translation() + w.at().cast<double>();
+            uint64_t key = 0;
+            for (int k = 0; k < 3; k++)
+                key = key << 21 | (static_cast<uint64_t>(static_cast<int64_t>(std::floor(at[k] / grid))) & 0x1FFFFF);
+            if (at.cwiseAbs().maxCoeff() < 320 && seen.insert(key).second)
+                for (int k = 0; k < 4; k++)
+                    old_points_.push_back(k < 3 ? static_cast<int16_t>(std::lround(at[k] * 100)) : 255 | EARLIER << 8);
+        }
+}
+
+std::vector<uint8_t> Live::kept() const
+{
+    std::vector<PlacePtr> mine;
+    for (size_t k = loops_.old(); k < loops_.places().size(); k++)
+    {
+        const Place& p = *loops_.places()[k];
+        const Eigen::Isometry3d m = loops_.straight().at(p.now);
+        auto now = std::make_shared<Place>(p);
+        now->pose = m * p.pose;
+        for (Wall& w : now->walls)
+            w = Wall(m.linear().cast<float>() * w.at(), m.linear().cast<float>() * w.normal());
+        mine.push_back(now);
+    }
+    return mine.empty() ? std::vector<uint8_t>{} : write_places(mine);
 }
 
 void Live::scanner(int64_t t, const float place[3], const float turn[4], bool sound)
@@ -224,6 +266,8 @@ void Live::again()
         if (x.cwiseAbs().maxCoeff() < 32000)
             all.insert(all.end(), { static_cast<int16_t>(std::lround(x.x())), static_cast<int16_t>(std::lround(x.y())), static_cast<int16_t>(std::lround(x.z())), 255 });
     }
+    if (loops_.earlier() == Loops::Earlier::Found)
+        points(old_points_);
     points(all);
     for (const Point& p : way_)
         write(p);
@@ -245,6 +289,7 @@ std::string Live::take_events()
 
 std::string Live::numbers() const
 {
+    static const char* const EARLIER_STATES[] = { "none", "looking", "found", "not" };
     const auto tilt = checks_.values().find("tilt");
     return nlohmann::json{ { "preset", automatic_.preset() }, { "reason", automatic_.reason() }, { "chunks", chunks_ }, { "load", load_ },
                            { "waiting_s", waiting_ }, { "ms", step_.wall_ms }, { "matched", step_.matched }, { "off_wall_m", step_.off_wall },
@@ -253,7 +298,7 @@ std::string Live::numbers() const
                            { "breaks", breaks_ }, { "walked_m", walked_ }, { "rest_s", resting_ },
                            { "loop",
                              { { "closed", loops_.loops().size() }, { "gap_m", loops_.gap() }, { "straightened", loops_.versions() - 1 }, { "checking", loops_.checking() },
-                               { "said", loops_.said() }, { "changes", loops_.changes() } } },
+                               { "said", loops_.said() }, { "earlier", EARLIER_STATES[static_cast<int>(loops_.earlier())] }, { "changes", loops_.changes() } } },
                            { "tilt_deg", tilt == checks_.values().end() ? -1 : tilt->second } }
         .dump();
 }

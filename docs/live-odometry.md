@@ -17,7 +17,7 @@ lidar ──> recording (unchanged) ──> USB stick
 | PC program and its tests | `odometry/tool`, `odometry/tests` |
 | Data from the scanner | `gateway/mandeye_gateway/chunks.py`; its first lines describe the format |
 | Phone | `Odometry.kt` (data, calculation, events), `Teller.kt` (sound, vibration, notification), `Follow.kt` (per recording), `TrialService.kt` in `app/modules/scanner-link` |
-| Screens | `OdometrySettings.tsx`, `SpeedTrial.tsx`, `OdometryMessages.tsx`, `StillHint.tsx`, `LoopPanel.tsx`; interface for other screens: `odometry.ts`, types in `odometryTypes.ts` |
+| Screens | `OdometrySettings.tsx`, `SpeedTrial.tsx`, `OdometryMessages.tsx`, `StillHint.tsx`, `LoopPanel.tsx`, `EarlierMap.tsx`; interface for other screens: `odometry.ts`, types in `odometryTypes.ts` |
 
 ## When it runs
 
@@ -40,7 +40,7 @@ Only 64 bit phones have the library (arm64-v8a, x86_64). Others, and browsers, s
 All values are one JSON with defaults in `odometry/src/settings.cpp`. The app keeps only what differs. "All values as text" in the settings takes and shares it;
 unknown names and values outside their limits are refused with a message. After an update of the app only the stored values that no longer fit go back to their
 defaults, and the app names them. A new map begins only when the calculation itself changes (`where`, `quality`, `presets`, `automatic`, `calculation`, `shown`, limits of checks), not
-for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream`, `trial`, `loops.automatic` and what the app itself uses of `rest`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
+for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream`, `trial`, `maps`, `loops.automatic` and what the app itself uses of `rest`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
 
 - `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough. `wide_from`, `wide_points`,
   `wide_near_m`, `wide_far_m`: the same for a large room, see below.
@@ -49,6 +49,7 @@ for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream`, `tri
   `level_s` for finding the way up again after a longer one.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
 - `loops`: finding old places again and straightening, see [Coming back](#coming-back-to-an-old-place).
+- `maps`: maps kept for later, see [Going on](#going-on-in-an-earlier-map).
 - `rest`: when the scanner counts as still, see [Standing still](#standing-still).
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
@@ -99,7 +100,7 @@ For the line above the Start button the phone has to calculate already while tha
 
 About every metre of the way becomes a *place*: the walls around it as small pieces with their direction (`loops.wall_m`, up to `loops.reach_m` away), 10 KB each. While walking, a thread
 beside the calculation compares what is around now (the last five places) with earlier places that could be near, given `drift_m` + `drift_share` of the way between. It tries all turns
-and moves within that range without trusting the way inside it, lays the best ones exactly on each other, and looks at six signs (`sure_…`, `perhaps_…`):
+and moves within that range without trusting the way inside it, lays the best ones exactly on each other, and looks at seven signs (`sure_…`, `perhaps_…`):
 
 | Sign | |
 |---|---|
@@ -107,6 +108,7 @@ and moves within that range without trusting the way inside it, lays the best on
 | `second` | how good the best *other* position is in comparison: near 1, the place could as well be there |
 | `through` | lines of sight that would go through a wall of the other visit |
 | `off_m`, `tilt_deg` | how exactly the walls fit; whether up stays up |
+| `own_off`, `own_share` | the same two compared with how well the newest walls fit those of 3 m before: the lidar's noise and the kind of rock set the limit. This is what tells real places from others that only look alike |
 | `hold` | whether the walls hold every direction, as in the check `direction` |
 
 A loop counts only when two parts of the way say the same within `agree_m`, at least one of them surely, and none contradicts. Then the app says "Loop closed, 35 cm off", at most every
@@ -124,15 +126,41 @@ again as a whole, beginning with `MPX1`.
 
 | | |
 |---|---|
-| one look, any turn and any place within 4 m, two different caves | 6,651 pairs: 1 "perhaps", none "surely" |
-| one look, places of one recording more than 8 m apart | about 1,000 pairs: 3 "surely", all in R4, where the walls repeat |
-| whole process, the way bent by 0 to 6 degrees and 0 to 1 m in 100 m | 124 loops closed, none wrong; the worst 7 cm off |
+| one look, any turn and any place within 4 m | 9,584 pairs, 6,651 of them from two different recordings: none "surely" and wrong; 1,323 of 1,929 near ones "surely" and right |
+| whole process, the way bent by 0 to 6 degrees and 0 to 1 m in 100 m | 122 loops closed, none wrong; the worst 7 cm off |
 | way after straightening, same trials | 2.5 to 6 times nearer to the way before it was bent, for example at most 58 cm instead of 3 m |
 | a way that is right already | up to 3 cm worse. That is why less than 10 cm is not offered |
 | real drift (R3 and R4, `fast`, map kept only 6 m around), against HDMapping's desktop program | R3: mean 25 cm, after straightening 8 cm; R4: 28 and 18 cm |
 
 R1 and R2 cannot be compared with the desktop program over their whole length, because it loses its way there itself. The search takes 1 to 5 % of one processor core of a PC, in a thread with
 low priority and with pauses three times as long as each search.
+
+## Going on in an earlier map
+
+When a recording ends and all of its data is calculated, the phone keeps its map: the places described above, as shown at that moment, about 9 KB for each metre and a little less when
+compressed (`EarlierMaps.kt`, folder `odometry-maps` of the app). `maps.keep` (10) and `maps.megabytes` (100) limit it, the oldest goes first; 0 keeps none. If Android ends the app during a
+recording, there is no map of it. `odometry()?.forgetMap(survey)` deletes one.
+
+"Go on in an earlier map" above the Start button chooses one for the next recording. While walking, the surroundings are compared with the twelve places of it that look most alike (distances,
+heights and directions of the walls, however the scanner is turned), with its beginning and with its end, by the same signs as for a loop, and again two parts of the way must say the same; a
+second spot that fits nearly as well counts against it. Until then the new map grows as always. Then the app says "Recognised", and the new way and map move into the old one, whose walls the view
+gets as points of their own kind. For `loops.earlier_confirm_m` (15 m) more every look can count against it; when it does not fit after all, the new map stands alone again. After
+`loops.earlier_give_up_m` (20 m) without success it stays a new map, and the app says so. The recording is the same in every case. A loop with the old map later on is told and straightened like
+any other; the old map itself stays as it is.
+
+**How far it can be trusted.** Each recording was cut at every third place, and what follows was begun anew, turned and moved, with what was before as the earlier map:
+
+| | | recognised | wrong | after |
+|---|---|---|---|---|
+| R2, R3 (narrow) | 66 beginnings, 26 at an old place | 39 | 0 | 5 to 6 m |
+| R4 (wide, its walls repeat) | 102 beginnings, 19 at an old place | 17 | 0 | 11 to 12 m |
+| R1 (short, few walls) | 8 beginnings, 1 at an old place | 1, another taken back | 0 | 5 m |
+| another recording as the earlier map (tried with looser limits than now) | 102 beginnings | 0 | 0 | |
+
+What was recognised lay at most 7 cm off. Without comparing with the lidar's own exactness (`own_off`, `own_share`) 19 of 33 in R4 were wrong. The limits were chosen with these same recordings, so other caves with walls
+that repeat may still surprise. The first and second visit were always of the same day and the same hand; two visits on different days have not been tried.
+
+For the view: in `MPM1` the last byte of a point is 1 for the earlier map and 0 otherwise. All of it comes with the `MPX1` that follows the recognition.
 
 ## Events
 
@@ -153,7 +181,7 @@ the worst since it began:
 | `tilt` | the way's up differs from gravity, averaged over 8 s (`window_s`), by more than `tilt_deg` for 2 s: from about there on the map is wrong | degrees |
 | `methods` | phone and scanner disagree about the last 15 s ("Both") | m |
 | `behind` | the phone cannot keep up | s |
-| `loop` | good news: back at a place that was mapped before; see [Coming back](#coming-back-to-an-old-place) | m between both visits |
+| `loop` | good news: back at a place that was mapped before, see [Coming back](#coming-back-to-an-old-place). Also what became of the earlier map that was chosen | m between both visits; 0 |
 
 The last 2000 are kept in the app. In JavaScript: `odometry()?.events()`, `.watch(listener)`, and `.recording(survey)` for one recording: `walkedM`, `losses`, `sinceS` (seconds after its start
 at which the calculation began to follow; a few seconds are normal, null: it never did), `untilS`, `anew` (new maps begun during it). `odometry()` is null in a browser.

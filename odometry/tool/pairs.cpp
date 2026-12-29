@@ -82,19 +82,20 @@ int pairs(const std::vector<std::string>& files, const Settings& settings, const
                                      const double yaw = std::atan2(f->move.linear()(1, 0), f->move.linear()(0, 0)) * 180 / M_PI;
                                      const double tilt = std::acos(std::min(1.0, f->move.linear()(2, 2))) * 180 / M_PI;
                                      const double error = t.a == t.b ? (f->move.translation() - truth).norm() : 1000;
-                                     const Look::How how = judge(f, settings).how;
+                                     const Same own = same(Around(some(all[t.a], t.i - 1, t.i), now.middle()), Around(some(all[t.a], t.i - 4, t.i - 3), now.middle()));
+                                     const Look::How how = judge(f, own, settings).how;
                                      count[t.apart > 3][how]++;
                                      wrong[how] += error > 0.6;
                                      char line[300];
-                                     std::snprintf(line, sizeof line, "%d,%d,%d,%d,%.2f,%.3f,%.3f,%.3f,%.4f,%.3f,%.4f,%.2f,%.2f,%.3f,%.1f,%zu,%zu", t.a, t.i, t.b, t.j, t.apart, f->share, f->back, f->through, f->hold, f->second,
-                                                   f->off, tilt, yaw, error, ms, now.walls().size(), before.walls().size());
+                                     std::snprintf(line, sizeof line, "%d,%d,%d,%d,%.2f,%.3f,%.3f,%.3f,%.4f,%.3f,%.4f,%.2f,%.2f,%.3f,%.1f,%zu,%zu,%.4f,%.3f", t.a, t.i, t.b, t.j, t.apart, f->share, f->back, f->through, f->hold, f->second,
+                                                   f->off, tilt, yaw, error, ms, now.walls().size(), before.walls().size(), own.off, own.share);
                                      lines[n] = line;
                                  }
                              });
     for (auto& t : threads)
         t.join();
     std::ofstream out(table);
-    out << "a,i,b,j,apart,share,back,through,hold,second,off,tilt,yaw,error,ms,now,before\n";
+    out << "a,i,b,j,apart,share,back,through,hold,second,off,tilt,yaw,error,ms,now,before,own_off,own_share\n";
     for (const std::string& l : lines)
         if (!l.empty())
             out << l << "\n";
@@ -167,5 +168,66 @@ int drift(const std::string& file, const Settings& settings, double turn, double
     std::printf("%zu places, %.0f m: loops %zu, wrong %d, worst off by %.0f cm; told %d, gap (drift there) in cm:%s\n", truth.size(), truth.back()->walked, loops.loops().size(), wrong, wrong_most * 100, told, gaps.c_str());
     std::printf("  way off, mean/most cm: %.1f / %.1f, straightened %d: %.1f / %.1f; search took %.1f s of processor time\n", before, before_most, can, error(false), error(true), loops.searched_s());
     (void)told_off;
+    return wrong;
+}
+
+int again(const std::vector<std::string>& files, const Settings& settings, int every)
+{
+    std::vector<std::vector<PlacePtr>> all;
+    for (const std::string& f : files)
+    {
+        std::ifstream in(f, std::ios::binary);
+        const std::vector<char> data((std::istreambuf_iterator<char>(in)), {});
+        all.push_back(read_places(reinterpret_cast<const uint8_t*>(data.data()), data.size()));
+    }
+    // the first is the earlier map; the others begin at each of their places in turn, turned and moved away
+    const bool self = all.size() == 1; // the earlier map is what one recording saw before, and it begins again where it comes back there
+    if (self)
+        all.push_back(all[0]);
+    int found = 0, not_found = 0, wrong = 0, runs = 0, withdrawn = 0, near = 0;
+    double after = 0, off_most = 0, seconds = 0, way = 0;
+    for (size_t b = 1; b < all.size(); b++)
+        for (int from = 0; from + 25 < static_cast<int>(all[b].size()); from += every)
+        {
+            Loops loops(settings);
+            std::vector<PlacePtr> old = all[0];
+            if (self)
+            {
+                old.resize(std::max(0, from - 15));
+                near += std::any_of(old.begin(), old.end(), [&](const PlacePtr& p) { return (p->pose.translation() - all[b][from]->pose.translation()).norm() < 1.5; });
+            }
+            loops.earlier(old);
+            const Eigen::AngleAxisd turned(from * 2.4, Eigen::Vector3d::UnitZ());
+            const Eigen::Vector3d away(30, -20, 5);
+            bool was = false;
+            int k = from;
+            for (; k < std::min<int>(from + 40, static_cast<int>(all[b].size())); k++)
+            {
+                auto p = std::make_shared<Place>(*all[b][k]);
+                p->now -= all[b][from]->now - 1, p->walked -= all[b][from]->walked, p->part = 0;
+                const Eigen::Matrix3f r = turned.toRotationMatrix().cast<float>();
+                for (Wall& v : p->walls)
+                    v = Wall(r * v.at(), r * v.normal());
+                p->pose = turned * p->pose;
+                p->pose.translation() += away;
+                loops.add(p, p->now);
+                if (!was && loops.earlier() == Loops::Earlier::Found)
+                    was = true, after += p->walked;
+            }
+            runs++;
+            seconds += loops.searched_s(), way += loops.places().back()->walked;
+            const bool now = loops.earlier() == Loops::Earlier::Found;
+            found += now, not_found += !was, withdrawn += was && !now;
+            if (now) // only right if both files share their map
+            {
+                const auto& last = loops.places().back();
+                const double off = (loops.straight().at(last->now) * last->pose.translation() - all[b][k - 1]->pose.translation()).norm();
+                wrong += off > 1;
+                if (off <= 1)
+                    off_most = std::max(off_most, off);
+            }
+        }
+    std::printf("%d beginnings, %d of them at an old place: recognised %d after %.1f m, not %d, taken back %d; more than 1 m wrong %d, the others at most %.0f cm; %.0f ms of processor time per metre\n", runs, near, found, after / std::max(1, found + withdrawn),
+                not_found, withdrawn, wrong, off_most * 100, seconds * 1000 / std::max(1.0, way));
     return wrong;
 }

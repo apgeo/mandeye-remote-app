@@ -41,6 +41,10 @@ object Odometry {
   private lateinit var follow: Follow
   private lateinit var log: EventLog
   private lateinit var teller: Teller
+  private lateinit var maps: EarlierMaps
+  /** The recording in whose map the next one is to go on. */
+  @Volatile private var earlier: String? = null
+  private var recorded: Pair<String, String?>? = null // the recording that runs, with its name
   private var ready = false
 
   val kept = Kept()
@@ -72,6 +76,7 @@ object Odometry {
     follow = Follow(prefs.getString(RECORDINGS, null))
     log = EventLog(File(context.filesDir, "odometry-events.jsonl")) { Log.w(TAG, "events: $it") }
     teller = Teller(context)
+    maps = EarlierMaps(File(context.filesDir, "odometry-maps"))
     changes = prefs.getString(CHANGES, null) ?: "{}"
     dropped = JSONArray(prefs.getString(DROPPED, null) ?: "[]")
     if (Native.available) settings = try {
@@ -135,7 +140,7 @@ object Odometry {
       run = null
       state = "off"
     } else if (wanted.isNotEmpty()) {
-      if (run == null) run = Run(changes).also { it.start() }
+      if (run == null) run = Run(changes, earlier).also { it.start() }
     } else if (run != null) {
       // Not at once: whoever comes back in a moment finds the map as it was.
       val wait = (settings.getJSONObject("stream").getDouble("linger_s") * 1000).toLong()
@@ -204,6 +209,12 @@ object Odometry {
     val survey = if (r == null || r.isNull("survey_id")) null else r.getString("survey_id")
     recordings.status(survey, r?.optDouble("elapsed_s", 0.0) ?: 0.0, SystemClock.elapsedRealtime())
     if (follow.recording(survey)) store()
+    val before = recorded
+    recorded = survey?.let { it to if (r!!.isNull("survey_name")) null else r.optString("survey_name") }
+    if (before != null && before.first != survey) {
+      run?.keepFor(before)
+      earlier = null // it was for this one
+    }
     val begins = busy && !recordingRuns
     recordingRuns = busy
     if (begins && here) {
@@ -245,6 +256,16 @@ object Odometry {
     teller.quiet()
   }
 
+  fun maps(): String = maps.list()
+  fun forgetMap(survey: String) = maps.forget(survey)
+
+  /** The next recording goes on in the map of this one, if it begins at a place known from there. null: it does not. Begins a new map. */
+  @Synchronized fun continueMap(survey: String?) {
+    if (recordingRuns || earlier == survey) return
+    earlier = survey
+    restart()
+  }
+
   /** What a person asks of the map that is growing, see [Native.loop]. Done beside the caller. */
   fun loop(what: Int) {
     run?.later { handle -> Native.loop(handle, what) }
@@ -276,6 +297,7 @@ object Odometry {
 
   fun state(): String = JSONObject().put("available", Native.available).put("where", settings.optString("where", "scanner"))
     .put("state", state).put("numbers", JSONObject(numbers)).put("mapSince", mapSince).put("dropped", dropped)
+    .put("earlier", earlier ?: JSONObject.NULL)
     .put("recording_s", recordings.at(SystemClock.elapsedRealtime())?.second ?: JSONObject.NULL)
     .put("open", synchronized(open) { JSONArray(open.values.toList()) }).toString()
 
@@ -304,7 +326,7 @@ object Odometry {
     for (e in left) attempt("end") { tell(JSONObject(e.toString()).put("phase", "end"), SystemClock.elapsedRealtime(), false) }
   }
 
-  private class Run(private val changes: String) {
+  private class Run(private val changes: String, private val earlier: String?) {
     private val group get() = settings.getJSONObject("stream") // may change meanwhile
     private val samples = settings.getJSONObject("calculation").getInt("samples_per_chunk")
     private val both = settings.getString("where") == "both"
@@ -318,6 +340,25 @@ object Odometry {
     @Volatile private var mine = 0
     private val tasks = java.util.concurrent.ConcurrentLinkedQueue<(Long) -> Unit>()
     private var clock = LidarClock() // of the last chunk
+
+    @Volatile private var keep: Pair<String, String?>? = null
+
+    /** The map is kept for this recording as soon as all of its data is calculated. */
+    fun keepFor(recording: Pair<String, String?>) {
+      keep = recording
+      queue.wake()
+    }
+
+    private fun keep(handle: Long) = attempt("keep") {
+      val (survey, name) = keep ?: return@attempt
+      keep = null
+      val most = settings.getJSONObject("maps")
+      if (most.getInt("keep") == 0) return@attempt
+      val map = Native.kept(handle)
+      if (map.isEmpty()) return@attempt
+      val about = JSONObject().put("survey", survey).put("name", name ?: JSONObject.NULL).put("time", iso(System.currentTimeMillis())).put("metres", JSONObject(numbers).optDouble("walked_m", 0.0))
+      maps.save(about, map, most.getInt("keep"), most.getLong("megabytes") * 1_000_000)
+    }
 
     /** Only the thread that calculates may touch the calculation. */
     fun later(task: (Long) -> Unit) {
@@ -452,6 +493,13 @@ object Odometry {
       try {
         handle = Native.create(ran.toByteArray())
         kept.add(mine, Native.messages(handle))
+        earlier?.let { maps.read(it) }?.let { map -> // without it, or if it is damaged: a map as always
+          try {
+            Native.earlier(handle, map)
+          } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "earlier map: ${e.message}")
+          }
+        }
         while (running) {
           val arrived = queue.take(1000)
           var asked = false
@@ -460,6 +508,7 @@ object Odometry {
             asked = true
           }
           if (asked) show(handle)
+          if (arrived == null && keep != null) keep(handle)
           if (arrived == null) {
             if (wake.isHeld) wake.release() // nothing to do: LinkService keeps the phone awake during a recording
             continue
@@ -498,7 +547,10 @@ object Odometry {
           if (follow.changed && now - stored > STORE_MS) store() // so that a process ended by Android has lost little
         }
       } finally {
-        if (handle != 0L) Native.destroy(handle)
+        if (handle != 0L) {
+          if (keep != null) keep(handle)
+          Native.destroy(handle)
+        }
         attempt("end") { endProblems { it != "stopped" } }
         attempt("wake") { if (wake.isHeld) wake.release() }
         attempt("store") { if (follow.changed) store() }

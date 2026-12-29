@@ -573,13 +573,14 @@ void other_grid()
     CHECK(step.map_cells > before); // the cells are smaller, and the older walls are still there
 }
 //! The way through the cave as it would be calculated with an error that grows. @param turn degrees in 100 m  @param up m in 100 m
-std::vector<PlacePtr> walk(const Cave& cave, const Settings& s, int chunks, double turn, double up, std::vector<Eigen::Vector3d>* truth = nullptr)
+//! @param first chunk; the map begins there, turned by `about` degrees
+std::vector<PlacePtr> walk(const Cave& cave, const Settings& s, int chunks, double turn, double up, std::vector<Eigen::Vector3d>* truth = nullptr, int first = 0, double about = 0)
 {
     PlaceMaker maker(s);
     std::vector<PlacePtr> out;
-    Eigen::Vector3d last = cave.truth(0).translation(), at = last;
+    Eigen::Vector3d last = cave.truth(first * 0.1).translation(), at = first ? Eigen::Vector3d(0, 0, 0) : last;
     double way = 0;
-    for (int i = 0; i < chunks; i++)
+    for (int i = first; i < first + chunks; i++)
     {
         const Chunk c = cave.chunk(i);
         Step step;
@@ -587,7 +588,7 @@ std::vector<PlacePtr> walk(const Cave& cave, const Settings& s, int chunks, doub
         Eigen::Isometry3d pose = cave.truth(c.motion.back().t * 1e-9 - 1000);
         const Eigen::Vector3d d = pose.translation() - last;
         last = pose.translation();
-        const Eigen::Matrix3d r = Eigen::AngleAxisd(turn * way / 100 * M_PI / 180, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+        const Eigen::Matrix3d r = Eigen::AngleAxisd((about + turn * way / 100) * M_PI / 180, Eigen::Vector3d::UnitZ()).toRotationMatrix();
         way += d.norm();
         at += r * d + Eigen::Vector3d(0, 0, up * d.norm() / 100);
         pose.linear() = r * pose.linear();
@@ -595,7 +596,7 @@ std::vector<PlacePtr> walk(const Cave& cave, const Settings& s, int chunks, doub
         step.poses = { pose };
         for (const Point& p : c.points)
             step.seen.push_back((pose * Eigen::Vector3d(p.x, p.y, p.z)).cast<float>());
-        if (const PlacePtr p = maker.add(step, 0, i * 0.1))
+        if (const PlacePtr p = maker.add(step, 0, (i - first) * 0.1))
             out.push_back(p);
         if (truth && way > 0 && out.size() == truth->size()) // the next one begins here
             truth->push_back(last);
@@ -687,6 +688,60 @@ void coming_back()
     CHECK(none.loops().empty() && none.said().size() > 10);
 }
 
+//! A new way that begins somewhere in an earlier map goes on in that map. In another cave it does not, and a mistake is taken back.
+void earlier_map()
+{
+    std::atomic<float> progress{ 0 };
+    const std::atomic<bool> stop{ false };
+    const Settings s(R"({"loops":{"beside":false}})");
+    Cave ring(0.1), open(0.1, true);
+    ring.prepare(Cave::BEGIN + Cave::LAP, 4, progress, stop);
+    open.prepare(70, 4, progress, stop);
+    const auto old = walk(ring, s, 1000, 0, 0);
+    std::vector<Eigen::Vector3d> truth;
+    const auto again = walk(ring, s, 350, 0, 0, &truth, 400, 140);
+    const auto elsewhere = walk(open, s, 700, 0, 0);
+    Loops found(s);
+    found.earlier(old);
+    CHECK(found.earlier() == Loops::Earlier::Looking);
+    int remade = 0;
+    double after = 0;
+    for (const PlacePtr& p : again)
+    {
+        found.add(p, p->now);
+        if (found.remade())
+            remade++, after = p->walked;
+    }
+    const auto off = [&](size_t k) { return (found.straight().at(again[k]->now) * again[k]->pose.translation() - truth[k]).norm(); };
+    CHECK(remade == 1 && found.earlier() == Loops::Earlier::Found && after < 8);
+    CHECK(off(0) < 0.1 && off(again.size() - 1) < 0.1);
+    CHECK((found.straight().at(-1010) * old[3]->pose.translation() - old[3]->pose.translation()).norm() < 0.01);
+    CHECK(!found.undo()); // there is no map without it
+    if (std::getenv("SHOW"))
+        std::printf("earlier map: recognised after %.1f m, off by %.2f m at the start, %.2f m at the end, search %.1f s\n", after, off(0), off(again.size() - 1), found.searched_s());
+
+    Loops other(s);
+    other.earlier(old);
+    for (const PlacePtr& p : elsewhere)
+        other.add(p, p->now);
+    CHECK(!other.remade() && other.earlier() == Loops::Earlier::Not && other.straight().nothing());
+
+    // recognised, and then it goes on quite differently
+    Loops mistaken(s);
+    mistaken.earlier(old);
+    size_t k = 0;
+    for (; k < again.size() && !mistaken.remade(); k++)
+        mistaken.add(again[k], again[k]->now);
+    CHECK(mistaken.earlier() == Loops::Earlier::Found);
+    for (size_t j = 10; j < 25; j++) // other walls along the same way
+    {
+        auto p = std::make_shared<Place>(*again[k + j - 10]);
+        p->walls = elsewhere[j]->walls;
+        mistaken.add(p, p->now);
+    }
+    CHECK(mistaken.earlier() == Loops::Earlier::Not && mistaken.remade() && mistaken.straight().nothing());
+}
+
 //! The same through everything: told once, the whole map comes again, and marks go with it.
 void straightened_map()
 {
@@ -742,6 +797,39 @@ void straightened_map()
     m = live.take_messages();
     CHECK(count(m, poses, now) == points && (now - end).norm() < 1e-4f);
     CHECK(nlohmann::json::parse(live.numbers())["loop"]["gap_m"] == gap);
+
+    // the next recording begins at the same place
+    const std::vector<uint8_t> kept = live.kept();
+    CHECK(kept.size() > 10'000);
+    Live next(Settings(R"({"quality":"fast","loops":{"beside":false},"calculation":{"time_limit_s":10,"wide_load":0}})"));
+    CHECK(error([&] { next.earlier(kept.data(), kept.size() / 2); }) == "damaged map");
+    next.earlier(kept.data(), kept.size());
+    CHECK(nlohmann::json::parse(next.numbers())["loop"]["earlier"] == "looking");
+    size_t of_old = 0;
+    std::string standing;
+    for (int i = 0; i < 260; i++)
+    {
+        next.add(cave.chunk(i), 0);
+        if (nlohmann::json::parse(next.numbers())["walked_m"] == 0)
+            standing = nlohmann::json::parse(next.numbers())["loop"]["said"];
+        const auto now = next.take_messages();
+        for (size_t at = 0; at + 8 <= now.size();)
+        {
+            uint32_t size;
+            std::memcpy(&size, now.data() + at + 4, 4);
+            if (!std::memcmp(now.data() + at, "MPM1", 4))
+                for (size_t p = at + 8; p < at + 8 + size; p += 8)
+                    of_old += now[p + 7] == Live::EARLIER;
+            at += 8 + size;
+        }
+    }
+    const auto events = nlohmann::json::parse(next.take_events());
+    CHECK(nlohmann::json::parse(next.numbers())["loop"]["earlier"] == "found");
+    CHECK(events.size() >= 1 && events[0]["kind"] == "loop" && events[0]["text"].get<std::string>().find("Recognised") == 0);
+    CHECK(of_old > 5000);
+    CHECK(standing.find("Not recognised here yet") == 0 || standing.find("This looks right") == 0 || standing.find("Comparing") == 0);
+    if (std::getenv("SHOW"))
+        std::printf("before walking: %s\n", standing.c_str());
 }
 } // namespace
 
@@ -807,6 +895,7 @@ int main()
     resting();
     two_methods();
     coming_back();
+    earlier_map();
     straightened_map();
     scanner_messages();
     gyro_error();

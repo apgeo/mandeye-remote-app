@@ -195,7 +195,7 @@ class OdometryTest {
     assertEquals(2000L, a.pause(3_000_000L)) // it went well for a while
   }
 
-  private val settings = JSONObject("""{"where": "phone", "quality": "fast", "stream": {"linger_s": 5}, "trial": {"minutes": 30}, "rest": {"spread_dps": 5, "enough_s": 3, "hints": true},
+  private val settings = JSONObject("""{"where": "phone", "quality": "fast", "stream": {"linger_s": 5}, "trial": {"minutes": 30}, "rest": {"spread_dps": 5, "enough_s": 3, "hints": true}, "loops": {"automatic": false, "agree_m": 0.25}, "maps": {"keep": 10},
     "checks": {"lost": {"on": true, "speed_mps": 4, "min_s": 0, "show": true, "sound": true, "vibrate": true, "notify": false},
       "stopped": {"on": true, "min_s": 10, "show": true, "sound": true, "vibrate": true, "notify": true}}}""")
   private fun with(change: (JSONObject) -> Unit) = JSONObject(settings.toString()).also(change)
@@ -225,13 +225,42 @@ class OdometryTest {
     assertEquals(5200L, clock.at(170, 9000))
   }
 
+  @Test fun `maps are kept, limited, and forgotten with their recording`() {
+    val folder = File(System.getProperty("java.io.tmpdir"), "maps-${System.nanoTime()}")
+    val maps = EarlierMaps(folder)
+    assertEquals("[]", maps.list())
+    fun save(survey: String, size: Int, keep: Int = 10, bytes: Long = 100_000) {
+      maps.save(JSONObject().put("survey", survey).put("name", "Left / right").put("metres", 12.5), ByteArray(size) { (it * 31 % 251).toByte() }, keep, bytes)
+      File(folder, java.net.URLEncoder.encode(survey, "UTF-8") + ".map").setLastModified(1_000_000_000L + 10_000 * survey.last().code)
+    }
+    save("a/1", 1000)
+    save("a/2", 2000)
+    assertEquals(2000, maps.read("a/2")!!.size)
+    assertArrayEquals(ByteArray(1000) { (it * 31 % 251).toByte() }, maps.read("a/1"))
+    val list = JSONArray(maps.list())
+    assertEquals(listOf("a/2", "a/1"), (0..1).map { list.getJSONObject(it).getString("survey") })
+    assertEquals("Left / right", list.getJSONObject(0).getString("name"))
+    save("a/3", 1000, keep = 2)
+    assertNull("the oldest went", maps.read("a/1"))
+    assertTrue(maps.forget("a/2"))
+    assertNull(maps.read("a/2"))
+    File(folder, "x.map").writeBytes(byteArrayOf(0, 90, 1))
+    assertEquals(1, JSONArray(maps.list()).length())
+    assertNull(maps.read("x"))
+    save("a/4", 1000, bytes = 1)
+    assertEquals("too large", "[]", maps.list())
+    folder.deleteRecursively()
+  }
+
   @Test fun `only what the calculation uses begins a new map`() {
     val now = Values.calculation(settings)
     fun lost(o: JSONObject) = o.getJSONObject("checks").getJSONObject("lost")
     assertEquals(now, Values.calculation(with { lost(it).put("sound", false).put("on", false) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("trial").put("minutes", 2) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("rest").put("hints", false).put("enough_s", 5) }))
+    assertEquals(now, Values.calculation(with { it.getJSONObject("loops").put("automatic", true); it.getJSONObject("maps").put("keep", 0) }))
     assertFalse(now == Values.calculation(with { it.getJSONObject("rest").put("spread_dps", 3) }))
+    assertFalse(now == Values.calculation(with { it.getJSONObject("loops").put("agree_m", 0.1) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("checks").getJSONObject("stopped").put("min_s", 30) }))
     assertFalse(now == Values.calculation(with { it.put("quality", "precise") }))
     assertFalse(now == Values.calculation(with { lost(it).put("speed_mps", 5) }))
