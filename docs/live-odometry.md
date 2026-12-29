@@ -42,7 +42,8 @@ unknown names and values outside their limits are refused with a message. After 
 defaults, and the app names them. A new map begins only when the calculation itself changes (`where`, `quality`, `presets`, `automatic`, `calculation`, `shown`, limits of checks), not
 for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream` and `trial`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
 
-- `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough.
+- `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough. `wide_points`, `wide_near_m`, `wide_far_m`: the same for a
+  large room, see below.
 - `automatic`: when to step down (behind, load, heat) and up again. A step up that fails doubles the wait for the next one.
 - `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
@@ -50,6 +51,18 @@ for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream` and `
 
 The limits were chosen with an invented cave only. **They need adjusting with real recordings.** By default only "tracking lost", "phone stopped", gaps and clock jumps vibrate and
 show a notification. When the problem is over, the notification stays and says so ("Tracking was lost at 14:05, following again"), until it is opened or dismissed.
+
+### Large rooms
+
+Where the walls are 20 m away, thinning leaves nearly all of the lidar's points, and a step takes ten times as long as in a passage. When more than 1.3 times `wide_points`
+are left for `calculation.wide_after_s`, the calculation therefore takes at most `wide_points` and larger map cells; with less than 0.7 times for `narrow_after_s` it goes back.
+Both belong together: few points in small cells match nothing, and large cells in a passage make the way ten times less exact. Measured on a busy PC, invented chamber
+24 m from the middle to the walls:
+
+| | speed before | speed now | way off by, on average |
+|---|---|---|---|
+| `balanced` | 0.4 × real time | 1.1 × | 1.5 cm (0.8 before) |
+| `fast` | not measured | 2.7 × | 5.6 cm |
 
 ## Events
 

@@ -105,6 +105,8 @@ struct Odometry::Inside
     Vector3d gyro_sum = Vector3d::Zero(), gyro_squares = Vector3d::Zero();
     int gyro_count = 0;
     double began = 0;
+    bool wide = false; // see look_around
+    double other_for = 0; // s, for so long the points have said the opposite
     bool ready = false; // the time of rest at the beginning is over
 
     WorkerData before, before2; // the last two chunks
@@ -156,15 +158,30 @@ struct Odometry::Inside
         take(settings.preset(settings.first_preset()));
     }
 
-    void take(const Preset& next)
+    double near_cells() const { return wide ? preset.wide_near_m : preset.grid_near_m; }
+    double far_cells() const { return wide ? preset.wide_far_m : preset.grid_far_m; }
+
+    void take(const Preset& next, bool large = false)
     {
         preset = next;
+        wide = large;
         auto& a = p.in_out_params_indoor;
-        a.resolution_X = a.resolution_Y = a.resolution_Z = preset.grid_near_m;
+        a.resolution_X = a.resolution_Y = a.resolution_Z = near_cells();
         auto& b = p.in_out_params_outdoor;
-        b.resolution_X = b.resolution_Y = b.resolution_Z = preset.grid_far_m;
+        b.resolution_X = b.resolution_Y = b.resolution_Z = far_cells();
         p.nr_iter = preset.repetitions;
         p.convergence_delta_threshold = preset.good_enough;
+    }
+
+    //! In a large room the walls are so far away that hardly two points are thinned to one, and the time for a chunk would grow fourfold.
+    void look_around(size_t points, double seconds)
+    {
+        const bool other = wide ? points < 0.7 * preset.wide_points : points > 1.3 * preset.wide_points;
+        other_for = other ? other_for + seconds : 0;
+        if (!other || (count > 0 && other_for < settings.number("calculation", wide ? "narrow_after_s" : "wide_after_s")))
+            return;
+        use(preset, !wide);
+        other_for = 0;
     }
 
     void update_map(const std::vector<Point3Di>& points, const Vector3d& seen_from)
@@ -172,11 +189,11 @@ struct Odometry::Inside
         update_rgd_hierarchy(p.in_out_params_indoor, p.buckets_indoor, points, seen_from, p.in_out_params_outdoor, p.buckets_outdoor, lookups);
     }
 
-    void use(const Preset& next)
+    void use(const Preset& next, bool large)
     {
-        const bool again = !next.same_grid(preset) && !p.buckets_indoor.empty();
-        take(next);
-        if (!again)
+        const double near = near_cells(), far = far_cells();
+        take(next, large);
+        if (p.buckets_indoor.empty() || (near == near_cells() && far == far_cells()))
             return;
         p.buckets_indoor.clear();
         p.buckets_outdoor.clear();
@@ -302,7 +319,7 @@ struct Odometry::Inside
 
     void judge(Step& out, const std::vector<Point3Di>& points, const WorkerData& w)
     {
-        const Vector3d size = Vector3d::Constant(preset.grid_near_m);
+        const Vector3d size = Vector3d::Constant(near_cells());
         size_t looked = 0, met = 0;
         std::vector<double> off;
         Eigen::Matrix3d normals = Eigen::Matrix3d::Zero();
@@ -403,14 +420,14 @@ struct Odometry::Inside
             r.index_pose = q.sample;
             points.push_back(r);
         };
+        std::vector<Point> fewer = chunk.points;
         if (preset.thin_m > chunk.thin * 1.01)
-        {
-            std::vector<Point> fewer = chunk.points;
             thin(fewer, static_cast<float>(preset.thin_m));
-            std::for_each(fewer.begin(), fewer.end(), keep);
-        }
-        else
-            std::for_each(chunk.points.begin(), chunk.points.end(), keep);
+        look_around(fewer.size(), (chunk.motion.back().t - chunk.motion.front().t) * 1e-9);
+        if (wide)
+            thin_to(fewer, static_cast<float>(preset.thin_m), preset.wide_points);
+        out.wide = wide;
+        std::for_each(fewer.begin(), fewer.end(), keep);
         if (points.size() < static_cast<size_t>(c("points_least")))
             return out; // the next good chunk continues from the last one, by the motion data
 
@@ -550,7 +567,7 @@ Odometry::~Odometry() = default;
 
 void Odometry::use(const Preset& preset)
 {
-    in_->use(preset);
+    in_->use(preset, in_->wide);
 }
 
 Step Odometry::add(const Chunk& chunk)
@@ -560,7 +577,7 @@ Step Odometry::add(const Chunk& chunk)
 
 bool Odometry::wall(const Eigen::Vector3d& place, Eigen::Vector3d& middle, Eigen::Vector3d& normal) const
 {
-    const auto it = in_->p.buckets_indoor.find(get_rgd_index_3d(place, Eigen::Vector3d::Constant(in_->preset.grid_near_m)));
+    const auto it = in_->p.buckets_indoor.find(get_rgd_index_3d(place, Eigen::Vector3d::Constant(in_->near_cells())));
     if (it == in_->p.buckets_indoor.end() || !plane(it->second, normal))
         return false;
     middle = it->second.mean;

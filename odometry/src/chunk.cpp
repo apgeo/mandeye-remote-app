@@ -142,4 +142,14 @@ void thin(std::vector<Point>& points, float cell)
             points[kept++] = points[i];
     points.resize(kept);
 }
+
+void thin_to(std::vector<Point>& points, float cell, size_t most)
+{
+    cell = std::max(cell, 0.02f);
+    for (int i = 0; i < 12 && points.size() > most; i++)
+    {
+        cell *= std::clamp(std::sqrt(static_cast<float>(points.size()) / most), 1.15f, 2.0f); // walls are surfaces
+        thin(points, cell);
+    }
+}
 } // namespace live

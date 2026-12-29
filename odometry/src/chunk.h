@@ -44,4 +44,7 @@ std::vector<uint8_t> write_chunk(const Chunk& chunk);
 
 //! Keeps one point of every cell.
 void thin(std::vector<Point>& points, float cell);
+
+//! Thins with larger and larger cells until at most so many are left.
+void thin_to(std::vector<Point>& points, float cell, size_t most);
 } // namespace live

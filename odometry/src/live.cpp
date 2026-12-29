@@ -158,7 +158,7 @@ std::string Live::numbers() const
     return nlohmann::json{ { "preset", automatic_.preset() }, { "reason", automatic_.reason() }, { "chunks", chunks_ }, { "load", load_ },
                            { "waiting_s", waiting_ }, { "ms", step_.wall_ms }, { "matched", step_.matched }, { "off_wall_m", step_.off_wall },
                            { "hold", step_.hold }, { "repetitions", step_.repetitions }, { "speed_mps", step_.speed }, { "turn_dps", step_.turn },
-                           { "map_cells", step_.map_cells }, { "breaks", breaks_ }, { "walked_m", walked_ } }
+                           { "map_cells", step_.map_cells }, { "wide", step_.wide ? 1 : 0 }, { "breaks", breaks_ }, { "walked_m", walked_ } }
         .dump();
 }
 } // namespace live
