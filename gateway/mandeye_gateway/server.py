@@ -1,7 +1,9 @@
-"""HTTP interface, as described in api/openapi.yaml."""
+"""HTTP interface, as described in api/openapi.yaml, and the web version of the app."""
 import asyncio
 import hmac
 import json
+import pathlib
+import re
 import socket
 
 from aiohttp import web
@@ -9,6 +11,7 @@ from aiohttp import web
 IP_FREEBIND = 15  # allows listening before the access point has its address
 MAX_NAME = 100
 TOKEN = "mandeye_token"
+WEB = pathlib.Path(__file__).parent.parent / "web"  # made by app/build-web.sh
 
 
 def error(status, code, message):
@@ -17,6 +20,8 @@ def error(status, code, message):
 
 @web.middleware
 async def check_token(request, handler):
+    if getattr(request.match_info.handler, "public", False):
+        return await handler(request)
     given = request.headers.get("X-Mandeye-Token", "")
     if not hmac.compare_digest(given.encode(), request.app[TOKEN].encode()):
         return error(401, "unauthorized", "Token missing or wrong.")
@@ -38,7 +43,32 @@ def _text(value, limit):
     return value[:limit] if isinstance(value, str) else None
 
 
-def build(service, token):
+def _add_page(app, folder):
+    """The files of the web page, each with its own route: nothing else in the file system can be asked for."""
+
+    def add(address, path):
+        lasting = "_expo" in path.parts or "assets" in path.parts  # these have a checksum in their names
+
+        async def send(request):
+            # The page needs nothing from elsewhere, and the browser is told to refuse it. The live view is one port higher.
+            host = re.fullmatch(r"([A-Za-z0-9.-]+)(?::(\d{1,5}))?", request.host)
+            live = f" http://{host[1]}:{int(host[2] or 80) + 1}" if host else ""
+            return web.FileResponse(path, headers={
+                "Cache-Control": "max-age=31536000, immutable" if lasting else "no-cache",
+                "Content-Security-Policy": f"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'{live}; "
+                                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
+
+        send.public = True  # there is nothing secret in it; whatever it asks for needs the token
+        app.router.add_get(address, send)
+
+    for path in sorted(folder.rglob("*")):
+        if path.is_file() and path.suffix != ".gz":  # aiohttp finds the compressed ones itself
+            address = "/" + path.relative_to(folder).as_posix()
+            add("/" if address == "/index.html" else address, path)
+
+
+def build(service, token, page=WEB):
     app = web.Application(middlewares=[check_token], client_max_size=16 * 1024)
     app[TOKEN] = token
     streams = set()
@@ -96,6 +126,7 @@ def build(service, token):
     app.router.add_get("/v1/events", events)
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", rename)
+    _add_page(app, page)
 
     async def close_streams(_):
         for task in streams:

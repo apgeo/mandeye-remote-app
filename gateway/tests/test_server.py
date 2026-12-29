@@ -1,5 +1,7 @@
 import asyncio
 import json
+import pathlib
+import tempfile
 import unittest
 
 import aiohttp
@@ -17,7 +19,12 @@ class Server(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.service = DemoService(Config(token=TOKEN))
         await self.service.open()
-        self.runner = web.AppRunner(build(self.service, TOKEN))
+        page = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (page / "_expo").mkdir()
+        (page / "index.html").write_text("<title>page</title>")
+        (page / "_expo/a.js").write_text("1")
+        (page / "_expo/a.js.gz").write_bytes(b"compressed")
+        self.runner = web.AppRunner(build(self.service, TOKEN, page))
         await self.runner.setup()
         socket = listen("127.0.0.1", 0)
         self.url = f"http://127.0.0.1:{socket.getsockname()[1]}"
@@ -41,6 +48,24 @@ class Server(unittest.IsolatedAsyncioTestCase):
         for headers in ({"X-Mandeye-Token": "wrong"}, {"X-Mandeye-Token": "é"}, {"X-Mandeye-Token": ""}):
             for path in ("/v1/status", "/v1/events", "/v1/nothing"):
                 await self.call("GET", path, "Error", 401, headers=headers)
+
+    async def test_page_needs_no_token_but_everything_else_does(self):
+        none = {"X-Mandeye-Token": ""}
+        async with self.http.get(self.url + "/", headers=none) as r:
+            self.assertEqual((r.status, r.content_type, await r.text()), (200, "text/html", "<title>page</title>"))
+            port = int(self.url.rsplit(":", 1)[1])
+            self.assertIn(f"connect-src 'self' http://127.0.0.1:{port + 1};", r.headers["Content-Security-Policy"])
+            self.assertEqual(r.headers["Cache-Control"], "no-cache")
+        async with self.http.get(self.url + "/", headers={**none, "Host": "x; script-src *"}) as r:
+            self.assertIn("connect-src 'self';", r.headers["Content-Security-Policy"])
+        async with self.http.get(self.url + "/_expo/a.js", headers={**none, "Accept-Encoding": "identity"}) as r:
+            self.assertEqual((r.status, await r.text()), (200, "1"))
+            self.assertIn("immutable", r.headers["Cache-Control"])
+        for path in ("/v1/info", "/v1/surveys", "/_expo/", "/_expo/b.js", "/_expo/a.js.gz", "/_expo/%2e%2e/%2e%2e/etc/passwd", "/index.html/../../etc/passwd", "//v1/status"):
+            async with self.http.get(self.url + path, headers=none) as r:
+                self.assertEqual(r.status, 401, path)
+        async with self.http.post(self.url + "/", headers=none) as r:
+            self.assertEqual(r.status, 401)
 
     async def test_recording_with_events_and_failure(self):
         await self.call("GET", "/v1/info", "Info")

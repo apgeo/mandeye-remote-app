@@ -61,6 +61,19 @@ class LiveView(unittest.TestCase):
             x.packet(points(2))
             assert frame(lidar)[0][6:9] == (0, 0, 0)
 
+    async def browser(self, s, url):
+        """Only the gateway's own page, one port lower on the same host, may read the answers."""
+        port = int(url.split(":")[2].split("/")[0])
+        ask = {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "x-mandeye-token"}
+        page = f"http://127.0.0.1:{port - 1}"
+        r = await s.options(url, headers={"Origin": page, **ask})
+        assert (r.status, r.headers["Access-Control-Allow-Origin"], r.headers["Access-Control-Allow-Headers"]) == (204, page, "X-Mandeye-Token")
+        assert (await s.get(url, headers={"Origin": page})).headers["Access-Control-Allow-Origin"] == page  # also with an error, so that it can be read
+        for other in ("http://example.org", f"http://127.0.0.1:{port}", f"http://127.0.0.1:{port - 1}.example.org", f"https://127.0.0.1:{port - 1}", "null"):
+            r = await s.options(url, headers={"Origin": other, **ask})
+            assert r.status == 403 and "Access-Control-Allow-Origin" not in r.headers, other
+            assert "Access-Control-Allow-Origin" not in (await s.get(url, headers={"Origin": other})).headers, other
+
     def test_stream_token_and_slow_watcher(self):
         """A phone that reads nothing holds two messages at most and disturbs no one; without watchers the socket is closed."""
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -76,6 +89,7 @@ class LiveView(unittest.TestCase):
             url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/v1/live?points_per_second="
             async with aiohttp.ClientSession() as s:
                 assert (await s.get(url + "5000")).status == 401
+                await self.browser(s, url)
                 s.headers["X-Mandeye-Token"] = "t" * 16
                 assert (await s.get(url + "x")).status == 400
                 slow, fast = await s.get(url + "200000"), await s.get(url + "1000")

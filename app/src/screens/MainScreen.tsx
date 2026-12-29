@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ScannerLink, Snapshot } from '../link.ts';
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
 import { ALERT_TEXT, type Command, duration, mainView, minutes, rejection } from '../view.ts';
@@ -10,7 +10,7 @@ export function MainScreen({ link, now, seenAt }: { link: ScannerLink | null; no
   const [message, setMessage] = useState<string | null>(null);
   const [, redraw] = useState(0);
   const { status } = now;
-  const view = mainView(now.link, status);
+  const view = mainView(now.link, status, Platform.OS === 'web');
   const recording = status?.recording ?? null;
 
   useEffect(() => {

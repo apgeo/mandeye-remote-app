@@ -1,0 +1,468 @@
+"""The web version in real browsers, against gateway, real controller and simulated lidar.
+
+usage: web.py CTL_DIR [NAME ...]      SHOTS=folder  REPLAY=cave.replay  BROWSER=chromium | webkit | firefox
+Needs playwright, pillow and gateway/tests/requirements.txt, and the page built by app/build-web.sh. Trials run side by side.
+Chromium opens the page under an invented host name, because browsers treat 127.0.0.1 as safer than the scanner's address.
+"""
+import concurrent.futures
+import io
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import time
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
+from trial import TOKEN, Scanner  # noqa: E402
+
+SHOTS = pathlib.Path(os.environ.get("SHOTS", "/tmp"))
+BROWSER = os.environ.get("BROWSER", "chromium")
+HOST = "scanner.test" if BROWSER == "chromium" else "127.0.0.1"
+PHONE = {"viewport": {"width": 412, "height": 915}, "device_scale_factor": 2}
+
+
+def two_ports():
+    while True:
+        with socket.socket() as a, socket.socket() as b:
+            a.bind(("127.0.0.1", 0))
+            port = a.getsockname()[1]
+            try:
+                b.bind(("127.0.0.1", port + 1))
+                return port
+            except OSError:
+                pass
+
+
+class WebScanner(Scanner):
+    """A simulated scanner with the live view on the port after the gateway's, at rest."""
+
+    def __init__(self, name, ctl, **env):
+        port = two_ports()
+        if replay := os.environ.get("REPLAY"):
+            env = {"REPLAY": replay, **env}
+        super().__init__(f"{BROWSER}-{name}", ctl, DISK_MB=900, GATEWAY_PORT=port, LIVE_PORT=port + 1, **env)
+        self.url = f"http://127.0.0.1:{port}"
+        self.page = f"http://{HOST}:{port}/"
+        self.live = port + 1
+
+    def rest(self):
+        self.state("recording", 45)  # this scanner starts by itself when switched on
+        time.sleep(1)
+        self.command("stop")
+        self.state("idle", 20)
+        return self
+
+    def viewers(self):
+        """Open connections to the live view, seen by the scanner"""
+        out = subprocess.run(["docker", "exec", self.name, "ss", "-Htn", "state", "established", "sport", "=", ":8081"], capture_output=True, text=True, check=True).stdout
+        return len(out.splitlines())
+
+    def freeze(self, on=True):
+        subprocess.run(["docker", "exec", self.name, "pkill", "-STOP" if on else "-CONT", "-f", "mandeye_gateway --config"], check=True)
+
+
+    def freeze_live(self, on=True):
+        subprocess.run(["docker", "exec", "-u", "0", self.name, "pkill", "-STOP" if on else "-CONT", "-f", "mandeye_gateway[.]live"], check=True)
+
+
+class Browser:
+    """One page, watched for errors and for requests to anywhere but the scanner."""
+
+    def __init__(self, play, scanner, **options):
+        args = [f"--host-resolver-rules=MAP {HOST} 127.0.0.1", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+        self.browser = getattr(play, BROWSER).launch(args=args if BROWSER == "chromium" else [])
+        self.context = self.browser.new_context(**{**PHONE, **options})
+        self.scanner, self.errors, self.asked = scanner, [], []
+        self.new()
+
+    def new(self):
+        self.page = self.context.new_page()
+        self.page.on("console", lambda m: m.type in ("error", "warning") and self.errors.append(m.text))
+        self.page.on("pageerror", lambda e: self.errors.append(f"exception: {e}"))
+        self.page.on("request", lambda r: self.asked.append(r.url))
+
+    def open(self, fragment=f"#token={TOKEN}"):
+        self.page.goto(self.scanner.page + fragment)
+
+    def id(self, name):
+        return self.page.get_by_test_id(name)
+
+    def tap(self, name):
+        self.id(name).click(timeout=10_000)
+
+    def see(self, text, limit=15, name=None):
+        start = time.time()
+        (self.id(name) if name else self.page.locator("body")).filter(has_text=text).first.wait_for(timeout=limit * 1000)
+        return round(time.time() - start, 1)
+
+    def root(self):
+        """Process number of this browser"""
+        info = self.browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")["processInfo"]
+        return next(str(p["id"]) for p in info if p["type"] == "browser")
+
+    def shot(self, name):
+        self.page.screenshot(path=SHOTS / f"web-{name}.png")
+
+    def clean(self, *expected):
+        """No errors but the expected ones, and nothing asked of anyone else"""
+        expected += (r"WebGL context was lost",)  # Firefox says so when the page gives the memory back
+        errors = [e for e in self.errors if not any(re.search(x, e) for x in expected)]
+        assert not errors, errors
+        own = (self.scanner.page, f"http://{HOST}:{self.scanner.live}/", "data:")
+        assert not [u for u in self.asked if not u.startswith(own)], self.asked
+        assert not [u for u in self.asked if TOKEN in u.split("#")[0]], "access code in an address"
+
+
+GONE = (r"net::ERR_", r"Failed to load resource", r"Access to fetch")
+
+
+def main_functions(b, s):
+    b.open()
+    b.see("Safe to switch off", name="safe")
+    assert b.page.url == s.page, b.page.url
+    assert b.page.evaluate("isSecureContext") is (HOST != "scanner.test")
+    assert b.page.title() == "MANDEYE remote", b.page.title()
+    b.shot("ready")
+    b.id("name").fill("North")
+    b.tap("start")
+    b.see("Recording", 10, "state")
+    b.see("North", 5)
+    time.sleep(8)
+    b.shot("recording")
+    b.tap("stop")
+    b.see("Ready", 15, "state")
+    b.tap("tab-Surveys")
+    b.see("North", 10)
+    b.page.get_by_role("button", name="Rename North").click()
+    b.id("rename").fill("Höhle 1")
+    b.tap("save")
+    b.see("Höhle 1", 10)
+    b.shot("surveys")
+    assert s.call("GET", "/v1/surveys")["surveys"][0]["name"] == "Höhle 1"
+    b.tap("tab-Scanner")
+    b.tap("still")
+    b.see("Hold still", 8, "state")
+    b.see("Do not move", 12, "hint")
+    b.see("Ready", 60, "state")
+    b.page.reload()  # the connection is remembered
+    b.see("Ready", 10, "state")
+    b.tap("tab-Settings")
+    b.see("Alerts need the Android app", 3, "no-alerts")
+    assert not b.id("scan").count() and not b.id("notifications").count()
+    b.shot("settings")
+    b.tap("disconnect")
+    b.id("address").wait_for()
+    assert TOKEN not in b.page.evaluate("JSON.stringify(localStorage)")
+    b.clean()
+    return f"{len(s.files())} files"
+
+
+def link_loss(b, s):
+    """The gateway freezes, then it is killed: both are shown as lost, and the recording has no gap."""
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("start")
+    b.see("Recording", 10, "state")
+    s.freeze()
+    frozen = b.see("Link lost", 12, "state")
+    b.see("The recording continues on the scanner.", 2, "hint")
+    assert not b.id("stop").is_enabled()
+    b.shot("link-lost")
+    s.freeze(False)
+    b.see("Recording", 10, "state")
+    subprocess.run(["docker", "exec", s.name, "pkill", "-KILL", "-f", "mandeye_gateway --config"], check=True)
+    ended = b.see("Link lost", 5, "state")
+    b.see("Recording", 15, "state")
+    b.page.close()  # the page is closed and opened again
+    b.new()
+    b.open("")
+    b.see("Recording", 10, "state")
+    b.tap("stop")
+    b.see("Ready", 20, "state")
+    n = [int(f[-8:-4]) for f in s.files() if "continous" in f]
+    b.clean(*GONE)
+    return f"shown {frozen} s after freezing, {ended} s after a crash; {len(n)} files"
+
+
+def refused(b, s):
+    b.open("#token=wrong")
+    b.see("Access refused", 10, "state")
+    b.see("enter the code in Settings", 2, "hint")
+    b.tap("tab-Settings")
+    b.id("address").fill("nonsense here")
+    b.id("code").fill("x")
+    b.tap("connect")
+    b.see("Please enter the address", 3, "message")
+    b.id("address").fill(s.page.removeprefix("http://").rstrip("/"))
+    b.id("code").fill(TOKEN)
+    b.tap("connect")
+    b.see("Ready", 10, "state")
+    b.page.evaluate("location.hash = 'token=wrong'")  # another link is opened in the same tab
+    b.see("Access refused", 10, "state")
+    assert b.page.url == s.page, b.page.url
+    b.tap("tab-Settings")
+    b.id("code").fill(f"mandeye://connect?url={s.page.rstrip('/')}&token={TOKEN}&ssid=x&password=y")
+    b.id("code").press("Enter")
+    b.see("Ready", 10, "state")
+    b.clean("401")
+
+
+def other_scanner(b, s):
+    """Another address opens the page of that scanner; 127.0.0.1 stands for the other one here."""
+    b.open("")
+    b.tap("tab-Settings")
+    other = s.page.replace("scanner.test", "127.0.0.1")
+    b.id("address").fill(other.removeprefix("http://"))
+    b.id("code").fill(TOKEN)
+    b.tap("connect")
+    b.see("Ready", 10, "state")
+    assert b.page.url == other, b.page.url
+    b.asked = []
+    b.clean()
+
+
+def demo(b, s):
+    b.open("")
+    b.tap("demo")
+    b.see("DEMO")
+    b.see("Ready", 3, "state")
+    b.tap("start")
+    b.see("Recording", 3, "state")
+    b.tap("tab-View")
+    b.see("needs a real scanner", 3)
+    b.tap("tab-Scanner")
+    b.tap("stop")
+    b.see("Ready", 5, "state")
+    assert not [u for u in b.asked if "/v1/" in u], b.asked
+    b.clean()
+
+
+def picture(b):
+    """Share of the view that is drawn on, and the number of white pixels (way and scanner)"""
+    image = Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB")
+    colors = image.getcolors(1 << 24)
+    drawn = sum(n for n, c in colors if max(abs(a - b) for a, b in zip(c, (16, 20, 24))) > 6)
+    return drawn / (image.width * image.height), sum(n for n, c in colors if min(c) > 250), image.tobytes()
+
+
+def differ(a, b):
+    """Share of the bytes that are clearly different"""
+    return sum(abs(x - y) > 24 for x, y in zip(a[::7], b[::7])) / (len(a) / 7)
+
+
+def at_rest(b):
+    """The picture once nothing changes any more"""
+    time.sleep(0.4)  # the last picture is repeated after a quarter of a second
+    old = picture(b)
+    for _ in range(20):
+        time.sleep(0.4)
+        new = picture(b)
+        if new[2] == old[2]:
+            return new
+        old = new
+    raise AssertionError("the picture never comes to rest")
+
+
+GL = "document.querySelector('canvas').getContext('webgl2')"
+
+
+def fingers(b, start, end):
+    """Two fingers move apart or together"""
+    box, cdp = b.page.locator("canvas").bounding_box(), b.context.new_cdp_session(b.page)
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    points = lambda d: [{"x": x - d, "y": y, "id": 1}, {"x": x + d, "y": y, "id": 2}]  # noqa: E731
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": points(start)})
+    for i in range(1, 9):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": points(start + (end - start) * i / 8)})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+def live_view(b, s):
+    b.open()
+    b.see("Ready", 15, "state")
+    assert s.viewers() == 0
+    b.tap("tab-View")
+    b.see("pictures per second", 10, "live")
+    time.sleep(2)
+    first = picture(b)
+    assert first[0] > 0.05 and first[1] > 50, first[:2]
+    assert s.viewers() == 1, s.viewers()
+    b.shot("live-behind")
+    b.tap("from")
+    time.sleep(1)
+    assert picture(b)[0] > 0.02
+    b.shot("live-above")
+    rate = int(re.search(r"Live, (\d+)", b.id("live").inner_text())[1])
+    assert b.page.evaluate(f"{GL}.getError()") == 0
+    b.tap("tab-Scanner")
+    s.until("view closed", lambda _: s.viewers() == 0, 5)
+    b.tap("tab-View")
+    b.see("pictures per second", 10, "live")
+    s.fault("no_points")
+    silent = b.see("The lidar sends no points", 10, "live")
+    b.see("Lidar silent", 10, "critical")  # the alert is also seen here, and leads to the details
+    b.tap("critical")
+    b.see("Check the lidar cable", 5)
+    s.fault("no_points", "off")
+    b.tap("tab-View")
+    b.see("pictures per second", 15, "live")
+    b.clean()
+    return f"{rate} pictures per second, drawn in software; silence shown after {silent} s"
+
+
+def map_view(b, s):
+    """Map and way, moving the view, a lost graphics memory, a hidden page, a new map."""
+    walked = lambda: int(re.search(r"(\d+) m walked", b.id("live").inner_text())[1])  # noqa: E731
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("tab-View")
+    b.tap("source")
+    b.see("Following", 20, "live")
+    s.until("some way", lambda _: walked() >= 8, 40)
+    b.shot("map-behind")
+    b.tap("from")
+    time.sleep(0.5)
+    b.shot("map-above")
+    b.tap("from")
+    # nothing new for a moment, so that pictures can be compared
+    s.freeze_live()
+    before = at_rest(b)
+    assert before[0] > 0.1 and before[1] > 100, before[:2]
+    box = b.page.locator("canvas").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    moves = {}
+    b.page.mouse.move(x, y)
+    b.page.mouse.down()
+    b.page.mouse.move(x + 60, y, steps=5)
+    b.page.mouse.up()
+    moves["turned"] = differ(before[2], picture(b)[2])
+    b.page.mouse.move(x, y)
+    b.page.mouse.down()
+    b.page.mouse.move(x - 60, y, steps=5)
+    b.page.mouse.up()
+    assert (d := differ(before[2], at_rest(b)[2])) < 0.005, f"turned back, {d:.1%} of the picture is different"
+    b.page.mouse.wheel(0, 500)
+    time.sleep(0.3)
+    moves["wheel"] = differ(before[2], picture(b)[2])
+    b.page.mouse.wheel(0, -500)
+    assert (d := differ(before[2], at_rest(b)[2])) < 0.005, f"zoomed back, {d:.1%} of the picture is different"
+    if BROWSER == "chromium":
+        fingers(b, 40, 120)
+        moves["fingers"] = differ(before[2], picture(b)[2])
+        fingers(b, 120, 40)
+    assert min(moves.values()) > 0.05, moves
+    # the browser takes the graphics memory away and gives it back
+    now = at_rest(b)
+    b.page.evaluate(f"window.taken = {GL}.getExtension('WEBGL_lose_context'); taken.loseContext()")
+    time.sleep(0.5)
+    b.page.evaluate("taken.restoreContext()")
+    time.sleep(0.7)
+    after = at_rest(b)
+    assert differ(now[2], after[2]) < 0.005 and after[0] > 0.1, "the picture is not the same after the loss"
+    assert b.page.evaluate(f"{GL}.getError()") == 0
+    s.freeze_live(False)
+    b.see("Following", 20, "live")
+    # hidden and seen again: the way goes on meanwhile
+    way = walked()
+    hide = "Object.defineProperty(document, 'visibilityState', {value: '%s', configurable: true}); document.dispatchEvent(new Event('visibilitychange'))"
+    b.page.evaluate(hide % "hidden")
+    s.until("no viewer while hidden", lambda _: s.viewers() == 0, 6)
+    time.sleep(4)
+    b.page.evaluate(hide % "visible")
+    b.see("Following", 10, "live")
+    assert walked() >= way + 1, (way, walked())
+    b.tap("new")
+    b.see("Following, 0 m", 20, "live")
+    b.tap("source")
+    b.see("pictures per second", 10, "live")
+    b.clean("WebGL: CONTEXT_LOST")
+    return ", ".join(f"{k} {v:.0%} of the picture" for k, v in moves.items())
+
+
+def leaks(b, s):
+    """Opened and left 40 times: no connection stays, and the memory does not grow."""
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("tab-View")
+    b.tap("source")
+    b.see("Following", 20, "live")
+    time.sleep(8)
+
+    def megabytes():
+        """Memory of the graphics process and of all together"""
+        time.sleep(1)
+        rows = subprocess.run(["ps", "-eo", "pid,ppid,rss,args"], capture_output=True, text=True, check=True).stdout.splitlines()[1:]
+        rows = [r.split(None, 3) for r in rows]
+        rows = {r[0]: r for r in rows}
+
+        def below(pid):
+            return pid in roots or (pid in rows and below(rows[pid][1]))
+
+        roots = {b.root()}
+        rows = [r for r in rows.values() if below(r[0])]
+        graphics = sum(int(r[2]) for r in rows if "gpu-process" in r[3]) / 1024
+        assert graphics > 10, "the graphics process was not found"
+        return graphics, sum(int(r[2]) for r in rows) / 1024
+
+    sizes = []
+    # clicked by the page itself, because playwright holds on to every element that it has waited for
+    click = "async names => { for (const n of names) { document.querySelector(`[data-testid=${n}]`).click(); await new Promise(d => setTimeout(d, 150)); } }"
+    for i in range(40):
+        b.page.evaluate(click, ["tab-Scanner", "tab-View", *(["source"] if i % 2 else [])])
+        time.sleep(0.3)
+        if i in (9, 39):
+            b.tap("tab-Scanner")
+            s.until("no viewer", lambda _: s.viewers() == 0, 6)
+            time.sleep(1)
+            if BROWSER == "chromium":
+                cdp = b.context.new_cdp_session(b.page)
+                cdp.send("HeapProfiler.collectGarbage")
+                heap = {m["name"]: m["value"] for m in cdp.send("Performance.enable") or cdp.send("Performance.getMetrics")["metrics"]}
+                sizes.append((*megabytes(), heap["JSHeapUsedSize"] / 1e6, heap["Nodes"]))
+            b.tap("tab-View")
+    b.see("pictures per second", 10, "live")
+    assert s.viewers() == 1, s.viewers()
+    b.clean()  # also no warning about too many WebGL contexts
+    if not sizes:
+        return "memory not measured in this browser"
+    (graphics, _, heap, nodes), (graphics2, _, heap2, nodes2) = sizes
+    assert graphics2 < graphics * 1.15 + 20 and heap2 < heap * 1.2 + 2 and nodes2 < nodes + 30, sizes  # 30 times more
+    return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
+
+
+TRIALS = {f.__name__: f for f in (main_functions, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
+
+
+def one(name, ctl):
+    start, b = time.time(), None
+    s = WebScanner(name.replace("_", "-"), ctl)
+    try:
+        s.rest()
+        with sync_playwright() as play:
+            b = Browser(play, s)
+            try:
+                note = TRIALS[name](b, s)
+            except Exception:
+                b.shot(f"failed-{name}")
+                print(name, "screen:", b.page.locator("body").inner_text(timeout=3000)[:500].replace("\n", " | "), "errors:", b.errors[:5], file=sys.stderr)
+                raise
+            finally:
+                b.browser.close()
+        print(f"PASS {name:15} {time.time() - start:4.0f} s  {note or ''}", flush=True)
+        return True
+    except Exception as e:
+        print(f"FAIL {name}: {type(e).__name__} {str(e)[:600]}", flush=True)
+        return False
+    finally:
+        subprocess.run(["docker", "rm", "-f", s.name], capture_output=True)
+
+
+if __name__ == "__main__":
+    ctl, names = sys.argv[1], sys.argv[2:] or list(TRIALS)
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        sys.exit(not all(list(pool.map(lambda n: one(n, ctl), names))))

@@ -5,12 +5,13 @@ recording is at risk, and a live view of what the lidar sees, with a growing map
 
 ```
 Android app ──WiFi──> gateway (on the scanner) ──localhost──> mandeye_controller ──> USB stick
+Browser     ──WiFi──────┘ also serves the web version of the app
 ```
 
 | Folder | Content |
 |---|---|
 | `api/openapi.yaml` | The interface between app and gateway; everything else follows it |
-| `app/` | Android app (React Native, Expo). `modules/scanner-link` is the Kotlin service that owns the connection |
+| `app/` | Android app (React Native, Expo). `modules/scanner-link` is the Kotlin service that owns the connection. Files ending in `.web.ts(x)` replace their namesakes in a browser |
 | `gateway/` | Python service on the scanner: health rules, commands, survey names. `live.py` and `track.py`, a separate process, are the live view and the map |
 | `research/` | Comparison of trajectory programs |
 | `installer/` | Offline installation on the scanner |
@@ -44,9 +45,26 @@ Points are random, unless a file is played: an invented cave with a known path, 
     python simulator/trial.py build             # every fault against the real controller (needs gateway/tests/requirements.txt)
     simulator/threads.sh build/run-tsan-integration-mandeye-standard-rpi5     # after: build-controller.sh ... tsan integration
     cd app && npm run typecheck && npm test
+    REPLAY=cave.replay python app/trial/web.py build/run-gcc-integration-mandeye-direct-cm5        # the web version in Chromium
     python app/trial/phone.py build/run-gcc-integration-mandeye-direct-cm5 <apk>        # the real app on an emulator, every function and fault
     python app/trial/soak.py build/run-gcc-integration-mandeye-direct-cm5 <apk> 120 <folder>    # two hours, with and without the app
     installer/trial.sh <amd64 bundle> build/run-gcc-main-mandeye-direct-cm5
+
+## Web version
+
+The same screens in a browser, with the live view and the map drawn by WebGL 2. The gateway serves the page itself, so it works without internet.
+
+    cd app && npm ci && npm run web        # builds gateway/web; bundle.sh takes it along to the scanner
+
+Join the scanner's WiFi and open the link that `sudo mandeye-remote qr` prints: `http://10.55.0.1:8080/#token=...`. The page takes the
+access code out of the address bar and remembers it in that browser until "Disconnect". The history of the browser still keeps the link
+with the code, so on a computer that others use, open it in a private window.
+
+- **No alerts:** the page is not encrypted, so browsers give it neither notifications nor the camera. A locked phone stays silent. Alerts need the Android app.
+- Files with a version for the browser (`link`, `opened`, `measure`, `Connect`, `LiveView`) must be imported **without** extension; otherwise the bundler
+  silently takes the Android one. A check watches over this.
+- `python app/trial/web.py <controller> [NAME ...]` tries it in real browsers against the simulator, `REPLAY=cave.replay` for the map, `BROWSER=webkit` for the engine of Safari.
+- `http://10.55.0.1:8080/#measure` shows how fast a device draws; `python app/trial/measure.py` does it on this PC.
 
 ## App
 

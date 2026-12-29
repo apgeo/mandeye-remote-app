@@ -8,6 +8,8 @@ out=$here/../dist/mandeye-remote-$version-$arch
 mkdir -p "$out/packages" "$out/controller" "$out/gateway"; out=$(cd "$out" && pwd)
 cp -r "$here/setup.sh" "$here/README.md" "$here/files" "$out/"
 cp "$here/../gateway/config.toml" "$out/gateway.toml"
+[ -f "$here/../gateway/web/index.html" ] || "$here/../app/build-web.sh"  # the web version of the app
+rm -rf "$out/gateway/web"; mkdir -p "$out/gateway"; cp -r "$here/../gateway/web" "$out/gateway/web"
 mkdir -p "$out/gateway/mandeye_gateway"; cp "$here"/../gateway/mandeye_gateway/*.py "$out/gateway/mandeye_gateway/"
 machine=aarch64; [ "$arch" = arm64 ] || machine=x86_64
 for python in 311 313; do  # for the trajectory; setup.sh installs the one that fits

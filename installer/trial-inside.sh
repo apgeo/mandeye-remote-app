@@ -40,6 +40,8 @@ install)
   sleep 3; [ ! -s /tmp/live.log ] || { cat /tmp/live.log; fail "live view does not run"; }
   (cd /tmp; PYTHONPATH=/opt/mandeye-gateway:/opt/mandeye-gateway/track-lib timeout 3 python3 -m mandeye_gateway.track 2>/tmp/track.log | head -c 4 | grep -q MPX1) || { cat /tmp/track.log; fail "trajectory does not run"; }
   grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
+  python3 -c 'import urllib.request as u; assert b"MANDEYE" in u.urlopen("http://10.55.0.1:8080/").read()' || fail "no web page"
+  grep -q '^http://10.55.0.1:8080/#token=[0-9a-f]\{32\}$' /tmp/install || fail "no link for the browser"
   echo "  installed twice without internet, settings valid, gateway runs";;
 uninstall)
   mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }

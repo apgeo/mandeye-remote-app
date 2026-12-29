@@ -1,8 +1,7 @@
-import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useState } from 'react';
-import { Linking, Text, TextInput, View } from 'react-native';
-import { type Connection, parseCode } from '../connect.ts';
-import { Button, Card, color, Row, s } from '../ui.tsx';
+import { Linking, Platform, Text, View } from 'react-native';
+import { Connect } from '../Connect'; // without extension: Connect.web.tsx takes its place in a browser
+import type { Connection } from '../connect.ts';
+import { Button, Card, Row, s } from '../ui.tsx';
 
 export type Mode = { kind: 'none' } | { kind: 'demo' } | { kind: 'scanner'; connection: Connection };
 const WAITS = [30, 60, 180];
@@ -10,27 +9,6 @@ const WAITS = [30, 60, 180];
 export function SettingsScreen(p: {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
 }) {
-  const [scanning, setScanning] = useState(false);
-  const [code, setCode] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-  const [permission, askPermission] = useCameraPermissions();
-
-  const use = (text: string) => {
-    const connection = parseCode(text);
-    setScanning(false);
-    setMessage(connection ? null : 'This is not the code of a MANDEYE scanner.');
-    if (connection) {
-      setCode('');
-      p.onMode({ kind: 'scanner', connection });
-    }
-  };
-
-  const scan = async () => {
-    const answer = permission?.granted ? permission : await askPermission();
-    if (answer.granted) setScanning(true);
-    else setMessage('Without the camera, paste the text of the code below.');
-  };
-
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
   return (
     <>
@@ -49,22 +27,20 @@ export function SettingsScreen(p: {
           <Button label="End demo" onPress={() => p.onMode({ kind: 'none' })} />
         </Card>
       )}
-      {scanning ? (
-        <>
-          <View style={{ height: 320, borderRadius: 14, overflow: 'hidden' }}>
-            <CameraView style={{ flex: 1 }} barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={({ data }) => use(data)} />
-          </View>
-          <Button label="Cancel" onPress={() => setScanning(false)} />
-        </>
-      ) : (
-        <Button testID="scan" tone="active" label="Scan the QR code of a scanner" onPress={scan} />
-      )}
-      <TextInput testID="code" style={s.input} value={code} onChangeText={setCode} autoCapitalize="none" autoCorrect={false}
-        placeholder="or paste its text: mandeye://…" placeholderTextColor={color.dim} onSubmitEditing={() => use(code)} />
-      {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
+      <Connect onConnection={(connection) => p.onMode({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
 
       <Text style={s.heading}>Alerts</Text>
+      {Platform.OS === 'web'
+        ? <Text testID="no-alerts" style={s.text}>Alerts need the Android app. This page shows problems only while it is open in front of you, and is silent when the phone is locked.</Text>
+        : <Alerts {...p} />}
+    </>
+  );
+}
+
+function Alerts(p: { lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void }) {
+  return (
+    <>
       {!p.notifications && (
         <Card>
           <Text style={s.text}>Notifications are off. With the phone locked, you would not learn of a problem.</Text>

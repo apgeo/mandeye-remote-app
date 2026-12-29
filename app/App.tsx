@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, KeyboardAvoidingView, Linking, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { parseCode } from './src/connect.ts';
-import { connect, demo, type ScannerLink, type Snapshot } from './src/link.ts';
+// Without extension: in a browser link.web.ts and opened.web.ts take the place of these two.
+import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
+import { onOpened, opened } from './src/opened';
 import { LiveScreen } from './src/screens/LiveScreen.tsx';
 import { MainScreen } from './src/screens/MainScreen.tsx';
 import { type Mode, SettingsScreen } from './src/screens/SettingsScreen.tsx';
@@ -40,11 +41,10 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const [savedMode, savedWait, url] = await Promise.all([AsyncStorage.getItem('mode'), AsyncStorage.getItem('lostAfter'), Linking.getInitialURL()])
+      const [savedMode, savedWait, connection] = await Promise.all([AsyncStorage.getItem('mode'), AsyncStorage.getItem('lostAfter'), opened()])
         .catch(() => [null, null, null]);
       if (savedWait) setLostAfter(Number(savedWait));
-      const opened = url ? parseCode(url) : null;
-      if (opened) change({ kind: 'scanner', connection: opened });
+      if (connection) change({ kind: 'scanner', connection });
       else {
         const saved: Mode = savedMode ? JSON.parse(savedMode) : { kind: 'none' };
         setMode(saved);
@@ -52,12 +52,9 @@ export default function App() {
       }
       setNotifications(await mayNotify());
     })();
-    const links = Linking.addEventListener('url', ({ url }) => {
-      const connection = parseCode(url);
-      if (connection) change({ kind: 'scanner', connection });
-    });
+    const end = onOpened((connection) => change({ kind: 'scanner', connection }));
     const active = AppState.addEventListener('change', (state) => { if (state === 'active') mayNotify().then(setNotifications); });
-    return () => { links.remove(); active.remove(); };
+    return () => { end(); active.remove(); };
   }, [change]);
 
   useEffect(() => {
@@ -108,7 +105,7 @@ export default function App() {
         </KeyboardAvoidingView>
         <View style={a.tabs} accessibilityRole="tablist">
           {TABS.map((t) => (
-            <Pressable key={t} testID={`tab-${t}`} accessibilityRole="tab" accessibilityLabel={t} accessibilityState={{ selected: tab === t }} style={a.tab} onPress={() => setTab(t)}>
+            <Pressable key={t} testID={`tab-${t}`} accessibilityRole="tab" accessibilityLabel={t} accessibilityState={{ selected: tab === t }} aria-selected={tab === t} style={a.tab} onPress={() => setTab(t)}>
               <Text style={[a.tabText, tab === t && a.selected]}>{t}</Text>
             </Pressable>
           ))}
@@ -120,7 +117,7 @@ export default function App() {
 
 const a = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.back },
-  body: { padding: 16, gap: 14 },
+  body: { padding: 16, gap: 14, ...Platform.select({ web: { width: '100%', maxWidth: 640, alignSelf: 'center' } }) },
   demo: { color: '#ffd180', textAlign: 'center', fontWeight: '700', letterSpacing: 2 },
   critical: { backgroundColor: TONE.bad.back, padding: 12, alignItems: 'center', gap: 2 },
   criticalText: { color: TONE.bad.text, fontSize: 20, fontWeight: '700', textAlign: 'center' },

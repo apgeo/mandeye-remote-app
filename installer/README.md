@@ -7,7 +7,8 @@ make a backup of the scanner first.
 2. On the scanner, with the stick plugged in: `sudo sh /media/usb/mandeye-remote-<version>/setup.sh --country XX`
    (two letters of the country you are in; radio rules depend on it). If the scanner already offers its own WiFi, setup stops and
    lets you choose, see below.
-3. Scan the QR code it prints with the app. `sudo mandeye-remote qr` prints it again.
+3. Scan the QR code it prints with the app, or open the link it prints in a browser that is joined to the scanner's WiFi.
+   `sudo mandeye-remote qr` prints both again. The link contains the access code, so treat it like a password.
 
 | Command | Effect |
 |---|---|

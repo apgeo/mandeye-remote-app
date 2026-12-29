@@ -53,7 +53,7 @@ export type View = { title: string; tone: Tone; hint: string | null; can: Record
 
 const BUSY: State[] = ['recording', 'saving', 'still_countdown', 'still_recording'];
 
-export function mainView(link: LinkState, status: Status | null): View {
+export function mainView(link: LinkState, status: Status | null, browser = false): View {
   const none = { start: false, stop: false, still: false };
   if (link === 'online' && status) {
     const s = STATE[status.state] ?? { title: status.state, tone: 'quiet' as Tone };
@@ -67,7 +67,8 @@ export function mainView(link: LinkState, status: Status | null): View {
       hint: busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.' };
   }
   const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
-  return { ...l, can: none, stale: false };
+  const hint = browser && link === 'unauthorized' ? 'The access code is wrong or has changed. Open the link of the scanner again, or enter the code in Settings.' : l.hint;
+  return { ...l, hint, can: none, stale: false };
 }
 
 /** For the tabs that do not list the alerts: the critical ones in one line. */
@@ -102,6 +103,7 @@ export function rejection(result: CommandResult): string | null {
 export type LiveInfo = {
   state: 'connecting' | 'live' | 'silent' | 'unavailable'; pictures: number; points: number; missed: number;
   tracking: 0 | 1 | 2 | 3; breaks: number; walked: number;
+  full?: boolean; // browser only: the map has no room for new points
 };
 
 export function liveHint(info: LiveInfo, online: boolean): string {
@@ -121,5 +123,6 @@ export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: 
   if (info.tracking === 3) return { text: `Tracking lost. The recording is not affected.${broken}`, tone: 'bad' };
   if (info.tracking === 2) return { text: 'Poor view. Walk slowly, keep walls in sight.', tone: 'warning' };
   if (info.tracking === 0) return { text: 'Waiting for the lidar. Hold the scanner still for a moment.', tone: 'quiet' };
+  if (info.full) return { text: `The map is full. New parts are not shown, the recording is not affected.${broken}`, tone: 'warning' };
   return { text: `Following, ${Math.round(info.walked)} m walked.${broken}`, tone: broken ? 'warning' : 'good' };
 }

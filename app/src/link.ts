@@ -1,5 +1,7 @@
-// One interface for the real scanner (Kotlin service) and the demo.
+// One interface for the real scanner (Kotlin service) and the demo. link.web.ts takes this file's place in a browser:
+// import it as './link', because with the extension the bundler always takes this one.
 import { requireNativeModule } from 'expo';
+import { calls } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
 import type { Command, CommandResult, LinkState, Status, Survey } from './view.ts';
@@ -29,13 +31,6 @@ export function connect(connection: Connection, linkLostAfterS: number): Scanner
   const service = native();
   service.start(JSON.stringify({ ...connection, linkLostAfterS }));
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const answer = await service.request(method, path, body === undefined ? null : JSON.stringify(body));
-    const data = JSON.parse(answer.body);
-    if (answer.code !== 200) throw new Error(data?.message ?? `The scanner answered ${answer.code}`);
-    return data as T;
-  }
-
   return {
     watch(listener) {
       const read = () => {
@@ -46,9 +41,7 @@ export function connect(connection: Connection, linkLostAfterS: number): Scanner
       read();
       return () => subscriptions.forEach((s) => s.remove());
     },
-    command: (command, name) => request('POST', `/v1/recording/${command}`, { name: name || undefined, phone_time: new Date().toISOString() }),
-    surveys: () => request('GET', '/v1/surveys'),
-    rename: (id, name) => request('PUT', `/v1/surveys/${encodeURIComponent(id)}`, { name }),
+    ...calls((method, path, body) => service.request(method, path, body)),
     stop: () => service.stop(),
   };
 }

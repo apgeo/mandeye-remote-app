@@ -12,6 +12,8 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
 
 GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
 calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
+
+For a browser this port is another origin than the web page, so it has to be told that the page may read the answers.
 """
 import argparse
 import asyncio
@@ -229,9 +231,36 @@ class Map:
         self.task = None
 
 
+def own_page(request):
+    """The sender, if it is the gateway's web page: the same host as asked here, one port lower. Otherwise None."""
+    host, _, port = request.host.rpartition(":")
+    if not port.isdecimal():
+        return None
+    page = f"http://{host}" + (f":{int(port) - 1}" if port != "81" else "")
+    return page if request.headers.get("Origin") == page else None
+
+
+@web.middleware
+async def answer_preflight(request, handler):
+    """The browser's question whether the token may be sent. It comes without the token, and gives nothing away."""
+    if request.method != "OPTIONS":
+        return await handler(request)
+    if not own_page(request):
+        return web.Response(status=403)
+    return web.Response(status=204, headers={"Access-Control-Allow-Headers": "X-Mandeye-Token", "Access-Control-Allow-Methods": "GET",
+                                             "Access-Control-Max-Age": "600"})
+
+
+async def allow_own_page(request, response):
+    response.headers["Vary"] = "Origin"
+    if page := own_page(request):
+        response.headers["Access-Control-Allow-Origin"] = page
+
+
 def build(live, token):
-    app = web.Application(middlewares=[check_token])
+    app = web.Application(middlewares=[answer_preflight, check_token])
     app[TOKEN] = token
+    app.on_response_prepare.append(allow_own_page)
     streams = set()
     tracked = Map()
 
