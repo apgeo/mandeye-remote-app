@@ -666,6 +666,7 @@ def scanner_wifi(s):
     try:
         adb("shell", "pm", "clear", APP)
         adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        adb("shell", "am", "force-stop", "com.android.settings")  # its window may still be open for an earlier trial
         adb("shell", "svc", "wifi", "disable")
         time.sleep(3)
         code("AndroidWifi", port)
@@ -681,16 +682,20 @@ def scanner_wifi(s):
         assert not android_asks()
         code("Nowhere", 9)  # nobody answers there
         asked()
+        wait("Cancel", 50)  # Android offers it only after a while
         tap("Cancel")
         wait("No scanner WiFi", 30)
         shot("wifi-refused")
         tap("Try again")
         asked()
+        wait("Cancel", 50)  # Android offers it only after a while
         tap("Cancel")
         wait("No scanner WiFi", 30)
         code("Nowhere", 9)  # the same code once more also asks again
         asked()
-        tap("Cancel")
+        adb("shell", "am", "force-stop", "com.android.settings")  # the window goes, and nobody tells the app
+        adb("shell", "am", "start", "-n", f"{APP}/.MainActivity")
+        wait("No scanner WiFi", 110)
     finally:
         adb("shell", "svc", "wifi", "enable")
     return f"connected {by_itself} s after WiFi was on, back after {back} s"

@@ -139,7 +139,7 @@ class LinkService : Service() {
       }
     }
     wifi = callback
-    getSystemService(ConnectivityManager::class.java).requestNetwork(request, callback)
+    getSystemService(ConnectivityManager::class.java).requestNetwork(request, callback, JOIN_MS)
   }
 
   private fun run(target: Target) {
@@ -258,6 +258,7 @@ class LinkService : Service() {
   companion object {
     const val TARGET = "target"
     const val PREFS = "scanner_link"
+    private const val JOIN_MS = 90_000 // Android does not always tell that its window was closed
     private const val TAG = "ScannerLink"
     private const val ONGOING = "connection"
     private const val WARNING = "warnings"
