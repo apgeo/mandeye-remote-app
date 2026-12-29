@@ -33,12 +33,14 @@ class ScannerLinkModule : Module() {
     }
 
     View(LiveView::class) {
-      Events("onInfo")
+      Events("onInfo", "onPicture")
       Prop("pointsPerSecond") { view: LiveView, value: Int -> view.pointsPerSecond = value }
       Prop("seconds") { view: LiveView, value: Float -> view.setSeconds(value) }
       Prop("source") { view: LiveView, value: String -> view.setSource(value) }
       Prop("mapNumber") { view: LiveView, value: Int -> view.setMapNumber(value) }
       Prop("from") { view: LiveView, value: String -> view.setFrom(value) }
+      Prop("marks") { view: LiveView, value: List<List<Double>> -> view.setMarks(value) }
+      Prop("pictureNumber") { view: LiveView, value: Int -> view.setPictureNumber(value) }
     }
 
     AsyncFunction("request") { method: String, path: String, body: String? ->

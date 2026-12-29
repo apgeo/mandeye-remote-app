@@ -2,12 +2,15 @@ import { Linking, Platform, Text, View } from 'react-native';
 import { Connect } from '../Connect'; // without extension: Connect.web.tsx takes its place in a browser
 import type { Connection } from '../connect.ts';
 import { Button, Card, Row, s } from '../ui.tsx';
+import type { Workflow } from '../workflow.ts';
+import { WorkflowSettings } from './WorkflowSettings.tsx';
 
 export type Mode = { kind: 'none' } | { kind: 'demo' } | { kind: 'scanner'; connection: Connection };
 const WAITS = [30, 60, 180];
 
 export function SettingsScreen(p: {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
+  workflow: Workflow; onWorkflow: (w: Workflow) => void;
 }) {
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
   return (
@@ -29,6 +32,8 @@ export function SettingsScreen(p: {
       )}
       <Connect onConnection={(connection) => p.onMode({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
+
+      <WorkflowSettings value={p.workflow} onChange={p.onWorkflow} />
 
       <Text style={s.heading}>Alerts</Text>
       {Platform.OS === 'web'

@@ -88,15 +88,15 @@ test('demo scanner records, stops and names', async (t) => {
   let last: Status | null = null;
   const end = scanner.watch((s) => { last = s.status; });
   const state = () => last!.state;
-  assert.equal((await scanner.command('stop', null)).result, 'rejected');
-  assert.equal((await scanner.command('start', 'Cave')).result, 'accepted');
-  assert.equal((await scanner.command('still', null)).reason, 'not_idle');
+  assert.equal((await scanner.command('stop')).result, 'rejected');
+  assert.equal((await scanner.command('start', { name: 'Cave' })).result, 'accepted');
+  assert.equal((await scanner.command('still')).reason, 'not_idle');
   t.mock.timers.tick(12_000);
   assert.deepEqual([state(), last!.recording!.files, last!.recording!.survey_name], ['recording', 2, 'Cave']);
-  await scanner.command('stop', null);
+  await scanner.command('stop');
   assert.equal(state(), 'saving');
   t.mock.timers.tick(3_000);
-  await scanner.command('still', null);
+  await scanner.command('still');
   t.mock.timers.tick(6_000);
   assert.equal(state(), 'still_recording');
   t.mock.timers.tick(31_000);
@@ -105,7 +105,7 @@ test('demo scanner records, stops and names', async (t) => {
   assert.equal(state(), 'idle');
   const { surveys } = await scanner.surveys();
   assert.deepEqual(surveys.map((s) => [s.kind, s.name, s.active, s.files]), [['still', null, false, 1], ['continuous', 'Cave', false, 3]]);
-  assert.equal((await scanner.rename(surveys[0].id, ' x ')).name, 'x');
+  assert.equal((await scanner.describe(surveys[0].id, { name: ' x ' })).name, 'x');
   end();
 });
 

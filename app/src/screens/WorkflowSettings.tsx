@@ -1,0 +1,29 @@
+import { useState } from 'react';
+import { Text, TextInput, View } from 'react-native';
+import { Button, color, s } from '../ui.tsx';
+import { kinds, type Workflow, WORKFLOW } from '../workflow.ts';
+
+const SWITCHES = [['checklist', 'Checks before the start'], ['suggestNames', 'Suggest the next name'], ['summary', 'Summary after a recording']] as const;
+
+export function WorkflowSettings({ value, onChange }: { value: Workflow; onChange: (w: Workflow) => void }) {
+  const [marks, setMarks] = useState(value.marks.join(', '));
+  return (
+    <>
+      <Text style={s.heading}>Survey</Text>
+      {SWITCHES.map(([key, label]) => (
+        <Button key={key} testID={`set-${key}`} label={`${label}: ${value[key] ? 'on' : 'off'}`} tone={value[key] ? 'active' : 'quiet'} onPress={() => onChange({ ...value, [key]: !value[key] })} />
+      ))}
+      <Text style={s.dim}>Buttons for marks, separated by commas</Text>
+      <TextInput testID="set-marks" style={s.input} value={marks} onChangeText={setMarks} placeholder={WORKFLOW.marks.join(', ')} placeholderTextColor={color.dim}
+        onBlur={() => { const marksNow = kinds(marks); setMarks(marksNow.join(', ')); onChange({ ...value, marks: marksNow }); }} />
+      <Text style={s.dim}>Point out when less recording time is left than</Text>
+      <View style={s.buttons}>
+        {[30, 60, 120, 240].map((n) => <Button key={n} label={n < 60 ? `${n} min` : `${n / 60} h`} tone={value.minMinutes === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, minMinutes: n })} />)}
+      </View>
+      <Text style={s.dim}>Point out when the scanner's clock is wrong by more than</Text>
+      <View style={s.buttons}>
+        {[10, 60, 600].map((n) => <Button key={n} label={n < 60 ? `${n} s` : `${n / 60} min`} tone={value.maxClockS === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, maxClockS: n })} />)}
+      </View>
+    </>
+  );
+}

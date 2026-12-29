@@ -6,6 +6,8 @@ export const MAP_CAPACITY = 1_600_000; // more than track.py ever sends
 const MAP_BEGIN = 100_000;
 const WAY = 30_000;
 const QUIET_MS = 250;
+const MARK_SIZE = 16; // CSS pixels
+const PICTURE_SIDE = 800;
 const PLACE = 0, BRIGHT = 1; // of points
 const FROM = 0, TO = 1, CORNER = 2; // of lines
 
@@ -18,10 +20,10 @@ const VERTEX = `
   void main() {
     vec4 p = level * vec4(place * 0.01, 1.0);
     gl_Position = camera * p;
-    gl_PointSize = clamp(22.0 / gl_Position.w, 2.0, 9.0);
+    gl_PointSize = fade < 0.0 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0); // below 0: a mark of that size
     float h = clamp((p.z - middle + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner
     vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-    color = c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+    color = fade < 0.0 ? vec3(1.0, 0.95, 0.0) : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
   }`;
 const FRAGMENT = `
   precision mediump float;
@@ -54,8 +56,8 @@ const LINE_FRAGMENT = `
 
 type Program = { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null };
 type Things = {
-  points: Program; lines: Program; live: WebGLBuffer; map: WebGLBuffer; way: WebGLBuffer;
-  livePoints: WebGLVertexArrayObject; mapPoints: WebGLVertexArrayObject; wayLine: WebGLVertexArrayObject; marker: WebGLVertexArrayObject;
+  points: Program; lines: Program; live: WebGLBuffer; map: WebGLBuffer; way: WebGLBuffer; marks: WebGLBuffer;
+  livePoints: WebGLVertexArrayObject; mapPoints: WebGLVertexArrayObject; markPoints: WebGLVertexArrayObject; wayLine: WebGLVertexArrayObject; marker: WebGLVertexArrayObject;
 };
 
 function multiply(a: Matrix, b: Matrix): Matrix {
@@ -76,6 +78,20 @@ export function cameraMatrix(turn: number, height: number, distance: number, [x,
   const [near, far] = [0.1, 400];
   const f = 1 / Math.tan((aspect < 1 ? 70 : 50) * Math.PI / 360);
   return multiply(new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]), view);
+}
+
+/** Marks as points of the buffers, in cm. A mark with a value that is not a finite number is left out. */
+export function markPlaces(marks: number[][]): Int16Array<ArrayBuffer> {
+  const good = marks.filter((m) => [0, 1, 2].every((i) => Number.isFinite(m[i])));
+  const out = new Int16Array(4 * good.length);
+  good.forEach((m, k) => out.set([0, 1, 2].map((i) => Math.max(-32000, Math.min(32000, Math.trunc(m[i] * 100)))), 4 * k));
+  return out;
+}
+
+/** Width and height of the picture of a view of that size. */
+export function pictureSize(width: number, height: number): [number, number] {
+  const f = Math.min(1, PICTURE_SIDE / Math.max(width, height));
+  return [Math.max(1, Math.round(width * f)), Math.max(1, Math.round(height * f))];
 }
 
 export class Renderer {
@@ -108,6 +124,7 @@ export class Renderer {
   private way = new Int16Array(0);
   private steps = 0;
   private stepsDrawn = 0;
+  private marks = new Int16Array(0);
 
   /** Throws when the browser cannot draw this. */
   constructor(canvas: HTMLCanvasElement) {
@@ -170,6 +187,15 @@ export class Renderer {
       this.addStep();
       this.request();
     }
+  }
+
+  setMarks(marks: number[][]) {
+    this.marks = markPlaces(marks);
+    if (this.things) { // otherwise when the graphics memory comes back
+      this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.things.marks);
+      this.gl.bufferData(this.gl.ARRAY_BUFFER, this.marks, this.gl.DYNAMIC_DRAW);
+    }
+    this.request();
   }
 
   private forget() {
@@ -290,6 +316,9 @@ export class Renderer {
     if (this.parts.length) gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.ring);
     this.size(map, this.mapData.length);
     this.size(way, WAY * POINT_BYTES);
+    const marks = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, marks);
+    gl.bufferData(gl.ARRAY_BUFFER, this.marks, gl.DYNAMIC_DRAW);
     // the scanner itself: a short line forward and one upward, in cm
     gl.bindBuffer(gl.ARRAY_BUFFER, scanner);
     gl.bufferData(gl.ARRAY_BUFFER, new Int16Array([0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0]), gl.STATIC_DRAW);
@@ -297,7 +326,7 @@ export class Renderer {
     this.things = {
       points: this.program(VERTEX, FRAGMENT, { place: PLACE, bright: BRIGHT }),
       lines: this.program(LINE_VERTEX, LINE_FRAGMENT, { from: FROM, to: TO, corner: CORNER }),
-      live, map, way, livePoints: pointsFrom(live), mapPoints: pointsFrom(map), wayLine: linesFrom(way, POINT_BYTES), marker: linesFrom(scanner, 2 * POINT_BYTES),
+      live, map, way, marks, livePoints: pointsFrom(live), mapPoints: pointsFrom(map), markPoints: pointsFrom(marks), wayLine: linesFrom(way, POINT_BYTES), marker: linesFrom(scanner, 2 * POINT_BYTES),
     };
     gl.clearColor(0.063, 0.078, 0.094, 1);
     gl.enable(gl.DEPTH_TEST);
@@ -367,6 +396,13 @@ export class Renderer {
       gl.uniform1f(t.lines.at('width'), 5);
       gl.bindVertexArray(t.wayLine);
       if (this.stepsDrawn > 1) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.stepsDrawn - 1);
+      if (this.marks.length) {
+        gl.useProgram(t.points.program); // level is still that of the map
+        gl.uniform1f(t.points.at('fade'), -MARK_SIZE * devicePixelRatio);
+        gl.bindVertexArray(t.markPoints);
+        gl.drawArrays(gl.POINTS, 0, this.marks.length / 4);
+        gl.useProgram(t.lines.program);
+      }
     }
     gl.uniformMatrix4fv(t.lines.at('level'), false, showMap ? this.pose : this.level);
     gl.uniform1f(t.lines.at('width'), 6);
@@ -375,5 +411,18 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
     this.pictures++;
+  }
+
+  /** What is seen now, as a JPEG data URL; null when none can be made. */
+  picture(): string | null {
+    if (!this.things || this.gl.isContextLost()) return null;
+    this.draw(); // the canvas can only be read in the task that has drawn it
+    const small = document.createElement('canvas');
+    [small.width, small.height] = pictureSize(this.canvas.width, this.canvas.height);
+    const pen = small.getContext('2d');
+    pen?.drawImage(this.canvas, 0, 0, small.width, small.height);
+    const data = pen ? small.toDataURL('image/jpeg', 0.8) : '';
+    this.request(); // for WebKit, see there
+    return data.startsWith('data:image/jpeg') ? data : null;
   }
 }

@@ -1,6 +1,6 @@
 // A scanner that exists only in the app, to try it without hardware.
 import type { ScannerLink, Snapshot, SurveyList } from './link.ts';
-import type { Command, CommandResult, State, Status, Survey } from './view.ts';
+import type { Command, CommandResult, Details, NewMark, State, Status, Survey } from './view.ts';
 
 const STILL_S = 35;
 
@@ -68,11 +68,11 @@ export class DemoScanner implements ScannerLink {
       } : null,
       storage: { writable: true, free_bytes: 48e9, total_bytes: 64e9, minutes_left: 1700 },
       lidars: [{ serial: 'DEMO', model: 'Mid-360L', points_ok: true, imu_ok: true, point_packets_per_s: 1041, imu_packets_per_s: 200 }],
-      system: { cpu_temp_c: 41, mem_available_mb: 3560, mem_total_mb: 4045, under_voltage: false, throttled: false },
+      system: { cpu_temp_c: 41, mem_available_mb: 3560, mem_total_mb: 4045, under_voltage: false, throttled: false, time: new Date().toISOString() },
     };
   }
 
-  async command(command: Command, name: string | null): Promise<CommandResult> {
+  async command(command: Command, details: Details = {}): Promise<CommandResult> {
     const refuse = (reason: 'not_idle' | 'not_recording', message: string): CommandResult => ({ result: 'rejected', state: this.state, reason, message });
     if (command === 'stop') {
       if (this.state !== 'recording') return refuse('not_recording', 'No continuous recording is running.');
@@ -80,7 +80,8 @@ export class DemoScanner implements ScannerLink {
     } else {
       if (this.state !== 'idle') return refuse('not_idle', 'A recording is already running.');
       const kind = command === 'still' ? 'still' : 'continuous';
-      this.list.unshift({ id: String(Date.now()), name, kind, started_at: new Date().toISOString(), ended_at: null, active: true,
+      this.list.unshift({ id: String(Date.now()), name: null, project: null, team: null, note: null, ...clean(details), marks: [], problems: [], notes_files: [],
+        empty_files: 0, missing_files: 0, kind, started_at: new Date().toISOString(), ended_at: null, active: true,
         interrupted: false, files: 0, bytes: 0, segments: [] });
       this.go(command === 'still' ? 'still_countdown' : 'recording');
     }
@@ -91,10 +92,28 @@ export class DemoScanner implements ScannerLink {
     return { available: true, writable: true, surveys: this.list.map((s) => ({ ...s })) };
   }
 
-  async rename(id: string, name: string): Promise<Survey> {
+  private find(id: string): Survey {
     const survey = this.list.find((s) => s.id === id);
     if (!survey) throw new Error('There is no such survey.');
-    survey.name = name.trim() || null;
+    return survey;
+  }
+
+  async describe(id: string, details: Details): Promise<Survey> {
+    return { ...Object.assign(this.find(id), clean(details)) };
+  }
+
+  async mark(id: string, mark: string, m: NewMark): Promise<Survey> {
+    const survey = this.find(id);
+    const made = { text: null, at_s: null, phone_time: null, place: null, ...m, id: mark, folder: null, file: null };
+    survey.marks = [...survey.marks.filter((x) => x.id !== mark), made].sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0));
+    return { ...survey };
+  }
+
+  async unmark(id: string, mark: string): Promise<Survey> {
+    const survey = this.find(id);
+    survey.marks = survey.marks.filter((x) => x.id !== mark);
     return { ...survey };
   }
 }
+
+const clean = (details: Details) => Object.fromEntries(Object.entries(details).map(([k, v]) => [k, v?.trim() || null]));

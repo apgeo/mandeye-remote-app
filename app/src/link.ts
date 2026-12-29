@@ -4,16 +4,21 @@ import { requireNativeModule } from 'expo';
 import { calls } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
-import type { Command, CommandResult, LinkState, Status, Survey } from './view.ts';
+import type { Command, CommandResult, Details, LinkState, NewMark, Status, Survey } from './view.ts';
 
 export type Snapshot = { link: LinkState; status: Status | null };
 export type SurveyList = { available: boolean; writable: boolean; surveys: Survey[] };
 
 export interface ScannerLink {
   watch(listener: (s: Snapshot) => void): () => void;
-  command(command: Command, name: string | null): Promise<CommandResult>;
+  /** details: of the new survey, for start and still */
+  command(command: Command, details?: Details): Promise<CommandResult>;
   surveys(): Promise<SurveyList>;
-  rename(id: string, name: string): Promise<Survey>;
+  /** Changes what is given; empty text clears. */
+  describe(id: string, details: Details): Promise<Survey>;
+  /** Adds or changes a mark. The same one can be sent again. */
+  mark(survey: string, id: string, mark: NewMark): Promise<Survey>;
+  unmark(survey: string, id: string): Promise<Survey>;
   stop(): void;
 }
 

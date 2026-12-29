@@ -1,0 +1,44 @@
+import { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { Button, Card, s } from '../ui.tsx';
+import type { Command, Details } from '../view.ts';
+import { type Check, checkSummary } from '../workflow.ts';
+import { DetailsForm, type Filled } from './DetailsForm.tsx';
+
+export type Remembered = { project: string; team: string };
+
+/** Name and circumstances of the next recording. Nothing here is required. */
+export function StartForm(p: {
+  can: Record<Command, boolean>; busy: boolean; checks: Check[]; suggest: (project: string) => string; remembered: Remembered;
+  onStart: (command: 'start' | 'still', details: Details) => void;
+}) {
+  const [typed, setTyped] = useState<Partial<Filled>>({});
+  const [more, setMore] = useState(false);
+  const [confirm, setConfirm] = useState<'start' | 'still' | null>(null);
+  const project = typed.project ?? p.remembered.project;
+  const value: Filled = { project, team: typed.team ?? p.remembered.team, note: typed.note ?? '', name: typed.name ?? p.suggest(project) };
+  const summary = checkSummary(p.checks);
+
+  const press = (command: 'start' | 'still') => {
+    if (summary.tone === 'bad' && confirm !== command) return setConfirm(command);
+    setConfirm(null);
+    p.onStart(command, value);
+  };
+  const about = [value.project, value.team].filter(Boolean).join(' · ');
+  return (
+    <>
+      <Card>
+        <DetailsForm fields={['name']} value={value} onChange={setTyped} />
+        <Pressable testID="more" accessibilityRole="button" accessibilityState={{ expanded: more }} style={{ minHeight: 40, justifyContent: 'center' }} onPress={() => setMore(!more)}>
+          <Text style={s.dim}>{more ? 'Less' : about ? `${about}. Change` : 'Add cave, team or a note'}</Text>
+        </Pressable>
+        {more && <DetailsForm fields={['project', 'team', 'note']} value={value} onChange={(next) => setTyped({ ...next, name: typed.name })} />}
+      </Card>
+      {confirm && summary.tone === 'bad' && <Text testID="confirm" accessibilityLiveRegion="assertive" style={[s.text, { color: '#ffd180' }]}>{summary.text}. The recording may be useless. Press again to start anyway.</Text>}
+      <View style={s.buttons}>
+        <Button testID="start" big tone={confirm === 'start' ? 'warning' : 'good'} label={confirm === 'start' ? 'Start anyway' : 'Start'} disabled={p.busy || !p.can.start} onPress={() => press('start')} />
+        <Button testID="still" big tone={confirm === 'still' ? 'warning' : 'active'} label={confirm === 'still' ? 'Scan anyway' : 'Still scan'} disabled={p.busy || !p.can.still} onPress={() => press('still')} />
+      </View>
+    </>
+  );
+}

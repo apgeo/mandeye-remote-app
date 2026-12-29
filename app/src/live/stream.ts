@@ -58,7 +58,7 @@ export function follow(source: Source, sink: Sink, tell: (info: LiveInfo) => voi
         if (m.kind !== 'pose' || (m.status === status && Date.now() - told < TELL_MS)) continue;
         told = Date.now();
         status = m.status;
-        say({ state: 'live', tracking: m.status, breaks: m.breaks, walked: m.walked, full: sink.full });
+        say({ state: 'live', tracking: m.status, breaks: m.breaks, walked: m.walked, full: sink.full, place: [m.pose[12], m.pose[13], m.pose[14]] });
       }
     };
   }

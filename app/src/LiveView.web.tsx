@@ -29,6 +29,8 @@ export function LiveView(p: LiveViewProps) {
   const [failed, setFailed] = useState(false);
   const onInfo = useRef(p.onInfo);
   onInfo.current = p.onInfo;
+  const onPicture = useRef(p.onPicture);
+  onPicture.current = p.onPicture;
   const newMap = useRef(p.mapNumber);
 
   useEffect(() => {
@@ -80,6 +82,14 @@ export function LiveView(p: LiveViewProps) {
       end?.();
     };
   }, [renderer, p.source, p.mapNumber, p.pointsPerSecond]);
+
+  useEffect(() => { renderer?.setMarks(p.marks); }, [renderer, p.marks]);
+
+  // after the others, so that the picture shows what was changed together with its number
+  useEffect(() => {
+    const data = p.pictureNumber ? renderer?.picture() : null;
+    if (data) onPicture.current(data);
+  }, [renderer, p.pictureNumber]);
 
   return (
     <View style={{ flex: 1 }}>

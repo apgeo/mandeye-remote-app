@@ -1,0 +1,113 @@
+import { useEffect, useState } from 'react';
+import { Image, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { Book, Page } from '../book.ts';
+import type { ScannerLink } from '../link.ts';
+import { share } from '../share'; // without extension: share.web.ts takes its place in a browser
+import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
+import { duration, type Mark, size } from '../view.ts';
+import { markLine, notesText, problemText, verdict, when } from '../workflow.ts';
+import { DetailsForm, filled } from './DetailsForm.tsx';
+
+/** Everything about one survey. Readable without the scanner; only changing the texts needs it. */
+export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; onBack: () => void }) {
+  const { survey, here } = p.page;
+  const [form, setForm] = useState<ReturnType<typeof filled> | null>(null); // null: nothing changed yet
+  const [message, setMessage] = useState<string | null>(null);
+  const [picture, setPicture] = useState<string | null>(null);
+  const [mark, setMark] = useState<Mark | null>(null);
+  const [forget, setForget] = useState(false);
+  const can = p.online && here && !!p.link;
+  const v = verdict(survey);
+
+  useEffect(() => {
+    let open = true;
+    p.book.picture(p.page.key).then((data) => { if (open) setPicture(data); });
+    return () => { open = false; };
+  }, [p.book, p.page.key]);
+
+  const save = async () => {
+    if (!form || !p.link) return;
+    try {
+      await p.book.describe(p.link, survey.id, form);
+      setForm(null);
+      setMessage('Saved on the scanner');
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e)); // what was typed stays in the form
+    }
+  };
+  const change = (next: Mark | null, id: string) => {
+    p.book.mark(p.online ? p.link : null, survey.id, id, next && { kind: next.kind, text: next.text, at_s: next.at_s, phone_time: next.phone_time, place: next.place });
+    setMark(null);
+  };
+
+  return (
+    <>
+      <Button testID="back" label="Back to the list" onPress={p.onBack} />
+      <Text style={s.heading}>{survey.name ?? 'Unnamed'}</Text>
+      <View style={[d.verdict, { backgroundColor: TONE[v.tone].back }]}><Text testID="verdict" style={[s.text, { color: TONE[v.tone].text }]}>{v.text}</Text></View>
+      {!here && <Text style={s.dim}>From the phone, as last seen {new Date(p.page.seenAt).toLocaleString()}{p.page.scanner ? ` on ${p.page.scanner}` : ''}.</Text>}
+      <Card>
+        <Row name="Started" value={when(survey)} />
+        <Row name="Duration" value={survey.active ? 'running' : duration(survey.duration_s)} />
+        <Row name="Files" value={`${survey.files ?? 0}, ${size(survey.bytes)}`} />
+        {survey.segments.map((g) => <Row key={g.folder + g.first} name={g.folder} value={g.last === null ? `from ${g.first}` : `${g.first} to ${g.last}`} />)}
+        {survey.notes_files?.map((f) => <Row key={f} name="Notes file" value={f} />)}
+      </Card>
+      {picture && <Image testID="picture" accessibilityLabel="Picture of the map" source={{ uri: picture }} style={d.picture} resizeMode="contain" />}
+
+      {!!survey.problems.length && (
+        <Card>
+          <Text style={s.heading}>Problems</Text>
+          {survey.problems.map((x) => (
+            <Text key={x.code + x.lidar + x.at_s} style={[s.text, x.severity === 'critical' && { color: '#ff8a80' }]}>
+              {duration(x.at_s)}  {problemText(x.code)}{x.lasted_s ? `, for ${duration(x.lasted_s)}` : x.lasted_s === null ? ', still there' : ''}
+            </Text>
+          ))}
+        </Card>
+      )}
+
+      <Card>
+        <Text style={s.heading}>Marks</Text>
+        {!survey.marks.length && <Text style={s.dim}>None</Text>}
+        {survey.marks.map((m) => mark?.id === m.id ? (
+          <View key={m.id} style={{ gap: 10 }}>
+            <Text style={s.text}>{duration(m.at_s)}  {m.kind}</Text>
+            <TextInput testID="mark-text" style={s.input} value={mark.text ?? ''} maxLength={500} autoFocus placeholder="Text" placeholderTextColor={color.dim}
+              onChangeText={(text) => setMark({ ...mark, text })} />
+            <View style={s.buttons}>
+              <Button label="Remove" tone="bad" onPress={() => change(null, m.id)} />
+              <Button label="Cancel" onPress={() => setMark(null)} />
+              <Button label="Save" tone="good" onPress={() => change(mark, m.id)} />
+            </View>
+          </View>
+        ) : <Text key={m.id} accessibilityRole="button" accessibilityHint="Change this mark" style={[s.text, d.mark]} onPress={() => setMark(m)}>{markLine(m)}</Text>)}
+        {!!p.page.waiting && <Text style={s.dim}>{p.page.waiting} not yet on the scanner</Text>}
+      </Card>
+
+      {can ? (
+        <Card>
+          <DetailsForm value={form ?? filled(survey)} onChange={(next) => { setForm(next); setMessage(null); }} />
+          <Button testID="save" label="Save" tone="good" disabled={!form} onPress={save} />
+        </Card>
+      ) : (survey.project || survey.team || survey.note) && (
+        <Card>
+          {survey.project && <Row name="Project" value={survey.project} />}
+          {survey.team && <Row name="Team" value={survey.team} />}
+          {survey.note && <Text style={s.text}>{survey.note}</Text>}
+        </Card>
+      )}
+      {!can && <Text style={s.dim}>Name and note can be changed while the scanner with this recording is connected.</Text>}
+      {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
+      <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey)).catch((e) => setMessage(String(e?.message ?? e)))} />
+      {!here && (forget
+        ? <Button testID="forget-yes" tone="bad" label="Remove from the phone now" onPress={() => { p.book.forget(p.page.key); p.onBack(); }} />
+        : <Button testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
+    </>
+  );
+}
+
+const d = StyleSheet.create({
+  verdict: { borderRadius: 12, padding: 12 },
+  picture: { width: '100%', aspectRatio: 0.75, borderRadius: 12, backgroundColor: color.card },
+  mark: { minHeight: 40, paddingVertical: 8 },
+});
