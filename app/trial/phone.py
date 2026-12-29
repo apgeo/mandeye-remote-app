@@ -210,6 +210,12 @@ def follow(s):
     walked = max(int(m[1]) for x in texts() if (m := re.search(r"(\d+) m walked", x)))
     assert walked >= 8, walked
     tap("tab-Scanner")
+    wait("Mark this place", 10)
+    time.sleep(2)
+    tap("mark-Junction")
+    s.until("a mark with its place in the phone's map", lambda _: [len(m["place"] or []) for m in s.call("GET", "/v1/surveys")["surveys"][0]["marks"]] == [3], 60)  # this phone may be far behind
+    shot("follow-mark")
+    assert subprocess.run(["docker", "exec", s.name, "pgrep", "-f", "mandeye_gateway.track"], capture_output=True).returncode == 1, "the scanner calculates, too"
     tap("Stop")
     wait("Tracking", 25)
     shot("follow-summary")

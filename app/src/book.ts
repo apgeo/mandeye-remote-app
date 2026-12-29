@@ -35,6 +35,8 @@ const place = (w: Waiting) => `${MARK}${w.page}|${w.id}`;
 const whole = (s: Survey): Survey => ({ ...s, project: s.project ?? null, team: s.team ?? null, note: s.note ?? null, marks: s.marks ?? [], problems: s.problems ?? [],
   notes_files: s.notes_files ?? [], segments: s.segments ?? [], watched: s.watched ?? 'none' });
 
+const LATE_MS = 300_000;
+
 export class Book {
   available = true;
   writable = true;
@@ -184,7 +186,8 @@ export class Book {
   }
 
   /** Kept on the phone first, so a mark is never lost with the link. The same id again changes it; null removes it. */
-  async mark(link: ScannerLink | null, page: string, id: string, mark: NewMark | null) {
+  async mark(link: ScannerLink | null, page: string, id: string, given: NewMark | null) {
+    const mark = given && { ...given, place: given.place ?? this.marks(page).find((m) => m.id === id)?.place ?? null }; // it may have been found meanwhile
     const w: Waiting = { page, id, mark };
     this.waiting = [...this.waiting.filter((x) => place(x) !== place(w)), w];
     this.changed();
@@ -221,6 +224,15 @@ export class Book {
       this.sending = false;
     }
     this.changed();
+  }
+
+  /** A slow phone is behind with its calculation: where the newest marks were set is known only a little later. */
+  async findPlaces(link: ScannerLink | null, page: string, placeAt: (ms: number) => number[] | null, now = Date.now()) {
+    for (const { id, kind, text, at_s, phone_time, place: known } of this.marks(page)) {
+      const set = Date.parse(phone_time ?? '');
+      const found = !known && now - set < LATE_MS ? placeAt(set) : null;
+      if (found) await this.mark(link, page, id, { kind, text, at_s, phone_time, place: found });
+    }
   }
 
   picture = (k: string) => this.storage.getItem(PICTURE + k).catch(() => null);

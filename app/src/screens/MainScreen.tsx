@@ -7,7 +7,7 @@ import { ALERT_TEXT, type Command, type Details, duration, mainView, minutes, of
 import { checklist, nextName, type Workflow } from '../workflow.ts';
 import type { Drafts } from './DetailsForm.tsx';
 import { Checklist } from './Checklist.tsx';
-import { placeNow } from '../way'; // without extension: way.web.ts takes its place in a browser
+import { placeAt } from '../way'; // without extension: way.web.ts takes its place in a browser
 import { Marks } from './Marks.tsx';
 import { type Remembered, StartForm } from './StartForm.tsx';
 import { Summary } from './Summary.tsx';
@@ -102,7 +102,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
           {recording && current && (
             // also without a link: the marks wait on the phone
             <Marks key={current} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent} unsafe={book.unsafe}
-              place={() => (view.stale ? null : placeNow())} count={book.marks(page).length} onMark={(id, mark) => book.mark(view.stale ? null : link, page, id, mark)} />
+              placeAt={(ms) => (view.stale ? null : placeAt(ms))} placed={(id) => !!book.marks(page).find((m) => m.id === id)?.place} count={book.marks(page).length} onMark={(id, mark) => book.mark(view.stale ? null : link, page, id, mark)} />
           )}
         </>
       ) : (

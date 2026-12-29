@@ -10,4 +10,4 @@ export function followWay(c: Connection): () => void {
   return () => { end(); last = null; };
 }
 
-export const placeNow = (): number[] | null => (last && Date.now() - last.at < FRESH_MS ? last.place : null);
+export const placeAt = (ms: number): number[] | null => (last && ms - last.at < FRESH_MS && last.at - ms < 1000 ? last.place : null);

@@ -51,7 +51,7 @@ class ScannerLinkModule : Module() {
     AsyncFunction("deleteCopy") { page: String -> Copier.delete(context, page) }
 
     Function("followWay") { on: Boolean -> Whereabouts.follow(on) }
-    Function("placeNow") { Whereabouts.place() }
+    Function("placeAt") { time: Double -> Whereabouts.place(time.toLong()) }
 
     // The way and the map, calculated on this phone. Texts are JSON, see src/odometry.ts.
     Function("odometry") { Odometry.state() }

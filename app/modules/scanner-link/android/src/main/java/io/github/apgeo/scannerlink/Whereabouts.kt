@@ -5,24 +5,28 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
 
-/** The newest place, x, y, z in m, as long as it is fresh and the calculation follows. */
-class Here(private val freshMs: Long = 3000) {
-  private var place: List<Double>? = null
-  private var at = 0L
+/** Where the scanner was in the last minutes: x, y, z in m, null while the calculation did not follow. Times are the phone's uptime in ms. */
+class Here(private val nearMs: Long = 3000, private val keepMs: Long = 600_000) {
+  private class Step(val at: Long, val place: List<Double>?)
+  private val steps = ArrayDeque<Step>()
 
-  @Synchronized fun step(message: MapMessage, now: Long) {
+  /** @param at when it was measured, which can be long ago if this phone is slow */
+  @Synchronized fun step(message: MapMessage, at: Long) {
     when (message) {
-      is MapMessage.New -> place = null
+      is MapMessage.New -> steps.clear()
       is MapMessage.Pose -> {
-        place = if (message.status == FOLLOWING) message.pose.slice(12..14).map { it.toDouble() } else null
-        at = now
+        // Four in a second are enough. After a lost link the whole way comes at once, and only its end is of now.
+        while (steps.isNotEmpty() && steps.last().at > at - 250) steps.removeLast()
+        steps.addLast(Step(at, if (message.status == FOLLOWING) message.pose.slice(12..14).map { it.toDouble() } else null))
+        while (steps.first().at < at - keepMs) steps.removeFirst()
       }
       else -> {}
     }
   }
 
-  @Synchronized fun clear() { place = null }
-  @Synchronized fun now(now: Long) = if (now - at < freshMs) place else null
+  @Synchronized fun clear() = steps.clear()
+  /** null: not known, or not yet */
+  @Synchronized fun at(time: Long): List<Double>? = steps.minByOrNull { kotlin.math.abs(it.at - time) }?.takeIf { kotlin.math.abs(it.at - time) < nearMs }?.place
 
   private companion object { const val FOLLOWING = 1 }
 }
@@ -43,7 +47,8 @@ object Whereabouts {
     here.clear()
   }
 
-  fun place(): List<Double>? = if (Odometry.here) Odometry.place() else here.now(SystemClock.elapsedRealtime())
+  /** @param time of the phone, in ms */
+  fun place(time: Long): List<Double>? = (if (Odometry.here) Odometry.placed else here).at(time - System.currentTimeMillis() + SystemClock.elapsedRealtime())
 
   private class Run : Thread("whereabouts") {
     @Volatile private var running = true

@@ -5,7 +5,7 @@ import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 // Without extension: in a browser link.web.ts, opened.web.ts and way.web.ts take the place of these three.
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
-import { followWay } from './src/way';
+import { followWay, placeAt } from './src/way';
 import { OdometryBanner } from './src/OdometryMessages.tsx';
 import { onOpened, opened } from './src/opened';
 import type { Connection } from './src/connect.ts';
@@ -53,6 +53,11 @@ export default function App() {
   const running = useRef<string | null>(null);
   const followed = recording && workflow.mapFromStart && mode?.kind === 'scanner' && info?.can?.includes('way') ? mode.connection : null;
   useEffect(() => (followed ? followWay(followed) : undefined), [followed]);
+  useEffect(() => {
+    if (!current || mode?.kind !== 'scanner') return;
+    const timer = setInterval(() => book.findPlaces(now.link === 'online' ? link : null, book.running(current), placeAt), 2000);
+    return () => clearInterval(timer);
+  }, [book, link, now.link, current, mode?.kind]);
   const leaving = useRef<Connection | null>(null); // the scanner in use, while it is recording
   leaving.current = recording && mode?.kind === 'scanner' ? mode.connection : null;
 

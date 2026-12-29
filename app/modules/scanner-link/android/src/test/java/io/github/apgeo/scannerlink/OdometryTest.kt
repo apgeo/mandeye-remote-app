@@ -403,7 +403,7 @@ class OdometryTest {
     assertTrue(text, text.contains("fast: – times") && text.contains("median –, 95 % –, worst – ms") && text.contains("0.3  –  –  –"))
   }
 
-  @Test fun `the place is known only while the calculation follows`() {
+  @Test fun `where the scanner was at some time`() {
     fun message(kind: String, vararg v: Number): ByteArray {
       val b = java.nio.ByteBuffer.allocate(8 + 4 * v.size).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(kind.toByteArray()).putInt(4 * v.size)
       v.forEach { if (it is Float) b.putFloat(it) else b.putInt(it.toInt()) }
@@ -416,18 +416,22 @@ class OdometryTest {
     assertNull(Messages.last(message("MPM1", 1, 2), "MPP1"))
     assertNull(Messages.last(ByteArray(5), "MPP1"))
     assertNull(Messages.last(pose(1, 1f).copyOf(30), "MPP1"))
-    val here = Here(3000)
-    assertNull(here.now(0))
+    val here = Here(3000, 60_000)
+    assertNull(here.at(0))
     here.step(read(pose(1, 5f)), 1000)
-    assertEquals(listOf(5.0, 2.0, 3.0), here.now(3999))
-    assertNull("too old", here.now(4000))
-    here.step(read(pose(1, 7f)), 5000)
+    assertEquals(listOf(5.0, 2.0, 3.0), here.at(3999))
+    assertNull("not calculated yet", here.at(4000))
     here.step(read(message("MPM1", 1, 2)), 5000)
-    assertEquals(7.0, here.now(5000)!![0], 0.0)
-    here.step(read(pose(3, 7f)), 5100)
-    assertNull("lost", here.now(5100))
-    here.step(read(pose(1, 7f)), 5200)
-    here.step(read(message("MPX1")), 5200)
-    assertNull("a new map", here.now(5200))
+    here.step(read(pose(1, 7f)), 5000)
+    assertEquals("where it was then, not where it is now", 5.0, here.at(2000)!![0], 0.0)
+    assertEquals(7.0, here.at(4000)!![0], 0.0)
+    here.step(read(pose(3, 7f)), 6000)
+    assertNull("lost", here.at(6000))
+    for (x in 1..9) here.step(read(pose(1, x.toFloat())), 8000L + x) // the way so far, after a lost link
+    assertEquals(9.0, here.at(8000)!![0], 0.0)
+    here.step(read(pose(1, 1f)), 70_000)
+    assertNull("too long ago", here.at(8000))
+    here.step(read(message("MPX1")), 70_000)
+    assertNull("a new map", here.at(70_000))
   }
 }

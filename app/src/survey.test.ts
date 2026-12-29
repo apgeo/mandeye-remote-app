@@ -251,3 +251,18 @@ test('what the calculation followed is told honestly', () => {
   assert.match(notesText(s, f), /Walked: about 84 m/);
   assert.doesNotMatch(notesText(s), /Walked/);
 });
+
+test('a mark gets its place later when the phone is behind, and keeps it', async () => {
+  const b = new Book(memory(), 'x', () => {});
+  const { id, mark } = newMark('Junction', 5);
+  const set = Date.parse(mark.phone_time!);
+  await b.mark(null, 'page', id, mark);
+  const old = newMark('Note', 1);
+  await b.mark(null, 'page', old.id, { ...old.mark, phone_time: new Date(set - 3600_000).toISOString() });
+  const asked: number[] = [];
+  await b.findPlaces(null, 'page', () => null, set + 2000);
+  await b.findPlaces(null, 'page', (ms) => { asked.push(ms); return [1, 2, 3]; }, set + 4000);
+  assert.deepEqual(asked, [set], 'the time of the mark, and not for an old one');
+  await b.mark(null, 'page', id, { ...mark, text: 'typed meanwhile' }); // the screen does not know the place
+  assert.deepEqual(b.marks('page').map((m) => [m.kind, m.text, m.place]), [['Note', null, null], ['Junction', 'typed meanwhile', [1, 2, 3]]]);
+});

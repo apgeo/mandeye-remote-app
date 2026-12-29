@@ -52,7 +52,8 @@ object Odometry {
   @Volatile var state = "off"
     private set
   @Volatile private var numbers = "{}"
-  private val placed = Here()
+  /** Where the scanner is in the map that this phone calculates */
+  val placed = Here()
   @Volatile private var mapSince = 0L // ms, time of the phone
   private val open = LinkedHashMap<String, JSONObject>() // problems that have begun and not ended, by kind
   /** Names of stored settings that this version does not take, until somebody has read them. */
@@ -285,9 +286,6 @@ object Odometry {
     }
     String(Native.moved(handle, all.toString().toByteArray()))
   }
-
-  /** Where the scanner is in the map that this phone calculates; null: not known */
-  fun place(): List<Double>? = placed.now(SystemClock.elapsedRealtime())
 
   private fun iso(ms: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
   private fun store() {

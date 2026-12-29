@@ -11,7 +11,7 @@ import { mapBegan } from '../odometryTypes.ts';
 import { Button, color, s, TONE } from '../ui.tsx';
 import { liveHint, type LiveInfo, mapHint, marksWithoutPlace } from '../view.ts';
 import { DistancePanel, useDistances } from './Distances.tsx';
-import { placeNow } from '../way'; // without extension: way.web.ts takes its place in a browser
+import { placeAt } from '../way'; // without extension: way.web.ts takes its place in a browser
 import { useViewLimits } from './MapSettings.tsx';
 import { ViewNotes } from './ViewNotes.tsx';
 
@@ -43,7 +43,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); };
   const mark = (kind: string) => {
-    const made = newMark(kind, recording!.at(), source === 'map' ? (info.state === 'live' && info.tracking === 1 && info.place) || null : p.online ? placeNow() : null);
+    const made = newMark(kind, recording!.at(), source === 'map' ? (info.state === 'live' && info.tracking === 1 && info.place) || null : p.online ? placeAt(Date.now()) : null);
     p.onMark(made.id, made.mark);
     setSaid(`${kind} kept${made.mark.place ? '' : ', without a place on the map'}`);
     setMarking(false);
