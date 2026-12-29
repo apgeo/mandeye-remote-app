@@ -40,7 +40,7 @@ Only 64 bit phones have the library (arm64-v8a, x86_64). Others, and browsers, s
 All values are one JSON with defaults in `odometry/src/settings.cpp`. The app keeps only what differs. "All values as text" in the settings takes and shares it;
 unknown names and values outside their limits are refused with a message. After an update of the app only the stored values that no longer fit go back to their
 defaults, and the app names them. A new map begins only when the calculation itself changes (`where`, `quality`, `presets`, `automatic`, `calculation`, `shown`, limits of checks), not
-for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream` and `trial`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
+for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream`, `trial` and what the app itself uses of `rest`. The same file works on the PC: `--settings FILE`, or `--set checks.weak.matched_share=0.3`.
 
 - `presets`: `precise`, `balanced`, `fast`: thinning, map grids near and far, repetitions, when a result is good enough. `wide_from`, `wide_points`,
   `wide_near_m`, `wide_far_m`: the same for a large room, see below.
@@ -48,6 +48,7 @@ for `on`, `show`, `sound`, `vibrate`, `notify`, `checks.stopped`, `stream` and `
 - `calculation`: threads, time limit per chunk, size of the map kept (also for making it again when the preset changes), rest at the start, bridging of gaps,
   `level_s` for finding the way up again after a longer one.
 - `checks`: per check `on`, its limits, `min_s` (how long before it is told), `clear_s` (how long it must be good again), `repeat_s`, and `show`, `sound`, `vibrate`, `notify`.
+- `rest`: when the scanner counts as still, see [Standing still](#standing-still).
 - `trial`: minutes at real pace, seconds per preset without pauses, preset for the long part.
 
 How far the limits can be trusted: [Limits checked with real recordings](#limits-checked-with-real-recordings). By default only "tracking lost", "map tilted", "phone stopped", gaps and
@@ -72,6 +73,26 @@ Invented chamber, 24 m from the middle to the walls, 200,000 points per second, 
 
 `precise` does not keep up there; "automatic" then steps down. In the wide rooms of R4 no preset switches, so the way is the same as without all this. A phone that is several times slower may
 switch there. That was tried by leaving out the condition on the time: `balanced` then used large cells for 5 % of R4, and the way was as good (2.2 / 4.3 cm instead of 2.1 / 4.1).
+
+## Standing still
+
+`rest_s` in `numbers` says for how many seconds the scanner has been still, 0: it moves. Still means: within one second (`rest.within_s`) the gyroscope's values spread by less than
+`spread_dps`, the acceleration's by less than `shake_g`, and the way goes on by less than `creep_m` and turns by less than `creep_deg`. Only the spread counts, because a gyroscope that shows
+12 degrees per second at rest has been seen; the way tells an even, slow movement.
+
+The app says one short line, without sound (`StillHint.tsx`, `rest.hints` turns it off):
+
+| When | Text |
+|---|---|
+| above the Start button | "Stand still for a moment.", after `rest.enough_s` (3 s) "Good, start." |
+| first 10 s of a recording | "Keep still for a moment.", then "Good, walk on." |
+| "Tracking lost" or "Map tilted" is open and the scanner is still | "Good, keep still.", and when it is over "Good, walk on." |
+| still tilted after `rest.again_s` (12 s) | "The map stays tilted. Begin a new map." |
+
+For the line above the Start button the phone has to calculate already while that screen is open and the app is in front. With "Calculated by: Scanner" none of this appears.
+
+**The way is not held while still.** Measured with four real recordings (R1 to R4 below): in the longest rests, 33 to 103 s, the way went on by 0.2 cm per minute, and in none of 23 rests of
+3 s and more by more than 3 cm. Holding it would gain nothing. It could do harm: judged by the motion sensor alone, ten rests of R3 would have hidden real, slow movements of up to 30 cm.
 
 ## Events
 

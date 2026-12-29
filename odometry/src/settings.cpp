@@ -32,6 +32,7 @@ const char* const DEFAULTS = R"({
     "wide_load": 0.9, "wide_after_s": 0.5, "narrow_after_s": 2, "bridge_s": 0.5, "new_part_after_s": 1.5, "new_part_unmatched_s": 1.5,
     "move_sigma_m": 0.0005, "turn_sigma_deg": 0.01, "damping": 10, "tilt_gain": 0.5
   },
+  "rest": { "within_s": 1, "spread_dps": 5, "shake_g": 0.05, "creep_m": 0.03, "creep_deg": 2, "enough_s": 3, "again_s": 12, "hints": true },
   "stream": { "retry_s": 1.5, "silent_s": 6, "waiting_most_s": 130, "linger_s": 120 },
   "shown": { "grid_m": 0.08, "points_most": 1500000 },
   "checks": {
@@ -84,6 +85,8 @@ const Limits LIMITS[] = {
     { "settle_s", 0, 60 }, { "level_s", 0, 60 }, { "rest_dps", 0, 100 }, { "gyro_error_most_dps", 0, 200 }, { "map_radius_m", 5, 200 }, { "map_cells_most", 10000, 2000000 }, { "map_clean_every_m", 0.5, 100 },
     { "recent_points", 0, 5000000 }, { "recent_grid_m", 0.01, 1 }, { "bridge_s", 0.05, 5 }, { "new_part_after_s", 0.1, 10 },
     { "new_part_unmatched_s", 0.1, 60 }, { "move_sigma_m", 1e-6, 1 }, { "turn_sigma_deg", 1e-6, 10 }, { "damping", 1, 1000 }, { "tilt_gain", 0, 10 },
+    // rest
+    { "within_s", 0.3, 10 }, { "spread_dps", 0.1, 100 }, { "shake_g", 0.001, 1 }, { "creep_m", 0.005, 1 }, { "creep_deg", 0.1, 45 }, { "enough_s", 0.5, 60 }, { "again_s", 1, 120 },
     // stream, shown
     { "retry_s", 0.2, 60 }, { "silent_s", 1, 60 }, { "waiting_most_s", 5, 300 }, { "linger_s", 0, 7200 }, { "grid_m", 0.02, 2 }, { "points_most", 1000, 1600000 },
     // checks

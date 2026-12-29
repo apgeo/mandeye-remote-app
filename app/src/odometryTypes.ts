@@ -14,7 +14,8 @@ export type OdometryEvent = {
 
 export type OdometryState = {
   available: boolean; where: Where; state: 'off' | 'connecting' | 'live' | 'silent' | 'unavailable' | 'failed';
-  numbers: { preset?: string; reason?: string; load?: number; waiting_s?: number; matched?: number; walked_m?: number; breaks?: number };
+  numbers: { preset?: string; reason?: string; load?: number; waiting_s?: number; matched?: number; walked_m?: number; breaks?: number; rest_s?: number };
+  recording_s: number | null; // since the start of the recording, null: none runs
   mapSince: number; open: OdometryEvent[];
   dropped: string[]; // settings that an update of the app no longer takes, until droppedRead()
 };
@@ -23,7 +24,7 @@ export type OdometryState = {
 export type Followed = { survey: string; walkedM: number; losses: number; sinceS: number | null; untilS: number | null; anew: number };
 
 export type Check = { on: boolean; show: boolean; sound: boolean; vibrate: boolean; notify: boolean };
-export type OdometrySettings = { where: Where; quality: Quality; trial: { minutes: number; paced: string }; checks: Record<Kind, Check> };
+export type OdometrySettings = { where: Where; quality: Quality; rest: { enough_s: number; again_s: number; hints: boolean }; trial: { minutes: number; paced: string }; checks: Record<Kind, Check> };
 
 export type Trial = { available: boolean; running: boolean; step: string; part: number; report: string };
 
@@ -33,6 +34,8 @@ export interface Odometry {
   settings(): { changes: string; all: OdometrySettings; text: string };
   /** Throws with a plain message when something is wrong; nothing is changed then. A new map begins only if the calculation itself changes. */
   change(changes: string): void;
+  /** While the screen from which a recording is started is open, the phone calculates, to tell whether the scanner is still. */
+  beforeStart(open: boolean): void;
   droppedRead(): void;
   events(): OdometryEvent[];
   recording(survey: string): Followed | null;
@@ -72,4 +75,31 @@ export function mapBegan(asked: number, state: Pick<OdometryState, 'available' |
 /** One line for each problem, the newest first: a repeated message is the same problem, and its end is not a new one. */
 export function problems(events: OdometryEvent[]): OdometryEvent[] {
   return events.filter((e) => e.phase === 'begin').reverse();
+}
+
+export type Still = { text: string; tone: 'quiet' | 'good' | 'warning' } | null;
+
+/** Before a recording. */
+export function stillBefore(state: OdometryState, rest: OdometrySettings['rest']): Still {
+  const still = state.numbers.rest_s;
+  if (!rest.hints || state.state !== 'live' || still === undefined || state.recording_s !== null) return null;
+  return still < rest.enough_s ? { text: 'Stand still for a moment.', tone: 'quiet' } : { text: 'Good, start.', tone: 'good' };
+}
+
+/** In the first seconds of a recording, and while standing still is to repair something.
+ *  @param repaired s since "lost" or "tilt" was over; null: it was not, or long ago */
+export function stillNow(state: OdometryState, rest: OdometrySettings['rest'], repaired: number | null): Still {
+  const still = state.numbers.rest_s;
+  if (!rest.hints || state.state !== 'live' || still === undefined) return null;
+  const open = (kind: Kind) => state.open.some((e) => e.kind === kind && e.show);
+  if (open('lost') || open('tilt')) {
+    if (still === 0) return null; // the message itself asks for it
+    if (!open('lost') && still >= rest.again_s) return { text: 'The map stays tilted. Begin a new map.', tone: 'warning' };
+    return { text: 'Good, keep still.', tone: 'quiet' };
+  }
+  if (repaired !== null && repaired < 4 && still > 0) return { text: 'Good, walk on.', tone: 'good' };
+  const since = state.recording_s;
+  if (since === null || since > 10 + rest.enough_s) return null;
+  if (Math.min(still, since) >= rest.enough_s) return { text: 'Good, walk on.', tone: 'good' };
+  return since < 10 ? { text: 'Keep still for a moment.', tone: 'quiet' } : null;
 }

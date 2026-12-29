@@ -195,7 +195,7 @@ class OdometryTest {
     assertEquals(2000L, a.pause(3_000_000L)) // it went well for a while
   }
 
-  private val settings = JSONObject("""{"where": "phone", "quality": "fast", "stream": {"linger_s": 5}, "trial": {"minutes": 30},
+  private val settings = JSONObject("""{"where": "phone", "quality": "fast", "stream": {"linger_s": 5}, "trial": {"minutes": 30}, "rest": {"spread_dps": 5, "enough_s": 3, "hints": true},
     "checks": {"lost": {"on": true, "speed_mps": 4, "min_s": 0, "show": true, "sound": true, "vibrate": true, "notify": false},
       "stopped": {"on": true, "min_s": 10, "show": true, "sound": true, "vibrate": true, "notify": true}}}""")
   private fun with(change: (JSONObject) -> Unit) = JSONObject(settings.toString()).also(change)
@@ -205,6 +205,8 @@ class OdometryTest {
     fun lost(o: JSONObject) = o.getJSONObject("checks").getJSONObject("lost")
     assertEquals(now, Values.calculation(with { lost(it).put("sound", false).put("on", false) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("trial").put("minutes", 2) }))
+    assertEquals(now, Values.calculation(with { it.getJSONObject("rest").put("hints", false).put("enough_s", 5) }))
+    assertFalse(now == Values.calculation(with { it.getJSONObject("rest").put("spread_dps", 3) }))
     assertEquals(now, Values.calculation(with { it.getJSONObject("checks").getJSONObject("stopped").put("min_s", 30) }))
     assertFalse(now == Values.calculation(with { it.put("quality", "precise") }))
     assertFalse(now == Values.calculation(with { lost(it).put("speed_mps", 5) }))

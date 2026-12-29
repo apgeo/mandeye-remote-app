@@ -2,6 +2,7 @@
 #pragma once
 #include "automatic.h"
 #include "checks.h"
+#include "rest.h"
 
 namespace live
 {
@@ -28,6 +29,8 @@ public:
     const Step& last() const { return step_; }
     const std::string& preset() const { return automatic_.preset(); }
     const Checks& checks() const { return checks_; }
+    //! For how many seconds the scanner has been still; 0: it moves.
+    double resting() const { return resting_; }
 
 private:
     void calculate(const Chunk& chunk, double waiting);
@@ -38,13 +41,14 @@ private:
     Odometry odometry_;
     Automatic automatic_;
     Checks checks_;
+    Rest rest_;
     Step step_;
     std::vector<uint8_t> messages_;
     nlohmann::json events_ = nlohmann::json::array();
     ankerl::unordered_dense::set<uint64_t> shown_;
     Eigen::Vector3d marked_ = Eigen::Vector3d::Zero();
     Eigen::Isometry3d pose_ = Eigen::Isometry3d::Identity();
-    double walked_ = 0, now_ = 0, waiting_ = 0, load_ = 0, lost_until_ = -1;
+    double walked_ = 0, now_ = 0, waiting_ = 0, load_ = 0, lost_until_ = -1, resting_ = 0;
     uint32_t breaks_ = 0, run_ = 0, next_ = 0;
     bool lost_ = false; // and nothing is followed since
     uint64_t chunks_ = 0;

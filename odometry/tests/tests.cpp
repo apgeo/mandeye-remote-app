@@ -398,6 +398,50 @@ void larger_cells()
     CHECK(least > 0.8);
 }
 
+//! At rest or not: a warming gyroscope is at rest, a hand that carries is not, and neither is a scanner that glides or turns evenly.
+void resting()
+{
+    const Settings s;
+    Rest rest(s);
+    int64_t t = 1'000'000'000;
+    double now = 0, at = 0, turned = 0;
+    const auto run = [&](int chunks, double shake, double speed, double turn = 0, double error = 0, State state = State::Following)
+    {
+        double seconds = 0;
+        for (int i = 0; i < chunks; i++, now += 0.1)
+        {
+            Chunk c = quiet(t, 0);
+            Step step;
+            step.state = state, step.placed = state != State::Lost;
+            for (Motion& m : c.motion)
+            {
+                m.force[0] = static_cast<float>(shake * std::sin(t * 1e-9 * 12));
+                m.gyro[1] = static_cast<float>((error + turn) * M_PI / 180);
+                t += 5'000'000;
+            }
+            turned += turn * M_PI / 180 * 0.1;
+            Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+            pose.linear() = Eigen::AngleAxisd(turned, Eigen::Vector3d::UnitY()).toRotationMatrix();
+            pose.translation().x() = at += speed * 0.1;
+            step.poses = { pose };
+            seconds = rest.add(c, step, now + 0.1);
+        }
+        return seconds;
+    };
+    CHECK(run(5, 0, 0) == 0); // too early to say
+    CHECK(std::abs(run(45, 0, 0) - 5) < 0.15);
+    CHECK(run(20, 0.2, 0.7) == 0);
+    const double again = run(20, 0, 0);
+    CHECK(again > 0.8 && again < 2.1); // counted anew
+    CHECK(run(30, 0, 0.1) == 0); // glides without any shaking
+    run(20, 0, 0);
+    CHECK(run(30, 0, 0, 10) == 0); // turns evenly
+    CHECK(run(40, 0, 0, 0, 12) > 2); // only the gyroscope's error
+    CHECK(run(1, 0, 0, 0, 0, State::Lost) == 0);
+    now += 5; // nothing is known about the time between
+    CHECK(run(5, 0, 0) == 0);
+}
+
 void two_methods()
 {
     Methods m{ Settings() };
@@ -432,6 +476,7 @@ void scanner_messages()
     live.add(m.data(), m.size(), 0); // twice
     CHECK(nlohmann::json::parse(live.numbers())["chunks"] == 1);
     CHECK(nlohmann::json::parse(live.numbers())["placed"] == 0);
+    CHECK(nlohmann::json::parse(live.numbers())["rest_s"] == 0);
     const uint32_t gone[] = { 0x31474C4D, 12, 0, 11, 40 }; // "MLG1"
     live.add(reinterpret_cast<const uint8_t*>(gone), sizeof gone, 0);
     c = quiet(4'100'000'000, 41);
@@ -587,6 +632,7 @@ int main()
     losing();
     poor_view();
     tilting();
+    resting();
     two_methods();
     scanner_messages();
     gyro_error();

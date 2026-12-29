@@ -123,6 +123,9 @@ object Odometry {
     update()
   }
 
+  /** The screen from which a recording is started is open: whether the scanner is still can only be told while calculating. */
+  fun beforeStart(open: Boolean) = want("start", open && settings.optJSONObject("rest")?.optBoolean("hints") == true)
+
   private fun update() {
     ending?.interrupt()
     ending = null
@@ -253,6 +256,7 @@ object Odometry {
 
   fun state(): String = JSONObject().put("available", Native.available).put("where", settings.optString("where", "scanner"))
     .put("state", state).put("numbers", JSONObject(numbers)).put("mapSince", mapSince).put("dropped", dropped)
+    .put("recording_s", recordings.at(SystemClock.elapsedRealtime())?.second ?: JSONObject.NULL)
     .put("open", synchronized(open) { JSONArray(open.values.toList()) }).toString()
 
   /** @param at time of the phone, as uptime, at which it was measured  @param goesOn see [Teller.tell] */

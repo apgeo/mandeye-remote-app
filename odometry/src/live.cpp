@@ -6,7 +6,7 @@
 
 namespace live
 {
-Live::Live(const Settings& s) : settings_(s), odometry_(s), automatic_(s), checks_(s)
+Live::Live(const Settings& s) : settings_(s), odometry_(s), automatic_(s), checks_(s), rest_(s)
 {
     write("MPX1\0\0\0\0", 8);
 }
@@ -53,6 +53,7 @@ void Live::calculate(const Chunk& chunk, double waiting)
     const double length = (chunk.motion.back().t - chunk.motion.front().t) * 1e-9 * chunk.motion.size() / std::max<size_t>(1, chunk.motion.size() - 1);
     now_ += length;
     last_t_ = chunk.motion.back().t;
+    resting_ = rest_.add(chunk, step_, now_);
     if (step_.state == State::Lost)
         breaks_++;
 
@@ -162,11 +163,13 @@ std::string Live::take_events()
 
 std::string Live::numbers() const
 {
+    const auto tilt = checks_.values().find("tilt");
     return nlohmann::json{ { "preset", automatic_.preset() }, { "reason", automatic_.reason() }, { "chunks", chunks_ }, { "load", load_ },
                            { "waiting_s", waiting_ }, { "ms", step_.wall_ms }, { "matched", step_.matched }, { "off_wall_m", step_.off_wall },
                            { "hold", step_.hold }, { "repetitions", step_.repetitions }, { "speed_mps", step_.speed }, { "turn_dps", step_.turn },
                            { "map_cells", step_.map_cells }, { "placed", step_.placed ? 1 : 0 }, { "wide", step_.wide ? 1 : 0 },
-                           { "breaks", breaks_ }, { "walked_m", walked_ } }
+                           { "breaks", breaks_ }, { "walked_m", walked_ }, { "rest_s", resting_ },
+                           { "tilt_deg", tilt == checks_.values().end() ? -1 : tilt->second } }
         .dump();
 }
 } // namespace live

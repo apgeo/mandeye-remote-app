@@ -135,6 +135,7 @@ object Values {
   fun calculation(settings: JSONObject): String {
     val o = JSONObject(settings.toString())
     for (name in listOf("trial", "stream")) o.remove(name) // read when they are needed
+    o.optJSONObject("rest")?.let { rest -> for (name in listOf("enough_s", "again_s", "hints")) rest.remove(name) } // for the app
     val checks = o.getJSONObject("checks")
     checks.remove("stopped") // see [Stopped]
     for (kind in checks.keys()) for (name in WAYS + "on") checks.getJSONObject(kind).remove(name)

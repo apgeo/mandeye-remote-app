@@ -42,7 +42,7 @@ target_compile_options(hdmapping_core PRIVATE -w) # not our code
 target_link_libraries(hdmapping_core PUBLIC TBB::tbb Threads::Threads)
 
 add_library(mandeye_odometry STATIC
-  src/automatic.cpp src/cave.cpp src/checks.cpp src/chunk.cpp src/chunker.cpp src/live.cpp src/odometry.cpp src/settings.cpp src/trial.cpp)
+  src/automatic.cpp src/cave.cpp src/checks.cpp src/chunk.cpp src/chunker.cpp src/live.cpp src/odometry.cpp src/rest.cpp src/settings.cpp src/trial.cpp)
 target_include_directories(mandeye_odometry PUBLIC src)
 target_compile_options(mandeye_odometry PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_libraries(mandeye_odometry PUBLIC hdmapping_core)

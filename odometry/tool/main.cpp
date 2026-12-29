@@ -122,14 +122,14 @@ public:
         const Step& s = live.last();
         if (!begun_)
         {
-            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed,wide";
+            file_ << "t,state,ms,repetitions,settled,out_of_time,used,matched,off_wall,hold,speed,wide,rest";
             for (const auto& [kind, v] : live.checks().values())
                 file_ << ",check_" << kind;
             file_ << "\n";
             begun_ = true;
         }
         file_ << t << ',' << (s.state == State::Lost ? 2 : s.placed) << ',' << s.wall_ms << ',' << s.repetitions << ',' << s.settled << ',' << s.out_of_time << ','
-              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed << ',' << s.wide;
+              << s.used << ',' << s.matched << ',' << s.off_wall << ',' << s.hold << ',' << s.speed << ',' << s.wide << ',' << live.resting();
         for (const auto& [kind, v] : live.checks().values())
             file_ << ',' << v;
         file_ << "\n";
