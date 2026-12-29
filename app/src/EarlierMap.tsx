@@ -25,6 +25,7 @@ export function EarlierMap() {
   const o = odometry();
   if (!o || !state || !o.settings().all.loops.on) return null;
   const maps = open || state.earlier ? o.maps() : [];
+  const late = (state.numbers.waiting_s ?? 0) > 3;
   const chosen = maps.find((m) => m.survey === state.earlier);
   const title = (m: { name: string | null; time: string; metres: number }) => `${m.name ?? new Date(m.time).toLocaleString()}, ${Math.round(m.metres)} m`;
   const unread = !!state.earlier && state.earlier_unread;
@@ -42,7 +43,8 @@ export function EarlierMap() {
   return (
     <View style={v.all}>
       <Button testID="earlier" label={open ? 'Begin a new map' : 'Go on in an earlier map (on trial)'} onPress={() => setOpen(!open)} />
-      {open && !maps.length && <Text style={v.text}>There is none yet. The phone keeps the map of each recording that it has calculated itself.</Text>}
+      {open && late && <Text testID="earlier-late" style={v.text}>The phone is still calculating the last recording. Its map appears here when that is done.</Text>}
+      {open && !maps.length && !late && <Text style={v.text}>There is none yet. The phone keeps the map of each recording that it has calculated itself.</Text>}
       {open && !!maps.length && <Text style={v.text}>This is on trial. The phone may not recognise the old place, or in rare cases take another one for it. The recording is the same in every case.</Text>}
       {open && maps.map((m) => <Button key={m.survey} testID={`earlier-${m.survey}`} tone="active" label={title(m)} onPress={() => o.continueMap(m.survey)} />)}
     </View>

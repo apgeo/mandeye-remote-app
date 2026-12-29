@@ -250,13 +250,12 @@ def laps(s):
     tap("tab-Scanner")
     tap("Stop")
     wait("Ready", 60)
-    time.sleep(6)  # the map is kept when all of the data is calculated
     tap("earlier")
-    time.sleep(1)
-    if not any(n[3].startswith("earlier-") for n in screen()):
-        swipe()  # the list opens below what is on the screen
+    swipe()  # the list opens below what is on the screen
+    kept, until = [], time.time() + 120
+    while not kept and time.time() < until:  # the map is kept when all of the data is calculated, and this phone may be far behind
         time.sleep(1)
-    kept = [n[3] for n in screen() if n[3].startswith("earlier-")]
+        kept = [n[3] for n in screen() if n[3].startswith("earlier-") and n[3] != "earlier-late"]
     assert len(kept) == 1, kept
     tap(kept[0])
     wait("goes on in the map of", 5)
