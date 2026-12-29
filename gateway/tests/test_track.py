@@ -163,12 +163,14 @@ class Trajectory(unittest.TestCase):
         far = b"MPM2" + struct.pack("<I3i", 812, 40000, 0, 0) + np.arange(400, dtype="<i2").tobytes()
         code = f"import sys,time;w=sys.stdout.buffer.write;w({near!r}+{far!r}+b'MPS1'+bytes([4,0,0,0,1,0,0,0])+{near!r});sys.stdout.flush();time.sleep(9)"
 
-        def kinds(queue):
+        def kinds(queue, told=None):
             out = []
             while not queue.empty():
                 data = queue.get_nowait()
                 while data:
                     size = 8 + struct.unpack_from("<I", data, 4)[0]
+                    if told is not None and data[:4] == b"MPX2":
+                        told.append(struct.unpack_from("<I", data, 12)[0])
                     out.append((data[:4].decode(), size))
                     data = data[size:]
             return out
@@ -184,13 +186,18 @@ class Trajectory(unittest.TestCase):
                 await asyncio.sleep(0.02)
             await m.add(late, False, True)
             self.assertEqual(kinds(old), [("MPX1", 8), ("MPM1", 808), ("MPM1", 808)])
-            self.assertEqual(kinds(new), [("MPX2", 12), ("MPM1", 808), ("MPM2", 820), ("MPS1", 12), ("MPM1", 808)])
-            got = kinds(late)
+            self.assertEqual(kinds(new), [("MPX2", 16), ("MPM1", 808), ("MPM2", 820), ("MPS1", 12), ("MPM1", 808)])
+            told = []
+            got = kinds(late, told)
             self.assertEqual([k for k, _ in got], ["MPX2", "MPS1", "MPM1", "MPM2", "MPM1"])
-            self.assertLess(got[2][1], 700)  # about half of the first ones are gone
+            self.assertEqual(got[2][1], 808)  # the newest first
+            self.assertLess(got[4][1], 700)  # about half of the first ones are gone
+            self.assertEqual(told, [(got[2][1] + got[3][1] + got[4][1] - 8 - 20 - 8) // 8])
             self.assertEqual(m.number, number)
             await m.add(asyncio.Queue(), True, True)
             self.assertNotEqual(m.number, number)
+            self.assertEqual(kinds(late)[0], ("MPX2", 16))  # the others hear of it too
+            self.assertNotIn("MPX2", [k for k, _ in kinds(old)])
             await m.end()
 
         asyncio.run(asyncio.wait_for(main(), 20))

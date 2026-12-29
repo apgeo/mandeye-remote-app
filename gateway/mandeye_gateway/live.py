@@ -12,8 +12,9 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
 
 GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
 calculation starts with the first request, survives lost links, and ends KEEP_S after the last one. ?new=1 begins again.
-With ?large=1 it begins with  4s "MPX2"  I 4  I number of the map  instead of "MPX1", so that a phone that comes back knows
-whether it is still the same map, and it can have the messages "MPM2" and "MPS1". Older apps know neither.
+With ?large=1 it begins with  4s "MPX2"  I 8  I number of the map  I points so far  instead of "MPX1", so that a phone that comes
+back knows whether it is still the same map, and how much of it is still to come: the newest points come first. And it can have
+the messages "MPM2" and "MPS1". Older apps know none of these.
 
 GET /v1/chunks sends points and motion data without gaps, for a phone that calculates the way itself: see chunks.py.
 
@@ -228,10 +229,18 @@ class Map:
             if self.task is None or self.task.done():
                 self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
                 self.number = random.getrandbits(32)
+                for other, large_too in self.watchers.items():
+                    if large_too:
+                        other.put_nowait(b"MPX2" + struct.pack("<III", 8, self.number, 0))
                 self.child = await asyncio.create_subprocess_exec(*self.command, str(self.most), stdout=asyncio.subprocess.PIPE, limit=1 << 20)
                 self.task = asyncio.create_task(self.read(self.child))
-        begin = b"MPX2" + struct.pack("<II", 4, self.number) + self.step if large else b"MPX1" + bytes(4)
-        points = self.points if large else [m for m in self.points if m[:4] == b"MPM1"]
+        if large:
+            points = self.points[::-1]  # around the scanner first
+            count = sum(len(m) - (8 if m[:4] == b"MPM1" else 20) for m in points) // 8
+            begin = b"MPX2" + struct.pack("<III", 8, self.number, count) + self.step
+        else:
+            points = [m for m in self.points if m[:4] == b"MPM1"]
+            begin = b"MPX1" + bytes(4)
         queue.put_nowait(b"".join((begin, *self.path, *points, self.pose)))  # in one piece, however long the way was
         self.watchers[queue] = large
 

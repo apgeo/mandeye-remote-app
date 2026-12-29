@@ -52,13 +52,23 @@ export function follow(source: Source, sink: Sink, tell: (info: LiveInfo) => voi
     const reader = mapReader();
     let told = 0;
     let status = -1;
+    let [all, got] = [0, 0]; // points of the map so far
+    let pose: MapMessage & { kind: 'pose' } | null = null;
+    let complete = true;
     return (piece: Uint8Array) => {
       for (const m of reader.push(piece)) {
         sink.map(m);
-        if (m.kind !== 'pose' || (m.status === status && Date.now() - told < TELL_MS)) continue;
+        if (m.kind === 'new') [all, got, pose] = [m.points ?? 0, 0, null];
+        if (m.kind === 'points') got += m.count;
+        if (m.kind === 'pose') pose = m;
+        const loading = got < all;
+        if (!pose || (m.kind !== 'pose' && !loading)) continue;
+        if (pose.status === status && Date.now() - told < TELL_MS && complete === !loading) continue;
+        complete = !loading;
         told = Date.now();
-        status = m.status;
-        say({ state: 'live', tracking: m.status, breaks: m.breaks, walked: m.walked, map: sink.mapNumber, place: [m.pose[12], m.pose[13], m.pose[14]] });
+        status = pose.status;
+        say({ state: 'live', tracking: pose.status, breaks: pose.breaks, walked: pose.walked, map: sink.mapNumber, place: [pose.pose[12], pose.pose[13], pose.pose[14]],
+          ...(loading && { loading: got / all }) });
       }
     };
   }

@@ -129,6 +129,16 @@ test('stream: live, silent, ended, refused, new map only once, closed at once', 
   a.end();
   await until('closed', () => !open.size);
 
+  // a map that is already long: the way first, then the points, and it says how much of it is there
+  const pose8 = pose(1, 0, [1, 2, 3], [0, 0, 0, 1], 9.5);
+  const two = message('MPM1', Buffer.alloc(16));
+  answer = (r) => { r.write(Buffer.concat([message('MPX2', Buffer.from([1, 0, 0, 0, 4, 0, 0, 0])), pose8, two])); setTimeout(() => r.write(Buffer.concat([two, pose8])), 700); };
+  const l = run(true);
+  await until('all of the map', () => l.told.some((i) => i.state === 'live' && i.loading === undefined));
+  assert.deepEqual(l.told.map((i) => [i.state, i.loading]), [['connecting', undefined], ['live', 0], ['live', undefined]]);
+  l.end();
+  await until('closed', () => !open.size);
+
   // the live view: told about twice a second, then the lidar falls silent
   let pictures: NodeJS.Timeout;
   const other = Buffer.from(LIVE);
@@ -167,11 +177,11 @@ test('messages of large maps: number, points far from the origin, thinning', () 
   const far = Buffer.alloc(12 + 8);
   [40000, -20000, 0].forEach((v, i) => far.writeInt32LE(v, 4 * i));
   far.writeInt16LE(-7, 12);
-  const four = Buffer.from([1, 0, 0, 128]);
-  const data = Buffer.concat([message('MPX2', four), message('MPM2', far), message('MPS1', Buffer.from([2, 0, 0, 0]))]);
+  const eight = Buffer.from([1, 0, 0, 128, 7, 0, 0, 0]);
+  const data = Buffer.concat([message('MPX2', eight), message('MPM2', far), message('MPS1', Buffer.from([2, 0, 0, 0]))]);
   for (let size = 1; size <= data.length; size++) {
     const [begin, points, thin] = inPieces<MapMessage>(mapReader(), data, size) as [MapMessage & { kind: 'new' }, MapMessage & { kind: 'points' }, MapMessage & { kind: 'thin' }];
-    assert.deepEqual([begin.map, points.count, points.place, thin.step], [0x80000001, 1, [40000, -20000, 0], 2]);
+    assert.deepEqual([begin.map, begin.points, points.count, points.place, thin.step], [0x80000001, 7, 1, [40000, -20000, 0], 2]);
     assert.equal(new Int16Array(points.points.buffer, points.points.byteOffset)[0], -7);
   }
   for (const bad of [message('MPX2'), message('MPS1', Buffer.alloc(8)), message('MPM2', Buffer.alloc(8)), message('MPM2', Buffer.alloc(16))]) assert.throws(() => [...mapReader().push(bad)], /Wrong size/);

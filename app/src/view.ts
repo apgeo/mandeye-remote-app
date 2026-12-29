@@ -108,6 +108,7 @@ export type LiveInfo = {
   tracking: 0 | 1 | 2 | 3; breaks: number; walked: number;
   map?: number; // which map it is, if the scanner tells: places of another one mean nothing here
   place?: number[]; // of the scanner in the map, in m
+  loading?: number; // share of the map so far that has arrived; absent when it is complete
 };
 
 export function liveHint(info: LiveInfo, online: boolean): string {
@@ -125,6 +126,7 @@ export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: 
     return { text, tone: 'quiet' };
   }
   const broken = info.breaks ? ` Broken ${info.breaks === 1 ? 'once' : `${info.breaks} times`}: the parts may not fit together.` : '';
+  if (info.loading !== undefined) return { text: `Loading the map: ${Math.floor(info.loading * 100)} %.`, tone: 'quiet' };
   if (info.tracking === 3) return { text: `Tracking lost. The recording is not affected.${broken}`, tone: 'bad' };
   if (info.tracking === 2) return { text: 'Poor view. Walk slowly, keep walls in sight.', tone: 'warning' };
   if (info.tracking === 0) return { text: 'Waiting for the lidar. Hold the scanner still for a moment.', tone: 'quiet' };

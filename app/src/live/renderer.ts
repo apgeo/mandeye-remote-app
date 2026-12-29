@@ -208,6 +208,7 @@ export class Renderer {
   addMap(m: MapMessage) {
     if (m.kind === 'new') {
       this.forget();
+      if (m.map === undefined || m.map !== this.mapNumber) this.follow(); // the place in the middle was one of another map
       this.mapNumber = m.map ?? this.mapNumber;
     } else if (m.kind === 'points') this.tiles.add(m.points, m.place);
     else if (m.kind === 'thin') this.tiles.thin(m.step);
@@ -481,7 +482,7 @@ export class Renderer {
       for (const [i, { tile, take }] of chosen.entries()) {
         gl.bindVertexArray(arrays[i]);
         gl.uniform3f(t.points.at('corner'), tile.corner[0], tile.corner[1], tile.corner[2]);
-        gl.uniform1f(t.points.at('larger'), Math.min(2, Math.sqrt(tile.count / take))); // so that the walls stay closed
+        gl.uniform1f(t.points.at('larger'), Math.min(2, Math.sqrt(tile.count * 2 ** this.tiles.step / take))); // so that the walls stay closed
         const old = Math.round(take * tile.sorted / tile.count);
         if (old) gl.drawArrays(gl.POINTS, 0, old);
         if (take > old) gl.drawArrays(gl.POINTS, tile.sorted, take - old);
