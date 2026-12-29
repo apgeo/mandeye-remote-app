@@ -6,6 +6,7 @@
 #   DATA=dir         recording folder                   DISK_MB=n   memory disk of n MB instead, for full-disk trials
 #   REPLAY=file      play a file from make_replay.py instead of random points
 #   LIVE_PORT=8081   with GATEWAY_PORT: also run the live view process, on 127.0.0.1:LIVE_PORT
+#   COPY_MB_PER_S=1.0   slow copying, to try what happens in between
 #   NAME, TOKEN, TSAN=1 (for a tsan build)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -17,7 +18,7 @@ if [ -n "$DISK_MB" ]; then set -- "$@" --tmpfs "/data:rw,size=${DISK_MB}m,uid=$(
 else mkdir -p "$data"; set -- "$@" -v "$data:/data"; fi
 if [ -n "$CTL" ]; then set -- "$@" -v "$(cd "$CTL" && pwd):/ctl:ro"; fi
 if [ -n "$TSAN" ]; then set -- "$@" --security-opt seccomp=unconfined -e "CONTROLLER_PREFIX=setarch -R" -e TSAN_OPTIONS=halt_on_error=0; fi
-if [ -n "$GATEWAY_PORT" ]; then set -- "$@" -p "127.0.0.1:$GATEWAY_PORT:8080" -v "$here/../gateway:/gateway:ro" -e GATEWAY=1 -e "TOKEN=${TOKEN:-simulated-scanner}"; fi
+if [ -n "$GATEWAY_PORT" ]; then set -- "$@" -p "127.0.0.1:$GATEWAY_PORT:8080" -v "$here/../gateway:/gateway:ro" -e GATEWAY=1 -e "TOKEN=${TOKEN:-simulated-scanner}" -e "COPY_MB_PER_S=${COPY_MB_PER_S:-0.0}"; fi
 if [ -n "$REPLAY" ]; then set -- "$@" -v "$(realpath "$REPLAY"):/replay:ro" -e REPLAY=1; fi
 if [ -n "$LIVE_PORT" ]; then set -- "$@" -p "127.0.0.1:$LIVE_PORT:8081"; fi
 docker "$@" "${IMAGE:-mandeye-scanner:bookworm}" >/dev/null

@@ -151,6 +151,28 @@ def main_functions(b, s):
     return f"{len(s.files())} files"
 
 
+def switch_off(b, s):
+    """Asks before, never says that the power may be cut while the scanner still answers, and says it afterwards."""
+    b.open()
+    b.see("Safe to switch off", 15, "safe")
+    b.tap("off")
+    b.see("somebody must switch it on by hand", 5)
+    b.page.get_by_role("button", name="Leave it on").click()
+    b.tap("start")
+    b.see("Recording", 10, "state")
+    assert not b.id("off").count(), "can be switched off during a recording"
+    b.tap("stop")
+    b.see("Ready", 15, "state")
+    b.tap("off")
+    b.tap("off-yes")
+    b.see("Do not cut the power yet", 15, "hint")
+    b.shot("off-waiting")
+    b.see("Switched off", 25, "state")
+    b.see("You can cut the power", 2, "hint")
+    b.shot("off")
+    assert subprocess.run(["docker", "ps", "-q", "-f", f"name={s.name}"], capture_output=True, text=True).stdout == "", "the scanner still runs"
+
+
 def survey_steps(b, s):
     """Checks, name, marks (also without a link and from the map), picture, summary, details and the notes on the stick."""
     b.open()
@@ -506,7 +528,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, switch_off, link_loss, map_view, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):
@@ -521,6 +543,8 @@ def one(name, ctl):
             except Exception:
                 b.shot(f"failed-{name}")
                 print(name, "screen:", b.page.locator("body").inner_text(timeout=3000)[:500].replace("\n", " | "), "errors:", b.errors[:5], file=sys.stderr)
+                log = subprocess.run(["docker", "logs", "--tail", "15", s.name], capture_output=True, text=True)
+                print(log.stdout[-1500:], log.stderr[-1500:], file=sys.stderr)
                 raise
             finally:
                 b.browser.close()
