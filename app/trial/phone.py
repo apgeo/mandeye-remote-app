@@ -253,7 +253,7 @@ def laps(s):
     kept = [n[3] for n in screen() if n[3].startswith("earlier-")]
     assert len(kept) == 1, kept
     tap(kept[0])
-    wait("Goes on in the map of", 5)
+    wait("goes on in the map of", 5)
     shot("laps-earlier")
     tap("Start")
     wait("Stop", 10)

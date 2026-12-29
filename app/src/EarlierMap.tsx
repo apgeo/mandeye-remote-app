@@ -4,15 +4,15 @@ import { odometry } from './odometry'; // without extension: odometry.web.ts tak
 import type { OdometryState } from './odometryTypes.ts';
 import { Button, s } from './ui.tsx';
 
+const look = (): OdometryState | null => {
+  const now = odometry()?.state() ?? null;
+  return now?.available && now.where !== 'scanner' ? now : null;
+};
+
 function useCalculation(): OdometryState | null {
-  const [state, setState] = useState<OdometryState | null>(null);
+  const [state, setState] = useState(look); // known at once, so that nothing appears a moment later
   useEffect(() => {
-    const look = () => {
-      const now = odometry()?.state() ?? null;
-      setState(now?.available && now.where !== 'scanner' ? now : null);
-    };
-    look();
-    const timer = setInterval(look, 1000);
+    const timer = setInterval(() => setState(look()), 1000);
     return () => clearInterval(timer);
   }, []);
   return state;
