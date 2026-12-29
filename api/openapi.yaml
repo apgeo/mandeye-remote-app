@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -132,6 +132,52 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /v1/surveys/{id}/files:
+    get:
+      operationId: listFiles
+      summary: Everything on the stick that belongs to a survey, to copy it
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/surveys/{id}/files/{path}:
+    get:
+      operationId: getFile
+      summary: 'One file of the list. Goes on from the middle with a header such as `Range: bytes=1000-`'
+      description: |
+        Not while something is being recorded (409). If a recording starts meanwhile, the connection is cut, and the rest can be asked for later.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: path, in: path, required: true, description: 'As in the list, with the slash', schema: { type: string } }
+      responses:
+        '200': { description: The file }
+        '206': { description: The rest of the file }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '416': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/power/off:
+    post:
+      operationId: powerOff
+      summary: Write everything to the stick, then switch the computer off. Rejected while something is being recorded or saved
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                anyway: { type: boolean, description: 'Also when files are being copied, or when it is not known whether everything is saved' }
+      responses:
+        '200': { $ref: '#/components/responses/CommandResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /v1/surveys/{id}/marks/{mark}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -342,6 +388,10 @@ components:
           type: array
           description: Fixes found in the controller
           items: { type: string, enum: [status-locking, save-errors, command-result, stop-holds] }
+        can:
+          type: array
+          description: What this gateway offers beyond the recording. Missing in older ones
+          items: { type: string, enum: [copy, power-off] }
     CommandResult:
       type: object
       required: [result, state, reason, message]
@@ -350,8 +400,21 @@ components:
         state: { $ref: '#/components/schemas/State' }
         reason:
           type: [string, 'null']
-          enum: [not_idle, not_recording, starting, lidar_error, storage_error, offline, no_reaction, null]
+          enum: [not_idle, not_recording, starting, lidar_error, storage_error, offline, no_reaction, not_possible, copying, not_saved, switching_off, null]
         message: { type: [string, 'null'] }
+    FileList:
+      type: object
+      required: [bytes, files]
+      properties:
+        bytes: { type: integer }
+        files:
+          type: array
+          items:
+            type: object
+            required: [path, bytes]
+            properties:
+              path: { type: string, description: Folder and name }
+              bytes: { type: integer }
     Segment:
       type: object
       required: [folder, first, last]

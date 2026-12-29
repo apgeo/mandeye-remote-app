@@ -1,0 +1,8 @@
+[Unit]
+Description=MANDEYE switched off from the app: waits for the request
+
+[Path]
+PathExists=/run/mandeye-gateway/power-off
+
+[Install]
+WantedBy=multi-user.target

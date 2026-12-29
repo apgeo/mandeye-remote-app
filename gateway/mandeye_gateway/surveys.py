@@ -368,7 +368,8 @@ class Tracker:
             if s["folder"] not in cache:
                 cache[s["folder"]] = _sizes(os.path.join(self.store.root, s["folder"]))
             found = 0
-            for n, (is_laz, length) in cache[s["folder"]]:
+            for n, name, length in cache[s["folder"]]:
+                is_laz = name.endswith(".laz")
                 if n >= s["first"] and (s["last"] is None and survey["active"] or s["last"] is not None and n <= s["last"]):
                     found += is_laz
                     empty += is_laz and not length
@@ -377,6 +378,23 @@ class Tracker:
             if s["last"] is not None:
                 missing += max(0, s["last"] - s["first"] + 1 - found)
         return {**survey, "files": files, "bytes": size, "empty_files": empty, "missing_files": missing}
+
+    def files(self, survey_id):
+        """@return {path below the root: bytes} of everything that belongs to a survey; None if there is no such survey"""
+        survey = next((s for s in self.store.surveys + self._unlisted() if s["id"] == survey_id), None)
+        if survey is None:
+            return None
+        found = {}
+        for s in survey["segments"]:
+            if s["last"] is not None:
+                found.update({f"{s['folder']}/{name}": length for n, name, length in sorted(_sizes(os.path.join(self.store.root, s["folder"])))
+                              if s["first"] <= n <= s["last"]})
+        for path in survey["notes_files"]:
+            try:
+                found[path] = os.stat(os.path.join(self.store.root, path)).st_size
+            except OSError:
+                pass
+        return found
 
     def list(self, writable):
         cache = {}
@@ -391,6 +409,7 @@ def _parse(text):
 
 
 def _sizes(folder):
+    """@return [(number, name, bytes)] of all files with a number, points and others"""
     out = []
     try:
         with os.scandir(folder) as entries:
@@ -398,7 +417,7 @@ def _sizes(folder):
                 m = re.match(r"^\D+(\d+)\.\w+$", e.name)
                 if m:
                     try:
-                        out.append((int(m.group(1)), (e.name.endswith(".laz"), e.stat().st_size)))
+                        out.append((int(m.group(1)), e.name, e.stat().st_size))
                     except OSError:
                         pass
     except OSError:

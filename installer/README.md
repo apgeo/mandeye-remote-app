@@ -19,6 +19,7 @@ make a backup of the scanner first.
 | `... --keep-wifi` | Leave the existing access point as it is; the gateway listens there, `--country` is not needed |
 | `... --ssh-on-wifi` | Allow SSH over the new access point. Useful when WiFi is the only way to reach the scanner |
 | `... --no-wifi` | No access point |
+| `sudo mandeye-remote poweroff off` | The app may no longer switch the scanner off; `on` allows it again |
 | `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
 
 What it changes:
@@ -30,6 +31,8 @@ What it changes:
 - **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller.
 - **Live view and map:** a second service from the same folder, which receives copies of the lidar's network packets. It works only while
   a phone shows the view, and for the map until two hours after that, with at most 60 % of one processor core. `mandeye-remote live off` switches it off for good.
+- **Switching off from the app:** a small service of its own, `mandeye-poweroff`, that can do nothing else. The gateway has no rights for it and
+  only asks, after everything is written to the stick and never while something is being recorded.
 - **WiFi:** `hostapd` and `dnsmasq` with their own settings, for the USB adapter only: 5 GHz, WPA2, a random password,
   addresses 10.55.0.x. NetworkManager is told to leave the adapter alone. If 5 GHz does not start, 2.4 GHz is used. It starts whenever
   the adapter is plugged in.

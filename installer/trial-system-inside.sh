@@ -111,6 +111,16 @@ kept_works)
   phone_joins TEST-AP 'old pass&word=1' || fail "phone cannot join"
   gateway || fail "gateway does not answer"; reach 192.168.4.1 22 || fail "SSH closed"
   ok "gateway and SSH answer over the old access point";;
+app_switches_off)
+  ask() { phone curl -s -m 20 -X POST -H "X-Mandeye-Token: $(part token)" -d "$1" "$(part url)/v1/power/off"; }
+  # the stand-in is no controller, so nobody knows whether something is being recorded
+  ask '{}' | grep -q '"reason": "offline"' || fail "switched off without knowing the state"
+  mandeye-remote poweroff off; ask '{"anyway": true}' | grep -q '"reason": "no_reaction"' || fail "not refused after poweroff off"
+  sh $setup --interface wlan0 --country RO > /tmp/out 2>&1 || { tail /tmp/out; fail "another installation"; }
+  ! systemctl is-active --quiet mandeye-poweroff.path || fail "another installation allowed it again"
+  mandeye-remote poweroff on; gateway || fail "gateway does not answer"
+  ask '{"anyway": true}' | grep -q '"result": "accepted"' || fail "not switched off"
+  ok "refused while the state is not known, then accepted";;
 uninstall) mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }; sed 's/^/    /' /tmp/un;;
 same)
   sums > /root/after; ! diff /root/before /root/after | grep '^<' || fail "changed or removed something that was there before"

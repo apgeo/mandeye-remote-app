@@ -8,6 +8,8 @@ StartLimitIntervalSec=0
 User=@USER@
 # for vcgencmd (power supply state)
 SupplementaryGroups=video
+# here it asks mandeye-poweroff to switch the scanner off
+RuntimeDirectory=mandeye-gateway
 Environment=PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m mandeye_gateway
 Restart=always

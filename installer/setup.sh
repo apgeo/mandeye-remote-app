@@ -141,6 +141,8 @@ sed -i "s/^listen_address = .*/listen_address = \"$address\"/" /etc/mandeye-gate
 chown "root:$(id -gn "$user")" /etc/mandeye-gateway.toml
 chmod 640 /etc/mandeye-gateway.toml
 for s in mandeye-gateway mandeye-live; do sed "s/@USER@/$user/" "$here/files/$s.service" > /etc/systemd/system/$s.service; done
+[ -f /etc/systemd/system/mandeye-poweroff.path ] || new_poweroff=1  # switched off by the owner of the scanner: stays off
+cp "$here/files/mandeye-poweroff.path" "$here/files/mandeye-poweroff.service" /etc/systemd/system/
 install -m 755 "$here/files/mandeye-remote" /usr/local/sbin/mandeye-remote
 cp "$here/files/qr.py" /opt/mandeye-gateway/qr.py
 
@@ -194,6 +196,7 @@ fi
 systemctl daemon-reload
 [ -z "$replace" ] || systemctl restart --no-block mandeye_controller.service
 systemctl enable mandeye-gateway.service mandeye-live.service
+[ -z "${new_poweroff:-}" ] || systemctl enable --now mandeye-poweroff.path
 systemctl restart mandeye-gateway.service mandeye-live.service
 if [ -z "$own_wifi" ]; then
   say "Done. Scan this code with the app:"
