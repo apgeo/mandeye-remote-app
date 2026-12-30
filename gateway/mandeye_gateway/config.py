@@ -18,6 +18,7 @@ class Limits:
     hot_c: float = 80.0
     controller_silent_s: float = 5.0
     lidar_link_s: float = 20.0
+    lidar_link_losses: int = 3
     lidar_start_s: float = 180.0
     notice_s: float = 300.0
     default_mb_per_s: float = 0.5

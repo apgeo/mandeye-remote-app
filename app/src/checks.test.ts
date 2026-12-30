@@ -34,6 +34,20 @@ test('critical alerts, and only those, are shown on the other tabs', () => {
   assert.equal(criticalLine('online', null), null);
 });
 
+test('a weak battery is named, also after the link was lost', () => {
+  const alerts = (...codes: Alert['code'][]) => ({ health: 'critical' as const, alerts: codes.map((code): Alert => ({ code, severity: 'critical', message: '', since_s: 1, lidar: null })) });
+  for (const state of ['starting', 'idle', 'lidar_error', 'offline'] as State[]) {
+    const v = mainView('online', status(state, alerts('lidar_no_power')));
+    assert.deepEqual([v.title, v.tone, v.hint], ['Lidar without power', 'bad', 'Charge or change the battery.']);
+    assert.equal(v.can.start, state === 'idle');
+  }
+  assert.equal(mainView('online', status('lidar_error', alerts('lidar_lost', 'under_voltage'))).title, 'Battery too low');
+  assert.equal(mainView('online', status('lidar_error', alerts('lidar_lost'))).title, 'Lidar error');
+  assert.equal(mainView('online', status('recording', alerts('lidar_no_power'))).title, 'Recording');
+  assert.match(mainView('lost', status('starting', alerts('lidar_no_power'))).hint!, /battery was low/);
+  assert.doesNotMatch(mainView('lost', status('idle')).hint!, /battery/);
+});
+
 test('buttons fit every state', () => {
   for (const state of states) {
     const v = mainView('online', status(state));

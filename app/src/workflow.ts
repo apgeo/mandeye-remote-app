@@ -54,12 +54,12 @@ export function checklist(status: Status, w: Workflow, phoneMs: number): Check[]
     alert(lost) || lidars.some((l) => l[key] === false) ? 'bad' : lidars.length && lidars.every((l) => l[key]) ? 'ok' : 'unknown';
   const say = (s: Check['state'], ok: string, bad: string) => (s === 'ok' ? ok : s === 'unknown' ? 'not known' : bad);
 
-  const points = state === 'lidar_error' || alert('lidar_not_found') ? 'bad' : flow('points_ok', 'lidar_lost');
+  const points = state === 'lidar_error' || alert('lidar_not_found') || alert('lidar_no_power') ? 'bad' : flow('points_ok', 'lidar_lost');
   const motion = flow('imu_ok', 'imu_lost');
   const left = storage.minutes_left;
   const disk: Check['state'] = storage.writable === false || alert('storage_missing') || alert('storage_very_low') ? 'bad'
     : storage.writable == null || left == null ? 'unknown' : left < w.minMinutes || alert('storage_low') ? 'look' : 'ok';
-  const power: Check['state'] = system.under_voltage || system.throttled ? 'look' : system.under_voltage == null ? 'unknown' : 'ok';
+  const power: Check['state'] = alert('lidar_no_power') ? 'bad' : system.under_voltage || system.throttled ? 'look' : system.under_voltage == null ? 'unknown' : 'ok';
   const heat: Check['state'] = alert('hot') ? 'look' : system.cpu_temp_c == null ? 'unknown' : 'ok';
   const off = system.time ? (Date.parse(system.time) - phoneMs) / 1000 : NaN;
   const clock: Check['state'] = Number.isNaN(off) ? 'unknown' : Math.abs(off) > w.maxClockS ? 'look' : 'ok';
@@ -67,11 +67,11 @@ export function checklist(status: Status, w: Workflow, phoneMs: number): Check[]
   return [
     { id: 'program', name: 'Recording program', state: program,
       text: state === 'offline' ? 'does not answer' : state === 'starting' ? 'still starting' : status.limited ? 'original software, few checks' : 'ready' },
-    { id: 'lidar', name: 'Lidar', state: points, text: say(points, 'sends points', 'no points: check the cable') },
+    { id: 'lidar', name: 'Lidar', state: points, text: say(points, 'sends points', alert('lidar_no_power') ? 'has no power' : 'no points: check the cable') },
     { id: 'motion', name: 'Motion data', state: motion, text: say(motion, 'arrives', 'missing: restart the scanner') },
     { id: 'disk', name: 'USB stick', state: disk,
       text: storage.writable === false || alert('storage_missing') ? 'missing or not writable' : left == null ? 'not known' : `${minutes(left)} left` },
-    { id: 'power', name: 'Power', state: power, text: say(power, 'voltage fine', system.under_voltage ? 'voltage too low: charge or change the battery' : 'computer slowed down') },
+    { id: 'power', name: 'Power', state: power, text: say(power, 'voltage fine', system.under_voltage || alert('lidar_no_power') ? 'too weak: charge or change the battery' : 'computer slowed down') },
     { id: 'heat', name: 'Temperature', state: heat, text: system.cpu_temp_c == null ? 'not known' : `${Math.round(system.cpu_temp_c)} °C` },
     { id: 'clock', name: 'Clock', state: clock,
       text: say(clock, 'right', `${away(off)} ${off > 0 ? 'ahead' : 'behind'}. The phone's time is kept with the survey`) },

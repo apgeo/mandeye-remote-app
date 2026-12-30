@@ -8,6 +8,7 @@ MESSAGES = {
     "no_new_file": ("critical", "Recording, but no new file is being written."),
     "lidar_lost": ("critical", "The lidar sends no data."),
     "lidar_not_found": ("critical", "The lidar is not found. Does it turn? Check its power supply and plug."),
+    "lidar_no_power": ("critical", "The lidar has no power. The battery is probably almost empty: charge or change it. If it is full, check the lidar's plug."),
     "imu_lost": ("critical", "The lidar sends no motion data."),
     "storage_missing": ("critical", "The disk is missing or cannot be written."),
     "storage_low": ("warning", "Less than {storage_low_min:.0f} minutes of recording left."),
@@ -23,6 +24,7 @@ MESSAGES = {
     "limited_status": ("warning", "Original controller software: only its state is known, most checks are off."),
 }
 RATE_WINDOW_S = 5.0
+LINK_WINDOW_S = 120.0
 MB = 1024 * 1024
 
 
@@ -60,6 +62,8 @@ class Monitor:
         self._busy_since = None
         self._offline_since = None
         self._starting_since = self._no_link_since = None
+        self._linked = self._voltage_was_low = False
+        self._link_losses = deque()
         self._was_online = False
         self._reported_gone = False
         self._last_file = None
@@ -85,8 +89,12 @@ class Monitor:
             if s.limited:
                 active["limited_status", None] = None
             self._check_lidars(s, now, active)
+        self._check_lidar_power(s, now, active)
         self._check_files(s, now, active)
         self._check_storage(s, active)
+        if s.voltage_was_low and not self._voltage_was_low:  # a dip can be shorter than the time between two looks
+            self._notice("under_voltage", now)
+        self._voltage_was_low = bool(s.voltage_was_low)
         if s.under_voltage:
             active["under_voltage", None] = None
         if s.throttled:
@@ -131,17 +139,35 @@ class Monitor:
         """The controller waits for its lidar without an end, and says nothing."""
         if s.state != "starting":
             if s.state != "offline":  # it restarts again and again while something is missing
-                self._starting_since = self._no_link_since = None
+                self._starting_since = None
             return
         if self._starting_since is None:
             self._starting_since = now
+        if s.writable is not False and now - self._starting_since >= self.limits.lidar_start_s:
+            active["lidar_not_found", None] = None
+
+    def _check_lidar_power(self, s, now, active):
+        """
+        With a weak battery the lidar goes off, or starts again and again, long before the computer: that one runs on 5 V made from the
+        battery and reports nothing. The port of the lidar shows it, as it does a pulled plug, so the message names both.
+        """
         if s.lidar_link is not False:
             self._no_link_since = None
+            self._linked = self._linked or bool(s.lidar_link)
         elif self._no_link_since is None:
             self._no_link_since = now
-        unplugged = self._no_link_since is not None and now - self._no_link_since >= self.limits.lidar_link_s
-        if unplugged or (s.writable is not False and now - self._starting_since >= self.limits.lidar_start_s):
-            active["lidar_not_found", None] = None
+            if self._linked:
+                self._link_losses.append(now)
+        while self._link_losses and now - self._link_losses[0] > LINK_WINDOW_S:
+            self._link_losses.popleft()
+        silent = [key for key in active if key[0] in ("lidar_lost", "lidar_not_found", "imu_lost")]
+        waiting = s.state in ("starting", "offline")
+        off = self._no_link_since is not None and (now - self._no_link_since >= self.limits.lidar_link_s if waiting else bool(silent))
+        again_and_again = len(self._link_losses) >= self.limits.lidar_link_losses and (waiting or bool(silent))
+        if off or again_and_again:  # a lidar that works elsewhere than at this port does not count
+            for key in silent:
+                del active[key]
+            active["lidar_no_power", None] = None
 
     def _check_lidars(self, s, now, active):
         if s.state == "starting":

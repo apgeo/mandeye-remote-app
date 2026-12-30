@@ -68,13 +68,34 @@ class Health(unittest.TestCase):
         self.expect(r)
         self.expect(r.step(3, files=False), "no_new_file")
 
-    def test_lidar_not_found_at_the_start(self):
-        """Seen with a weak battery: the computer ran, the lidar did not, and nothing said so"""
+    def test_lidar_without_power(self):
+        """Seen with a weak battery: the computer ran and reported no low voltage, the lidar did not, and nothing said so"""
         self.expect(Run().step(18, "starting", lidar_link=False))
         r = Run().step(22, "starting", lidar_link=False)
-        self.expect(r, "lidar_not_found")
+        self.expect(r, "lidar_no_power")
         self.expect(r.step(5, "starting", lidar_link=True))  # waits for the lidar's clock from now on
         self.expect(r.step(5, "idle", lidar_link=True))
+        for state in ("idle", "recording"):  # the battery gets weak later
+            r = Run().step(10, state, lidar_link=True)
+            r.frozen = {"p0", "i0"}
+            self.expect(r.step(5, state, lidar_link=False), "lidar_no_power")
+            r.frozen = set()
+            self.expect(r.step(2, state, lidar_link=True))
+        self.expect(Run().step(60, "idle", lidar_link=False))  # the lidar works, so it is not at this port
+
+    def test_lidar_that_starts_again_and_again(self):
+        r = Run()
+        for i in range(3):
+            self.expect(r.step(8, "starting", lidar_link=True))
+            r.step(4, "starting", lidar_link=False)
+        self.expect(r, "lidar_no_power")
+        self.expect(r.step(10, "starting", lidar_link=True), "lidar_no_power")
+        self.expect(r.step(5, "idle", lidar_link=True))
+        r = Run()
+        for i in range(3):  # no more than one loss in two minutes, as when somebody plugs it in anew
+            self.expect(r.step(70, "idle", lidar_link=True).step(5, "idle", lidar_link=False))
+
+    def test_lidar_not_found_at_the_start(self):
         self.expect(Run().step(170, "starting", lidar_link=True))
         self.expect(Run().step(185, "starting", lidar_link=True), "lidar_not_found")
         self.expect(Run().step(185, "starting"), "lidar_not_found")  # an original controller, or no way to see the link
@@ -151,6 +172,9 @@ class Health(unittest.TestCase):
 
     def test_power_and_heat(self):
         self.expect(Run().step(2, "idle", under_voltage=True), "under_voltage")
+        r = Run().step(5, "idle", voltage_was_low=False).step(1, "idle", voltage_was_low=True)  # a short dip
+        self.expect(r, "under_voltage")
+        self.expect(r.step(301, "idle", voltage_was_low=True))  # the computer tells it until it is switched off
         self.expect(Run().step(2, "idle", throttled=True), "throttled")
         self.expect(Run().step(2, "idle", cpu_temp_c=85.0), "hot")
 

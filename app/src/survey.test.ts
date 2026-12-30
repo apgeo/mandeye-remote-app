@@ -25,6 +25,8 @@ test('checks before the start: fine, wrong and unknown are three different thing
   assert.equal(states({ storage: { ...base.storage, writable: false } }).disk, 'bad');
   assert.equal(states({ storage: { ...base.storage, minutes_left: null } }).disk, 'unknown');
   assert.equal(states({ system: { ...base.system, under_voltage: null } }).power, 'unknown');
+  const noPower = states({ state: 'starting', alerts: [{ code: 'lidar_no_power', severity: 'critical', message: '', since_s: 1, lidar: null }] });
+  assert.deepEqual([noPower.lidar, noPower.power], ['bad', 'bad']);
   assert.equal(states({}, WORKFLOW, now + 61_000).clock, 'look');
   assert.equal(states({ system: { ...base.system, time: undefined } }).clock, 'unknown');
   assert.match(checklist(base, WORKFLOW, now + 3 * 3600_000).at(-1)!.text, /3 hours behind/);

@@ -41,6 +41,7 @@ class Sample:
     lidar_link: Optional[bool] = None  # whether anything is at the other end of the lidar's cable
     under_voltage: Optional[bool] = None
     throttled: Optional[bool] = None
+    voltage_was_low: Optional[bool] = None  # at some time since the computer was switched on
 
 
 def _number(value, kind=float):

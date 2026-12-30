@@ -41,6 +41,7 @@ export const ALERT_TEXT: Record<Alert['code'], { text: string; advice: string }>
   save_failed: { text: 'Saving failed', advice: 'Data is being lost. Stop and check the USB stick.' },
   no_new_file: { text: 'No new files', advice: 'Nothing is being saved. Stop and check the USB stick.' },
   lidar_lost: { text: 'Lidar silent', advice: 'Check the lidar cable.' },
+  lidar_no_power: { text: 'Lidar without power', advice: 'The battery is probably almost empty: charge or change it. If it is full, check the plug of the lidar.' },
   lidar_not_found: { text: 'Lidar not found', advice: 'Does it turn? Check the power supply first, then the plug of the lidar.' },
   imu_lost: { text: 'No motion data', advice: 'The recording cannot be used without it. Restart the scanner.' },
   storage_missing: { text: 'USB stick missing', advice: 'It is missing or cannot be written.' },
@@ -61,18 +62,26 @@ export type View = { title: string; tone: Tone; hint: string | null; can: Record
 
 const BUSY: State[] = ['recording', 'saving', 'still_countdown', 'still_recording'];
 
+const has = (status: Status, ...codes: Alert['code'][]) => status.alerts.some((a) => codes.includes(a.code));
+
+/** The lidar goes off with a weak battery before the computer does. Without the voltage it could also be its plug. */
+const powerTitle = (status: Status) =>
+  has(status, 'under_voltage') && has(status, 'lidar_no_power', 'lidar_lost', 'lidar_not_found') ? 'Battery too low' : has(status, 'lidar_no_power') ? 'Lidar without power' : null;
+
 export function mainView(link: LinkState, status: Status | null, browser = false): View {
   const none = { start: false, stop: false, still: false };
   if (link === 'online' && status) {
     const s = STATE[status.state] ?? { title: status.state, tone: 'quiet' as Tone };
     const tone = status.health === 'critical' ? 'bad' : status.health === 'warning' ? 'warning' : s.tone;
     const idle = status.state === 'idle';
-    return { title: s.title, tone, hint: s.hint ?? null, can: { start: idle, still: idle, stop: status.state === 'recording' }, stale: false };
+    const power = BUSY.includes(status.state) ? null : powerTitle(status);
+    return { title: power ?? s.title, tone, hint: power ? 'Charge or change the battery.' : s.hint ?? null, can: { start: idle, still: idle, stop: status.state === 'recording' }, stale: false };
   }
   if (link === 'lost' || (link !== 'off' && status)) {
     const busy = !!status && BUSY.includes(status.state);
     return { title: 'Link lost', tone: 'warning', can: none, stale: true,
-      hint: (busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.') + (link === 'wifi_off' ? ' The WiFi of this phone is off.' : '') };
+      hint: (busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.')
+        + (status && has(status, 'lidar_no_power', 'under_voltage') ? ' Its battery was low, so it may have gone off.' : '') + (link === 'wifi_off' ? ' The WiFi of this phone is off.' : '') };
   }
   const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
   const hint = browser && link === 'unauthorized' ? 'The access code is wrong or has changed. Open the link of the scanner again, or enter the code in Settings.' : l.hint;

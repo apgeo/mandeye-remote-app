@@ -229,11 +229,22 @@ def original(s):
     assert survey["name"] == "Limited" and survey["files"] == len(s.files()), survey
 
 
+def weak_battery(s):
+    """The computer starts, the lidar does not"""
+    t = s.alert("lidar_no_power", 60)
+    assert s.codes() == {"lidar_no_power"} and s.status()["state"] == "starting", s.status()
+    s.fault("no_link", "off")
+    s.alert("lidar_no_power", 8, on=False)
+    return f"raised after {t} s"
+
+
 # name: (what to do, controller, settings, state to wait for)
 RPI5, CM5 = "mandeye-standard-rpi5", "mandeye-direct-cm5"
 TRIALS = {
     "normal": (normal, RPI5, {}, "idle"),
     "silent": (lidar_fault("silent", "lidar_lost", "imu_lost"), RPI5, {}, "idle"),
+    "no_power": (lidar_fault("no_power", "lidar_no_power"), RPI5, {}, "idle"),
+    "weak_battery": (weak_battery, CM5, {"LIDARS": 0, "LIDAR_LINK": 0}, "starting"),
     "no_points": (lidar_fault("no_points", "lidar_lost"), RPI5, {}, "idle"),
     "no_imu": (lidar_fault("no_imu", "imu_lost"), RPI5, {}, "idle"),
     "second_lidar": (second_lidar, RPI5, {"LIDARS": 2, "DISK_MB": 2500}, "idle"),

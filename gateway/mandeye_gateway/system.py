@@ -25,7 +25,7 @@ def link(path):
 
 
 def power(path):
-    """@return (under_voltage, throttled), None when unknown"""
+    """@return (under_voltage, throttled, under_voltage at some time since the computer was switched on), None when unknown"""
     try:
         if path:
             with open(path) as f:
@@ -33,9 +33,9 @@ def power(path):
         else:
             text = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=2, check=True).stdout
         bits = int(text.strip().split("=")[-1], 16)
-        return bool(bits & 0x1), bool(bits & 0xC)
+        return bool(bits & 0x1), bool(bits & 0xC), bool(bits & 0x10000)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return (False, False) if path else (None, None)
+        return (False, False, False) if path else (None, None, None)
 
 
 def disk(path, must_be_mounted):

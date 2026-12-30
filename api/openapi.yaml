@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.3.0
+  version: 1.4.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -326,7 +326,8 @@ components:
         - save_failed        # critical: the controller reports a failed save
         - no_new_file        # critical: recording, but no new file for 15 s
         - lidar_lost         # critical: a lidar sends no points
-        - lidar_not_found    # critical: after the start no lidar for 3 minutes, or no signal on its cable for 20 s
+        - lidar_not_found    # critical: after the start no lidar for 3 minutes
+        - lidar_no_power     # critical: no signal on the lidar's cable, or lost again and again: battery almost empty, or plug (since 1.4.0)
         - imu_lost           # critical: a lidar sends no motion data
         - storage_missing    # critical: the disk is not there or cannot be written
         - storage_low        # warning: less than 15 minutes left

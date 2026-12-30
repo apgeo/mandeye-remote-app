@@ -560,7 +560,7 @@ def locked(s):
     return f"notified after {t} s"
 
 
-ALERTS = {"silent": ("Lidar silent", "No motion data"), "no_imu": ("No motion data",), "full_disk": ("Saving failed",), "slow_disk": ("USB stick too slow",),
+ALERTS = {"silent": ("Lidar silent", "No motion data"), "no_imu": ("No motion data",), "no_power": ("Lidar without power",), "full_disk": ("Saving failed",), "slow_disk": ("USB stick too slow",),
           "under_voltage": ("Low voltage",), "throttled": ("Scanner slowed down",), "hot": ("Scanner hot",), "hang": ("Recording program silent",)}
 
 
