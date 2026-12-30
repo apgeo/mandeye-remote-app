@@ -10,8 +10,9 @@ import { followedRows, markLine, notesText, problemText, verdict, when } from '.
 import { Attachments } from './Attachments.tsx';
 import { CopyCard } from './CopyCard.tsx';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
+import { SurveyName } from './SurveyName.tsx';
 
-/** Everything about one survey. Readable without the scanner; only changing the texts needs it. */
+/** Everything about one survey. Readable without the scanner, and it can get another name; only changing the other texts needs the scanner. */
 export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; copy: boolean; copyWait: number; drafts: Drafts; onBack: () => void }) {
   const { survey, here } = p.page;
   const form = p.drafts.get(p.page.key) as Filled | undefined; // none: nothing changed yet
@@ -20,7 +21,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
   const [mark, setMark] = useState<Mark | null>(null);
   const [sure, setSure] = useState(false);
   const [forget, setForget] = useState(false);
-  const onlyHere = [p.page.waiting && `${p.page.waiting} marks`, p.page.media && `${p.page.media} pictures or voice notes`].filter(Boolean).join(' and ');
+  const onlyHere = [p.page.renamed && 'the new name', p.page.waiting && `${p.page.waiting} marks`, p.page.media && `${p.page.media} pictures or voice notes`].filter(Boolean).join(' and ');
   const can = p.online && here && !!p.link;
   const v = verdict(survey);
   const followed = survey.active ? null : odometry()?.recording(survey.id) ?? null;
@@ -51,7 +52,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
   return (
     <>
       <Button testID="back" label="Back to the list" onPress={p.onBack} />
-      <Text style={s.heading}>{survey.name ?? 'Unnamed'}</Text>
+      <SurveyName page={p.page} book={p.book} link={p.online ? p.link : null} onName={(name) => { if (form) p.drafts.set(p.page.key, { ...form, name }); setMessage(null); }} />
       <View style={[d.verdict, { backgroundColor: TONE[v.tone].back }]}><Text testID="verdict" style={[s.text, { color: TONE[v.tone].text }]}>{v.text}</Text></View>
       {!here && <Text style={s.dim}>From the phone, as last seen {new Date(p.page.seenAt).toLocaleString()}{p.page.scanner ? ` on ${p.page.scanner}` : ''}.</Text>}
       <Card>
@@ -115,7 +116,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
           {survey.note && <Text style={s.text}>{survey.note}</Text>}
         </Card>
       )}
-      {!can && <Text style={s.dim}>Name and note can be changed while the scanner with this recording is connected.</Text>}
+      {!can && <Text style={s.dim}>Project, team and note can be changed while the scanner with this recording is connected.</Text>}
       {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget

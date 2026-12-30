@@ -22,10 +22,14 @@ export function memory(): Storage {
 
 /** page: key of the survey. mark null: to be removed. refused: the scanner's reason, it is not sent again */
 type Waiting = { page: string; id: string; mark: NewMark | null; refused?: string };
+/** A new name that the scanner does not have yet. over: names it may replace there: the one it was changed from, and earlier ones given here, which may have arrived without an answer */
+type Renaming = { page: string; name: string; over: (string | null)[]; refused?: string };
 type Saved = { survey: Survey; scanner: string; seenAt: number };
-export type Page = Saved & { key: string; here: boolean; waiting: number; refused: string | null; media: number }; // media: pictures and voice notes that are only on this phone
+/** The name in the survey is the one given on this phone. old: the one on the scanner. asks: somebody else changed that one meanwhile, so the user has to choose. unsafe: lost if the app ends now */
+export type NewName = { old: string | null; asks: boolean; refused: string | null; unsafe: boolean };
+export type Page = Saved & { key: string; here: boolean; waiting: number; refused: string | null; renamed: NewName | null; media: number }; // media: pictures and voice notes that are only on this phone
 
-const PAGE = 'survey:', PICTURE = 'picture:', MARK = 'mark:';
+const PAGE = 'survey:', PICTURE = 'picture:', MARK = 'mark:', NAME = 'name:';
 // Surveys found on the disk are named after their folder, and another stick may have the same folder.
 const key = (s: Survey) => `${s.id}|${s.started_at ?? ''}`;
 const unknown = (id: string) => `${id}|?`; // a recording that is running, but has not been read yet
@@ -47,7 +51,9 @@ export class Book {
   private saved = new Map<string, Saved>();
   private here: string[] = []; // keys of what is on the scanner, in its order
   private waiting: Waiting[] = [];
+  private names = new Map<string, Renaming>(); // by page
   private failed = new Set<string>(); // what the phone's storage did not take
+  private loading = Promise.resolve();
   private sending = false;
   private closed = false;
   private storage: Storage;
@@ -67,7 +73,11 @@ export class Book {
     this.closed = true;
   }
 
-  async load() {
+  load() {
+    return this.loading = this.readAll();
+  }
+
+  private async readAll() {
     try {
       const all = await this.storage.getAllKeys();
       const read = async (prefix: string, use: (value: any) => void) => {
@@ -82,6 +92,9 @@ export class Book {
       };
       await read(MARK, (w: Waiting | null) => { if (w?.id && w.page && !this.waiting.some((x) => place(x) === place(w))) this.waiting.push(w); });
       for (const w of this.waiting) if (w.mark && !w.mark.place) this.placeless.add(w.id);
+      await read(NAME, (r: Renaming | null) => {
+        if (r?.page && r.name && Array.isArray(r.over)) this.names.set(r.page, r);
+      });
       await read(MEDIA, (i) => this.media.loaded(i));
       for (const k of this.here) this.known(k); // the scanner may have answered faster than the phone's storage
       this.changed();
@@ -102,17 +115,20 @@ export class Book {
     this.changed();
   }
 
-  /** Marks are worth more than pictures: makes room for them, oldest survey first. */
-  private async keepMark(w: Waiting) {
-    await this.keep(place(w), JSON.stringify(w));
-    if (!this.failed.has(place(w))) return;
+  private keepMark = (w: Waiting) => this.keepFirst(place(w), w, () => this.waiting.includes(w));
+  private keepName = (r: Renaming) => this.keepFirst(NAME + r.page, r, () => this.names.get(r.page) === r);
+
+  /** Marks and names are worth more than pictures: makes room for them, oldest survey first. */
+  private async keepFirst(at: string, w: Waiting | Renaming, wanted: () => boolean) {
+    await this.keep(at, JSON.stringify(w));
+    if (!this.failed.has(at)) return;
     const age = (k: string) => this.saved.get(k.slice(PICTURE.length))?.survey.started_at ?? '';
     const pictures = (await this.storage.getAllKeys().catch(() => [])).filter((k) => k.startsWith(PICTURE)).sort((a, b) => age(a).localeCompare(age(b)));
     for (const k of pictures) {
       await this.drop(k);
-      if (!this.waiting.includes(w)) return;
-      await this.keep(place(w), JSON.stringify(w));
-      if (!this.failed.has(place(w))) return;
+      if (!wanted()) return;
+      await this.keep(at, JSON.stringify(w));
+      if (!this.failed.has(at)) return;
     }
   }
 
@@ -128,6 +144,15 @@ export class Book {
   get unsafe() { return this.waiting.filter((w) => this.failed.has(place(w))).length; }
 
   get unsent() { return this.waiting.filter((w) => !w.refused).length; }
+
+  /** Names that can be sent as soon as their recording is there. */
+  get unsentNames() { return [...this.names.values()].filter((r) => !r.refused && !this.asks(r)).length; }
+
+  /** The scanner has a name that this one was not meant to replace. */
+  private asks(r: Renaming) {
+    const old = this.saved.get(r.page)?.survey.name;
+    return old !== undefined && old !== r.name && !r.over.includes(old);
+  }
 
   private put(given: Survey) {
     const survey = whole(given);
@@ -160,11 +185,17 @@ export class Book {
   pages(): Page[] {
     const all = [...this.saved].map(([k, p]) => {
       const mine = this.waiting.filter((w) => w.page === k);
+      const r = this.names.get(k);
+      const old = p.survey.name;
       return { ...p, key: k, here: this.here.includes(k), waiting: mine.length, refused: mine.find((w) => w.refused)?.refused ?? null, media: this.media.onlyHere(k),
-        survey: mine.length ? { ...p.survey, marks: withWaiting(p.survey.marks, mine) } : p.survey };
+        renamed: r && r.name !== old ? { old, asks: this.asks(r), refused: r.refused ?? null, unsafe: this.failed.has(NAME + k) } : null,
+        survey: mine.length || r ? { ...p.survey, name: r?.name ?? old, marks: withWaiting(p.survey.marks, mine) } : p.survey };
     });
     return all.sort((a, b) => Number(!!b.survey.active && b.here) - Number(!!a.survey.active && a.here) || (b.survey.started_at ?? '').localeCompare(a.survey.started_at ?? ''));
   }
+
+  /** Given on this phone, and not on the scanner yet. */
+  newName = (page: string) => this.names.get(page)?.name ?? null;
 
   marks(page: string): Mark[] {
     return withWaiting(this.saved.get(page)?.survey.marks ?? [], this.waiting.filter((w) => w.page === page));
@@ -193,11 +224,56 @@ export class Book {
   async describe(link: ScannerLink, page: string, details: Details) {
     if (fromFolder(page)) await this.read(link); // is it still the same stick?
     if (this.closed || !this.here.includes(page)) throw new Error('This recording is not in the scanner now.');
-    const answer = whole(await link.describe(this.saved.get(page)!.survey.id, details));
-    this.put(answer);
+    const renaming = this.names.get(page);
+    const same = !!renaming && details.name?.trim() === renaming.name; // only shown in the form: it goes its own way, which asks before it replaces the name of somebody else
+    const { name: _, ...others } = details;
+    const given: Details = same ? others : details;
+    if (Object.keys(given).length) {
+      const answer = whole(await link.describe(this.saved.get(page)!.survey.id, given));
+      this.put(answer);
+      if (renaming && given.name !== undefined && this.names.get(page) === renaming) await this.dropName(page);
+      this.changed();
+      const lost = (['name', 'project', 'team', 'note'] as const).filter((k) => given[k]?.trim() && !answer[k]);
+      if (lost.length) throw new Error(`The software of this scanner is too old to keep: ${lost.join(', ')}`);
+    }
+    if (same) await this.send(link);
+  }
+
+  private async dropName(page: string) {
+    this.names.delete(page);
+    await this.drop(NAME + page);
+  }
+
+  /** At any time: kept on the phone first, and on the scanner as soon as it has this recording. Its folders and files keep their names. */
+  async rename(link: ScannerLink | null, page: string, given: string) {
+    await this.loading; // an earlier name that waits is read, not written over
+    const name = given.trim();
+    const survey = this.saved.get(page)?.survey;
+    if (!name) throw new Error('Please enter a name.');
+    if (!survey) throw new Error('This survey is no longer on the phone.');
+    const before = this.names.get(page);
+    if (!before && name === survey.name) return;
+    const r: Renaming = { page, name, over: before ? [...new Set([...before.over, before.name])] : [survey.name] };
+    this.names.set(page, r);
     this.changed();
-    const lost = (['name', 'project', 'team', 'note'] as const).filter((k) => details[k]?.trim() && !answer[k]);
-    if (lost.length) throw new Error(`The software of this scanner is too old to keep: ${lost.join(', ')}`);
+    await this.keepName(r);
+    if (link) await this.send(link);
+  }
+
+  /** The answer when somebody else changed the name on the scanner meanwhile. seen: the name there that the user was asked about */
+  async chooseName(link: ScannerLink | null, page: string, mine: boolean, seen: string | null) {
+    const before = this.names.get(page);
+    if (!before) return;
+    if (mine) {
+      const r: Renaming = { page, name: before.name, over: [...before.over, seen] };
+      this.names.set(page, r);
+      this.changed();
+      await this.keepName(r);
+      if (link) await this.send(link);
+    } else {
+      await this.dropName(page);
+      this.changed();
+    }
   }
 
   /** Kept on the phone first, so a mark is never lost with the link. The same id again changes it; null removes it. */
@@ -238,10 +314,39 @@ export class Book {
     await this.media.send(link, ready, (s) => { if (!this.closed) this.put(s); }, () => this.read(link));
   }
 
+  private namesReady = () => [...this.names.values()].filter((r) => !r.refused && this.here.includes(r.page) && !this.asks(r));
+
+  private async sendNames(link: ScannerLink) {
+    if (!this.namesReady().length) return;
+    try {
+      await this.read(link); // the name there may have changed, or the stick
+    } catch {
+      return;
+    }
+    const tried = new Set<Renaming>();
+    for (let r; !this.closed && (r = this.namesReady().find((x) => !tried.has(x)));) { // looked for anew each time: it may be changed while it is sent
+      tried.add(r);
+      const { survey } = this.saved.get(r.page)!;
+      try {
+        if (survey.name !== r.name) {
+          const answer = await link.describe(survey.id, { name: r.name });
+          if (this.saved.has(r.page)) this.put(answer);
+        }
+        if (this.names.get(r.page) === r) await this.dropName(r.page);
+      } catch (e) {
+        if (!(e instanceof Refused)) return; // no link: later
+        if (e.code !== 400 || this.names.get(r.page) !== r) continue;
+        const refused = { ...r, refused: e.message };
+        this.names.set(r.page, refused);
+        await this.keepName(refused);
+      }
+    }
+  }
+
   /** Only to surveys that are in the scanner now; the others wait for their stick. */
   async send(link: ScannerLink) {
     const ready = () => this.waiting.filter((w) => !w.refused && this.here.includes(w.page));
-    if (this.sending || this.closed || !ready().length) return;
+    if (this.sending || this.closed || !(ready().length || this.namesReady().length)) return;
     this.sending = true;
     try {
       if (ready().some((w) => fromFolder(w.page))) await this.read(link).catch(() => { this.here = []; });
@@ -263,6 +368,7 @@ export class Book {
           }
         }
       }
+      await this.sendNames(link);
     } finally {
       this.sending = false;
     }
@@ -297,7 +403,8 @@ export class Book {
     this.saved.delete(k);
     this.here = this.here.filter((h) => h !== k);
     this.waiting = this.waiting.filter((w) => w.page !== k);
-    await Promise.all([PAGE + k, PICTURE + k, ...marks.map(place)].map((x) => this.drop(x)));
+    this.names.delete(k);
+    await Promise.all([PAGE + k, PICTURE + k, NAME + k, ...marks.map(place)].map((x) => this.drop(x)));
     await this.media.forget(k);
     this.changed();
   }

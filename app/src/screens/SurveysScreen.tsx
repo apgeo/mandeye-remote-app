@@ -38,12 +38,13 @@ export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online:
   );
 }
 
-function Entry({ page: { survey, waiting, media }, from, onPress }: { page: Page; from?: string; onPress: () => void }) {
+function Entry({ page: { survey, waiting, media, renamed }, from, onPress }: { page: Page; from?: string; onPress: () => void }) {
   const v = verdict(survey);
   return (
     <Pressable testID={`survey-${survey.id}`} accessibilityRole="button" accessibilityLabel={`${survey.name ?? 'Unnamed survey'}, details`} onPress={onPress}>
       <Card>
         <Text style={s.heading}>{survey.name ?? 'Unnamed'}</Text>
+        {renamed && <Text style={[s.dim, renamed.asks && { color: '#ffd180' }]}>On the scanner: {renamed.old ?? 'no name'}{renamed.asks ? '. Tap to choose the name' : ''}</Text>}
         <Text style={s.dim}>
           {survey.project ? `${survey.project}\n` : ''}{when(survey)}{from ? `, ${from}` : ''}{'\n'}
           {survey.kind === 'still' ? 'Still scan' : 'Recording'}{survey.active ? ', running' : `, ${duration(survey.duration_s)}`}

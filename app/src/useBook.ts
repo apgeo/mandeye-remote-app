@@ -48,7 +48,7 @@ export function useBook(link: ScannerLink | null, now: Snapshot, scanner: string
     return () => clearInterval(timer);
   }, [book, link, online, finished, open, failed]);
 
-  const waiting = online && book.unsent > 0;
+  const waiting = online && book.unsent + book.unsentNames > 0;
   useEffect(() => {
     if (!waiting || !link) return;
     const timer = setInterval(() => book.send(link), AGAIN_MS);

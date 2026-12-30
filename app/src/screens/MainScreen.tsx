@@ -63,6 +63,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
   const pages = book.pages();
   const done = recording ? undefined : pages.find((x) => x.here && x.survey.id === p.finished);
   const page = current ? book.running(current) : '';
+  const name = book.newName(page) ?? recording?.survey_name;
   const checks = status && now.link === 'online' ? checklist(status, workflow, seenAt) : [];
   return (
     <>
@@ -73,7 +74,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
             {recording.kind === 'still' ? duration((recording.remaining_s ?? 0) - since) : duration(recording.elapsed_s + since)}
           </Text>
         )}
-        {recording?.survey_name && <Text style={[m.hint, { color: tone.text }]}>{recording.survey_name}</Text>}
+        {recording && !!name && <Text style={[m.hint, { color: tone.text }]}>{name}</Text>}
         {view.hint && <Text testID="hint" style={[m.hint, { color: tone.text }]}>{view.hint}</Text>}
         {view.stale && <Text style={[m.hint, { color: tone.text }]}>Last contact {duration(since)} ago</Text>}
         {!off && !view.stale && status?.state === 'idle' && now.link === 'online' && (
