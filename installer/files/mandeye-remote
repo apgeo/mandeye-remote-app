@@ -28,9 +28,18 @@ case ${1:-} in
   statistics|logs)  # may the app show them? off: it cannot switch them on. on: also if somebody switched them off in the app
     case ${2:-} in on) allowed=true;; off) allowed=false;; *) echo "$1 on or $1 off?" >&2; exit 2;; esac
     settings=/etc/mandeye-gateway.toml
-    if sed -n "/^\[$1\]/,/^\[/p" $settings | grep -q '^allowed *='; then sed -i "/^\[$1\]/,/^\[/s/^allowed *= *[a-z]*/allowed = $allowed/" $settings
-    elif grep -q "^\[$1\]" $settings; then sed -i "/^\[$1\]/a allowed = $allowed" $settings
-    else printf '\n[%s]\nallowed = %s\n' "$1" $allowed >> $settings; fi
+    new=$settings.new; s='[[:space:]]*'; part="^$s\[$s$1$s\]"
+    cp -p $settings $new  # with the same rights
+    if sed -n "/$part/,/^$s\[/p" $settings | grep -q "^${s}allowed$s="; then sed "/$part/,/^$s\[/s/^\(${s}allowed$s=$s\)[^[:space:]#]*/\1$allowed/" $settings > $new
+    elif grep -q "$part" $settings; then sed "/$part/a allowed = $allowed" $settings > $new
+    else printf '\n[%s]\nallowed = %s\n' "$1" $allowed >> $new; fi
+    # with settings that it cannot read the service would not start any more
+    if ! PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; from mandeye_gateway.config import load
+sys.exit(getattr(load(sys.argv[1]), sys.argv[2]).allowed is not (sys.argv[3] == "true"))' $new "$1" $allowed 2>/dev/null; then
+      rm -f $new
+      echo "Not changed: $settings is written in a way that this command does not understand. Please enter there yourself, under [$1]: allowed = $allowed" >&2; exit 1
+    fi
+    mv $new $settings
     [ $allowed = false ] || rm -f "/var/lib/mandeye-gateway/$1-off"
     systemctl try-restart mandeye-gateway.service
     echo "Done. The phone connects again by itself. A recording goes on.";;
