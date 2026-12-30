@@ -1,7 +1,8 @@
 # MANDEYE remote
 
 Phone control for the MANDEYE lidar scanner (`mandeye_controller`): start, stop, still scan, and an alert when a
-recording is at risk, and a live view of what the lidar sees, with a growing map as a preview. Tried with a simulated scanner and with one real scanner (Compute Module 5, Livox Mid-360L).
+recording is at risk, and a live view of what the lidar sees, with a growing map as a preview. "Statistics" and "Logs" in the
+settings of the app show how the scanner is doing, see below. Tried with a simulated scanner and with one real scanner (Compute Module 5, Livox Mid-360L).
 
 ```
 Android app ──WiFi──> gateway (on the scanner) ──localhost──> mandeye_controller ──> USB stick
@@ -44,12 +45,24 @@ Points are random, unless a file is played: an invented cave with a known path, 
 
     gateway/tests/run.sh                        # rules, survey list, interface; versions of both Raspberry Pi OS releases
     python simulator/trial.py build             # every fault against the real controller (needs gateway/tests/requirements.txt)
+    gateway/tests/journal-trial.sh              # logs with the real journalctl of both releases, as a user with few rights
     simulator/threads.sh build/run-tsan-integration-mandeye-standard-rpi5     # after: build-controller.sh ... tsan integration
     cd app && npm run typecheck && npm test
     REPLAY=cave.replay python app/trial/web.py build/run-gcc-integration-mandeye-direct-cm5        # the web version in Chromium
     python app/trial/phone.py build/run-gcc-integration-mandeye-direct-cm5 <apk>        # the real app on an emulator, every function and fault
     python app/trial/soak.py build/run-gcc-integration-mandeye-direct-cm5 <apk> 120 <folder>    # two hours, with and without the app
     installer/trial.sh <amd64 bundle> build/run-gcc-main-mandeye-direct-cm5
+
+## Logs and statistics
+
+Settings, Scanner. Nothing is gathered in advance: the scanner reads something only when the app asks, and stores nothing.
+
+- **Statistics:** packets per second and temperature of the lidar, clocks, USB stick, processor, memory, programs, WiFi. New every 2 seconds
+  while the screen is open and in front. What cannot be read is shown as "–", never guessed.
+- **Logs:** the system log of this and earlier starts by part (recorder, phone service, live view, WiFi, time service, system), and "Lidar events",
+  a list in plain words made from them. During a recording only the newest 500 lines are looked at, one question at a time, with the lowest priority.
+- "Save everything" makes one text file on the phone for somebody who helps. Look through it before you give it away, see [SECURITY.md](SECURITY.md).
+- Both can be switched off there, for every phone. `sudo mandeye-remote statistics off` and `logs off` on the scanner forbid them, so that the app cannot allow them.
 
 ## Web version
 
