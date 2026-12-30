@@ -36,7 +36,7 @@ ADDED = re.compile(r"Adding lidar (\w+)")
 EXITED = re.compile(r"Main process exited, code=(\w+), status=(\w+)(?:/(\w+))?")
 RAISED = re.compile(r"\balert (\w+): (.*)")
 CLEARED = re.compile(r"\bcleared (\w+)")
-DETAIL = re.compile(r" \[([^\]]*)\]$")
+DETAIL = re.compile(r" \[([^\[\]]*)\]$")
 
 
 def _doing(state):
@@ -54,7 +54,7 @@ def _raised(m):
 
 class _Reader:
     def __init__(self, interface):
-        self.link = re.compile(rf"\b{re.escape(interface)}\b.*\bLink is (Up|Down)\b(?:\W+(\d+ ?[GM]bps))?", re.I)
+        self.link = re.compile(rf"\b{re.escape(interface)}\b.{{0,200}}\bLink is (Up|Down)\b(?:\W+(\d+ ?[GM]bps))?", re.I)
         self.found = set()
         self.started = 0
 
@@ -115,7 +115,7 @@ def events(entries, interface="eth0"):
     for e in entries:
         for kind, level, text, repeats in reader.read(e):
             last = going.get(text) if repeats else None
-            if last and e.at - last[1] <= AGAIN_S:
+            if last and -1 <= e.at - last[1] <= AGAIN_S:  # not after the clock was set back
                 last[0]["times"] += 1
                 last[0]["until"], last[1] = local(e.at), e.at
                 continue

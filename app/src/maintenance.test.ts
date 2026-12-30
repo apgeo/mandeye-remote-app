@@ -6,7 +6,7 @@ import { DemoScanner } from './demo.ts';
 import { clockTime, eventLine, fileName, groups, type LidarEvent, type Maintenance, missing, PARTS, report, startName, type Statistics, toShare, withoutPlaces } from './maintenance.ts';
 
 const demo = new DemoScanner();
-const value = (x: Statistics, title: string, name: string, rest: 'resting' | null = null) => groups(x, rest).find((g) => g.title.startsWith(title))!.lines.find((l) => l.name === name)!;
+const value = (x: Statistics, title: string, name: string, rest: 'resting' | 'waking' | null = null) => groups(x, rest).find((g) => g.title.startsWith(title))!.lines.find((l) => l.name === name)!;
 
 /** Everything that may be null is null. */
 const unknown: Statistics = {
@@ -45,7 +45,10 @@ test('statistics in words', async () => {
 test('a silent lidar is bad, one that rests is not', async () => {
   const x = await demo.maintenance.statistics();
   assert.ok(value({ ...x, lidars: [{ ...x.lidars[0], points_per_s: 0, points_normal: null }] }, 'Lidar', 'Points').bad);
-  assert.ok(!value({ ...x, lidars: [{ ...x.lidars[0], points_per_s: null }] }, 'Lidar', 'Points', 'resting').bad);
+  for (const [rest, said] of [['resting', 'rests'], ['waking', 'wakes up']] as const) for (const name of ['Points', 'Motion data']) {
+    for (const now of [0, null]) assert.deepEqual(value({ ...x, lidars: [{ ...x.lidars[0], points_per_s: now, imu_per_s: now }] }, 'Lidar', name, rest), { name, value: said, bad: false });
+    assert.ok(!value({ ...x, lidars: [{ ...x.lidars[0], points_per_s: 90, imu_per_s: 90 }] }, 'Lidar', name, rest).bad); // it is just going to rest, or beginning again
+  }
 });
 
 test('logs in words', () => {
@@ -54,7 +57,7 @@ test('logs in words', () => {
   assert.equal(eventLine({ ...e, times: 1, until: null, level: 'info' }), '2026-12-30 10:04:05  Does not answer');
   assert.equal(clockTime(e.at), '2026-12-30 10:04:05'); // the scanner's clock, wherever the phone is
   assert.equal(startName({ start: -1, first_at: e.at, last_at: e.until! }), '1 before: 2026-12-30 10:04, 2:00 long');
-  assert.match(missing({ cut: true, limited: true })!, /recorded/);
+  assert.match(missing({ cut: true, limited: true })!, /^[^\d]*recorded[^\d]*$/); // how many is a setting of the scanner
   assert.match(missing({ cut: true, limited: false })!, /more/);
   assert.equal(missing({ cut: false, limited: false }), null);
   assert.equal(fileName('report', new Date(2026, 0, 2, 3, 4, 5)), 'Scanner report 2026-01-02 030405');
@@ -77,7 +80,7 @@ test('the report has everything, one question at a time, and names what failed',
   let open = 0;
   const asked: string[] = [];
   const answers: Record<string, unknown> = {
-    '/v1/statistics': await demo.maintenance.statistics(), '/v1/logs/starts': { starts: await demo.maintenance.starts() },
+    '/v1/statistics': await demo.maintenance.statistics(), '/v1/logs/starts': await demo.maintenance.starts(),
     '/v1/surveys': { surveys: [{ id: 'now', active: true }, { id: 'a b', active: false }] }, '/v1/surveys/a%20b/files': { files: [{ path: 'c_0001/status0001.json' }, { path: 'c_0001/status0002.json' }, { path: 'c_0001/lidar0002.laz' }] },
     '/v1/surveys/a%20b/files/c_0001/status0002.json': { state: 'SCANNING', gnss: { x: 48.07 } },
   };

@@ -74,17 +74,18 @@ class Statistics:
     async def read(self, phone=None, journal=None):
         """@param phone its address, for the WiFi. journal: whose lock allows to look into the log, or None  @return data, without the lidar"""
         async with self._lock:
-            now = time.monotonic()
-            if self._answer is None or now - self._last["at"] >= AGAIN_S:
-                if self._last is None or now - self._last["at"] > KEEP_S:
-                    self._last = await self._aside(self._look)
+            now, last, answer = time.monotonic(), self._last, self._answer  # forget() may come at any time
+            if answer is None or now - last["at"] >= AGAIN_S:
+                if last is None or now - last["at"] > KEEP_S:
+                    last = await self._aside(self._look)
                     await asyncio.sleep(FIRST_S)
-                before, self._last = self._last, await self._aside(self._look)
-                self._answer = await self._aside(self._compare, before, self._last)
+                before, last = last, await self._aside(self._look)
+                answer = await self._aside(self._compare, before, last)
+                self._last, self._answer = last, answer
                 if journal and not journal.reading and self._old("clock", RARELY_S):
                     async with journal.lock:
                         await self._aside(self._clock)
-            return {**self._answer, "wifi": await self._aside(self._wifi, phone), "clock": self._known("clock")}
+            return {**answer, "wifi": await self._aside(self._wifi, phone), "clock": None if self._old("clock", 2 * RARELY_S) else self._known("clock")}
 
     async def _aside(self, function, *args):
         """In a thread, and never two: one that hangs must not become many."""
@@ -94,7 +95,8 @@ class Statistics:
         return await asyncio.wait_for(asyncio.shield(self._task), ANSWER_S)
 
     def _old(self, key, seconds):
-        return key not in self._rare or time.monotonic() - self._rare[key][0] >= seconds
+        kept = self._rare.get(key)
+        return kept is None or time.monotonic() - kept[0] >= seconds
 
     def _known(self, key):
         return self._rare.get(key, (0, None))[1]
@@ -168,7 +170,7 @@ class Statistics:
     def _services(self, old, new, seconds):
         if self._old("restarts", RARELY_S):
             self._keep("restarts", self._restarts())
-        restarts, own, out = self._known("restarts"), set(), []
+        restarts, own, out = self._known("restarts") or {}, set(), []
         since_start = float((_text(f"{self.proc}/uptime").split() or ["0"])[0])
         processes = {number: (start, size) for (number, start), (_, _, size) in new["processes"].items()}
         for name, units in SERVICES.items():
@@ -233,10 +235,10 @@ class Statistics:
         return None
 
     def _clock(self):
-        """Between the scanner's clock and that of its network port, by which the lidar sets its own"""
+        """Between the scanner's clock and that of its network port, by which the lidar sets its own. s0: not set yet, s1: just being moved, s2 and s3: held"""
         found = OFFSET.findall(self.ask("journalctl", "--no-pager", "--boot=0", "--since=-60s", "-n", "3", "-o", "cat", f"_SYSTEMD_UNIT={TIME_SERVICE[1]}"))
         offset, state, rate = found[-1] if found else (None, None, None)
-        self._keep("clock", {"network_ns": int(offset), "network_ppb": int(rate), "network_steady": state != "0"} if found else None)
+        self._keep("clock", {"network_ns": int(offset), "network_ppb": int(rate), "network_steady": state in "23"} if found else None)
 
 
 def lidars(sample, listed):

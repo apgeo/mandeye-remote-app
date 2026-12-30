@@ -36,7 +36,7 @@ export function demoMaintenance(status: () => Status): Maintenance {
         clock: { lidar_ms: 0.4, network_ns: Math.round(wave(0, 40, 2)), network_ppb: 47012, network_steady: true },
       };
     },
-    starts: async () => [0, -1, -2].map((start) => ({ start, first_at: at(0, start), last_at: at(1800, start) })),
+    starts: async () => ({ limited: false, starts: [0, -1, -2].map((start) => ({ start, first_at: at(0, start), last_at: at(1800, start) })) }),
     async log(part, start, warningsOnly) {
       check('logs');
       const lines = ([[4, 'program: /opt/mandeye/control_program 0.82 mandeye-direct-cm5.h'], [9, ' **** Adding lidar DEMO handle 1'], [40, 'Lidar did not answer in time (invented)'], [100, 'State transtion from WAIT_FOR_RESOURCES to IDLE']] as const)

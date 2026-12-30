@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import aiohttp
@@ -46,6 +47,24 @@ class Hidden(unittest.TestCase):
         self.assertEqual(clean("got 0123456789abcdef, sorry", [TOKEN]), "got (removed), sorry")
         self.assertEqual(clean("x", [""]), "x")
 
+    def test_secrets_without_a_sign_before_them(self):
+        for text in ("wpa_supplicant: using passphrase s3cret word=1", "new password s3cret for mandeye", "Password is s3cret", "password was changed to s3cret", "psk s3cret", "password for-s3cret",
+                     "WIFI:T:WPA;S:mandeye-ab12;P:s3cret word=1;;", "qr: WIFI:S:My Net;P:s3cret;T:WPA;H:false;;", r'{\"ssid\":\"x\",\"password\":\"s3cret word=1\"}', r"say {\\\"token\\\": \\\"s3cret\\\"}",
+                     r'{\"wpa_passphrase\" : \"s3cret\"}'):
+            self.assertNotRegex(clean(text), "s3cret|word=1", text)
+        for text in (r'{\"latitude\":48.07038,\"x\":1}', '{"lat":"48.07038"}', r'{\"lon\": \"48.07038\"}'):
+            self.assertNotIn("48.07", clean(text), text)
+        self.assertEqual(clean("using passphrase s3cret"), "using passphrase (removed)")
+
+    def test_the_time_grows_only_with_the_length(self):
+        n = 40_000
+        for piece in ("1", "1.", ".1", " ", "\\", '"', "'", "a", "$P", "N,", "://", "[", "=", "lat ", "lat", "password ", "password", "password is ", "WIFI:", "1.12345 ", "eth0 "):
+            for head in ("", "lat", "password", "password ", "password=", 'password="', "1.12345", ".1", "N,", "WIFI:S:"):
+                text = head + piece * (n // len(piece)) + "!"
+                start = time.process_time()
+                clean(text)
+                self.assertLess(time.process_time() - start, 0.25, (head, piece))  # with twice as many it would be 1 s or much more if it grew with the square
+
     def test_places(self):
         nmea = "$GNGGA,123519.00,4807.03812,N,01131.00045,E,1,08,0.9,545.4,M,46.9,M,,*47"
         for text in (nmea, f"Invalid line: {nmea}", f"RMC: $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A", f"Invalid line: 9,4807.038{chr(0)}N",
@@ -60,7 +79,8 @@ class Hidden(unittest.TestCase):
         for text in ("State transtion from IDLE to STARTING_SCAN", "macb 1f00100000.ethernet eth0: Link is Up - 100Mbps/Full - flow control off", " **** Adding lidar 47MDL9T0020193 handle 1744939200",
                      "phc2sys[123.456]: /dev/ptp0 sys offset       -12 s2 freq  +47012 delay   1103", "wlan1: AP-STA-POSSIBLE-PSK-MISMATCH 12:34:56:78:9a:bc", "Token missing or wrong.",
                      "Wrote 10.0000 MB in 0.12345 seconds (81.00 MB/s)", "wlan1: STA 12:34:56:78:9a:bc WPA: pairwise key handshake completed (RSN)",
-                     'Savig lidar buffer of size 500000 to "/media/usb/continousScanning_0001/lidar0004.laz"', "usb 1-1: New USB device found, idVendor=0bda, idProduct=8812"):
+                     'Savig lidar buffer of size 500000 to "/media/usb/continousScanning_0001/lidar0004.laz"', "usb 1-1: New USB device found, idVendor=0bda, idProduct=8812",
+                     "password authentication disabled", "Password for pi changed.", "wrong password, try again", "The password is wrong", "password is not set", "WPA: key_mgmt WPA-PSK CCMP", "WiFi: connected", "WIFI: up"):
             self.assertEqual(clean(text), text)
 
     def test_odd_entries(self):
@@ -113,6 +133,10 @@ class Lidar(unittest.TestCase):
         for pattern, *_ in SIMPLE:
             text = pattern.pattern.replace(r"(\d+)", "5").replace(" +", " ").replace("[Ii]", "i")
             self.assertTrue(pattern.search(text) and INTERESTING.search(line(text).encode()), text)
+
+    def test_a_clock_that_was_set_back(self):
+        found, _ = events(entries(*(line("Query lidar internal info failed.", at) for at in (1000, 1010, 400, 410, 409.5))))
+        self.assertEqual([(e["at"], e["times"]) for e in found], [(journal.local(START + 1000), 2), (journal.local(START + 400), 3)])
 
     def test_a_long_day(self):
         found, complete = events(entries(*(line(f"eth0: Link is {('Up', 'Down')[i % 2]}", i, None) for i in range(1500))))
@@ -237,6 +261,20 @@ class Asked(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((log["lines"], log["cut"]), (1, True))
         self.assertEqual(self.alive(), [])
 
+    async def test_endless_complaints(self):
+        self.enterContext(mock.patch.object(journal, "LIMIT_S", 4))
+        for first in ("", f"out({line('newest')!r})\n"):
+            self.journalctl(f"{first}while True: os.write(2, b'x' * 65536)")
+            start = time.monotonic()
+            if first:
+                self.assertTrue((await self.ask("/v1/logs?part=recorder"))["cut"])
+            else:
+                self.assertEqual((await self.ask("/v1/logs?part=recorder", 503))["error"], "no_log")
+            self.assertLess(time.monotonic() - start, 2)
+            self.assertEqual(self.alive(), [])
+        self.journalctl("print('No journal files were opened due to insufficient permissions.', file=sys.stderr, flush=True)\nwhile True: os.write(2, b'x' * 65536)")
+        self.assertEqual((await self.ask("/v1/logs?part=recorder", 503))["error"], "no_access")
+
     async def test_one_at_a_time(self):
         self.journalctl(f"time.sleep(1); out({line(ALL)!r})")
         first = asyncio.create_task(self.ask("/v1/logs?part=recorder"))
@@ -286,9 +324,28 @@ class Asked(unittest.IsolatedAsyncioTestCase):
                      "IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY\n -1 4ffbb4a3b2a94c2c8f1b0f8c5e1d2a3b Mon 2026-12-28 09:00:01 UTC Mon 2026-12-28 10:00:02 UTC\n"
                      "  0 5ffbb4a3b2a94c2c8f1b0f8c5e1d2a3b Tue 2026-12-29 09:00:01 UTC Tue 2026-12-29 10:00:02 UTC"):
             self.journalctl(f"out({text!r})")
-            found = (await self.ask("/v1/logs/starts", schema="LogStarts"))["starts"]
-            self.assertEqual([s["start"] for s in found], [0, -1])
-            self.assertEqual(found[1]["first_at"], journal.local(1798448401))
+            self.service.journal._starts = None
+            answer = await self.ask("/v1/logs/starts", schema="LogStarts")
+            found = answer["starts"]
+            self.assertEqual(([s["start"] for s in found], answer["limited"]), ([0, -1], False))
+            self.assertEqual((found[1]["first_at"], found[1]["last_at"]), (journal.local(1798448401), journal.local(1798452002)))
+            self.assertLess(abs(datetime.fromisoformat(found[0]["last_at"]).timestamp() - time.time()), 3)  # this one goes on
+        self.assertEqual(len(self.calls()), 2)
+        await self.ask("/v1/recording/start", schema="CommandResult", method="POST")
+        answer = await self.ask("/v1/logs/starts", schema="LogStarts")
+        self.assertEqual((answer["starts"][1], answer["limited"], len(self.calls())), (found[1], False, 2))  # known already
+
+    async def test_starts_during_a_recording(self):
+        self.journalctl("time.sleep(60)")
+        busy = asyncio.create_task(self.ask("/v1/logs/starts", schema="LogStarts"))
+        await asyncio.sleep(0.5)
+        await self.ask("/v1/recording/start", schema="CommandResult", method="POST")  # begins meanwhile
+        answer = await asyncio.wait_for(busy, 3)
+        self.assertEqual(([s["start"] for s in answer["starts"]], answer["limited"], self.alive()), ([0], True, []))
+        booted = float(pathlib.Path("/proc/uptime").read_text().split()[0])
+        self.assertLess(abs(time.time() - booted - datetime.fromisoformat(answer["starts"][0]["first_at"]).timestamp()), 3)
+        self.assertEqual((await self.ask("/v1/logs/starts", schema="LogStarts"))["limited"], True)
+        self.assertEqual(len(self.calls()), 1)
 
     async def test_lidar_events(self):
         self.journalctl(f"out({line('eth0: Link is Down', 5, None)!r}, {line('nothing')!r}, {line('Waking the lidar', 1)!r})")
@@ -369,9 +426,33 @@ class Settings(unittest.TestCase):
                 file.write_text(old)
                 before = load(file)
                 script.write_text(source.replace("/etc/mandeye-gateway.toml", str(file)).replace("/var/lib/mandeye-gateway/", f"{folder}/").replace('[ "$(id -u)" = 0 ]', "true").replace("systemctl", "true"))
+                script.write_text(script.read_text().replace("/opt/mandeye-gateway", str(pathlib.Path(__file__).parents[1])))
                 run = lambda *a: subprocess.run(["sh", script, *a], capture_output=True).returncode  # noqa: E731
                 for word, allowed in (("off", False), ("off", False), ("on", True), ("off", False), ("on", True)):
                     off.touch()
                     self.assertEqual((run("statistics", word), load(file).statistics.allowed, load(file).logs.allowed, off.exists()), (0, allowed, True, not allowed))
                 self.assertEqual(load(file), before)
                 self.assertEqual((run("logs", "off"), load(file).logs.allowed, run("logs", "maybe"), run("logs")), (0, False, 2, 2))
+
+    def test_the_command_and_settings_written_by_hand(self):
+        from mandeye_gateway.config import load
+        source = (pathlib.Path(__file__).parents[2] / "installer/files/mandeye-remote").read_text().replace("/opt/mandeye-gateway", str(pathlib.Path(__file__).parents[1]))
+        with tempfile.TemporaryDirectory() as folder:
+            file, off, script = (pathlib.Path(folder, x) for x in ("a.toml", "logs-off", "script"))
+            script.write_text(source.replace("/etc/mandeye-gateway.toml", str(file)).replace("/var/lib/mandeye-gateway/", f"{folder}/").replace('[ "$(id -u)" = 0 ]', "true").replace("systemctl", "echo systemctl"))
+            run = lambda word: subprocess.run(["sh", script, "logs", word], capture_output=True, text=True)  # noqa: E731
+            for text in ("[logs]\n  allowed = true  # mine\n", "[ logs ]\nallowed=true\n", "  [logs]  # mine\n\tallowed   =   true\n[map]\n", "[ logs ]\nmost_kb = 500\n"):
+                file.write_text(f'token = "{TOKEN}"\n{text}')
+                file.chmod(0o640)
+                for word in ("off", "on"):
+                    r = run(word)
+                    self.assertEqual((r.returncode, load(file).logs.allowed, file.stat().st_mode & 0o777), (0, word == "on", 0o640), (text, r.stderr))
+                self.assertEqual("# mine" in text, "# mine" in file.read_text())
+            for text in ("logs.allowed = true\n", "logs = { allowed = true }\n", "[logs]\n\"allowed\" = true\n", "[map]\nnonsense\n"):  # right or wrong, but not to be changed by a few patterns
+                file.write_text(f'token = "{TOKEN}"\n{text}')
+                off.touch()
+                before = file.read_text()
+                r = run("on" if "nonsense" in text else "off")
+                self.assertEqual((r.returncode, file.read_text(), r.stdout, off.exists()), (1, before, "", True), text)
+                self.assertIn("Not changed", r.stderr)
+            self.assertEqual(sorted(f.name for f in pathlib.Path(folder).iterdir()), ["a.toml", "logs-off", "script"])

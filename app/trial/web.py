@@ -579,6 +579,15 @@ def maintenance(b, s):
         b.tap("log-save")
     text = pathlib.Path(d.value.path()).read_text()
     assert "Adding lidar SIM0001" in text and "4807" not in text and d.value.suggested_filename.endswith(".txt"), text
+    slow = lambda route: (b.page.wait_for_timeout(1500), route.continue_())  # noqa: E731
+    b.page.route("**/v1/logs?*", slow)
+    b.tap("log-read")
+    b.tap("log-wifi")  # something else is chosen before the answer comes
+    b.see("Invalid line: (removed)", 8, "log-text")
+    with b.page.expect_download() as d:
+        b.tap("log-save")
+    assert "log recorder" in d.value.suggested_filename, d.value.suggested_filename
+    b.page.unroute("**/v1/logs?*", slow)
     b.tap("log-kernel")
     b.tap("log-warnings")
     b.tap("log-read")
@@ -595,7 +604,8 @@ def maintenance(b, s):
     s.record(3)
     b.tap("log-recorder")
     b.tap("log-read")
-    b.see("only the newest 500 lines", 8)
+    b.see("only the newest lines", 8)
+    assert len(s.call("GET", "/v1/logs/starts")["starts"]) == 3  # known already
     s.command("stop")
     for fault, words in (("refused", "may not read the scanner's log"), ("hang", "did not come in time")):
         subprocess.run(["docker", "exec", s.name, "sh", "-c", f"echo {fault} > /tmp/fault-journal"], check=True)
@@ -612,6 +622,9 @@ def maintenance(b, s):
     b.tap("back")
     b.tap("statistics")
     b.see("of 1041 packets/s", 8)
+    b.page.route("**/v1/statistics", lambda route: route.fulfill(status=503, json={"error": "busy", "message": "Too busy."}))
+    b.see("Too busy. These are the last values.", 8, "statistics-hint")
+    b.page.unroute("**/v1/statistics")
     s.freeze()
     b.see("No connection to the scanner", 20, "statistics-hint")
     before = questions()

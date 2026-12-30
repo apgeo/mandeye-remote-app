@@ -63,6 +63,8 @@ install)
   cmp /tmp/settings /etc/mandeye-gateway.toml || fail "other settings changed"
   sed -i '/^\[statistics\]/,/^\[/{/^allowed/d}' /etc/mandeye-gateway.toml; mandeye-remote statistics off >/dev/null; [ "$(allowed)" = "False True" ] || fail "a missing line is not added"
   sed -i '/^\[statistics\]/,$d' /etc/mandeye-gateway.toml; mandeye-remote statistics off >/dev/null; [ "$(allowed)" = "False True" ] || fail "settings of an older version"
+  printf 'logs = { allowed = true }\n' | cat - /tmp/settings > /etc/mandeye-gateway.toml; cp /etc/mandeye-gateway.toml /tmp/odd
+  ! mandeye-remote logs off >/dev/null 2>&1 && cmp /tmp/odd /etc/mandeye-gateway.toml || fail "settings changed that cannot be read"
   cp -p /tmp/settings /etc/mandeye-gateway.toml
   [ "$(stat -c '%a %U' /tmp/settings)" = "$(stat -c '%a %U' /etc/mandeye-gateway.toml)" ] || fail "other rights on the settings"
   touch /var/lib/mandeye-gateway/logs-off

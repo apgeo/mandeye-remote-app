@@ -146,6 +146,32 @@ class Numbers(unittest.IsolatedAsyncioTestCase):
         self.computer.write("proc/20/stat", "20 (new) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 999 1000 9000 0 0\n")
         self.assertNotIn("new", [p["name"] for p in (await self.statistics.read())["processes"]])
 
+    async def test_an_old_clock_is_not_shown_as_the_one_of_now(self):
+        self.computer.at(self.now)
+        self.assertEqual((await self.statistics.read(None, self.journal))["clock"]["network_ns"], -12)
+        seen = []
+        for _ in range(35):  # somebody has switched the logs off
+            self.later(2)
+            seen.append((await self.statistics.read(None, None))["clock"])
+        self.assertIsNotNone(seen[10])
+        self.assertIsNone(seen[-1])
+
+    async def test_a_clock_that_is_just_being_moved_is_not_steady(self):
+        for state, steady in enumerate((False, False, True, True)):
+            self.statistics.ask = lambda *_, s=state: f"phc2sys[1.2]: /dev/ptp0 sys offset -12 s{s} freq +47000 delay 1"
+            self.statistics._clock()
+            self.assertEqual(self.statistics._known("clock")["network_steady"], steady, state)
+
+    async def test_switched_off_during_the_measurement(self):
+        self.computer.at(self.now)
+        for name in ("_look", "_compare", "_clock", "_wifi"):
+            real = getattr(self.statistics, name)
+            with mock.patch.object(self.statistics, name, lambda *a, real=real: (self.statistics.forget(), real(*a), self.statistics.forget())[1]):
+                self.statistics.forget()
+                self.assertIn("services", await self.statistics.read("10.55.0.20", self.journal), name)
+            self.later(2)
+            self.assertIn("services", await self.statistics.read("10.55.0.20", self.journal), name)
+
     async def test_phones_share_one_look_and_programs_are_rare(self):
         self.computer.once()
         self.computer.at(self.now)
@@ -252,6 +278,13 @@ class Served(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((r.status, (await r.json())["statistics"]), (200, "off"))
         self.assertEqual((await self.ask(409))["error"], "switched_off")
         self.assertEqual(new(), [])
+
+    async def test_switched_off_meanwhile(self):
+        busy = asyncio.create_task(self.ask(409))
+        await asyncio.sleep(0.4)
+        async with self.http.put(self.url + "switches", json={"statistics": False}) as r:
+            self.assertEqual(r.status, 200)
+        self.assertEqual((await busy)["error"], "switched_off")
 
     async def test_a_look_that_hangs(self):
         import threading

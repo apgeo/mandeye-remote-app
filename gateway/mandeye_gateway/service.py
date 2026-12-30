@@ -308,6 +308,10 @@ class Service:
         """Not while it starts: a scanner that finds no lidar stays so, and then its log matters most."""
         return bool(is_busy(self.sample.state) or self.tracker.active)
 
+    async def log_starts(self, gone):
+        starts, limited = await self.journal.starts(gone, self._records)
+        return {"starts": starts, "limited": limited}
+
     async def logs(self, part, start, warnings, gone):
         return await self.journal.part(part, start, warnings, gone, self._records)
 
