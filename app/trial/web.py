@@ -6,6 +6,7 @@ Chromium opens the page under an invented host name, because browsers treat 127.
 """
 import concurrent.futures
 import io
+import json
 import os
 import pathlib
 import re
@@ -13,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
@@ -23,6 +24,7 @@ from trial import TOKEN, Scanner, two_ports  # noqa: E402
 SHOTS = pathlib.Path(os.environ.get("SHOTS", "/tmp"))
 BROWSER = os.environ.get("BROWSER", "chromium")
 HOST = "scanner.test" if BROWSER == "chromium" else "127.0.0.1"
+APP = json.loads((pathlib.Path(__file__).parents[1] / "app.json").read_text())["expo"]["version"]
 PHONE = {"viewport": {"width": 412, "height": 915}, "device_scale_factor": 2}
 
 
@@ -145,6 +147,19 @@ def main_functions(b, s):
     b.see("Alerts need the Android app", 3, "no-alerts")
     assert not b.id("scan").count() and not b.id("notifications").count()
     b.shot("settings")
+    info = s.call("GET", "/v1/info")
+    said = b.id("versions").inner_text()
+    assert info["features"] and all(x in said for x in (APP, info["gateway_version"], f"{info['controller']['version']}, build {info['controller']['hash']}", info["controller"]["hardware"].removesuffix(".h"))), (said, info)
+    b.tap("versions-help")
+    b.see(f"modified version of mandeye_controller, based on {info['controller']['version']}. It is not made or endorsed by the original project", 3, "versions-about")
+    b.id("versions").scroll_into_view_if_needed()
+    b.shot("versions")
+    b.context.route("https://github.com/**", lambda r: r.fulfill(body="the original project"))
+    with b.context.expect_page() as original:
+        b.tap("versions-link")
+    original.value.wait_for_load_state()
+    assert original.value.url == "https://github.com/JanuszBedkowski/mandeye_controller", original.value.url
+    original.value.close()
     b.tap("disconnect")
     b.id("address").wait_for()
     assert TOKEN not in b.page.evaluate("JSON.stringify(localStorage)")
@@ -258,6 +273,84 @@ def survey_steps(b, s):
     b.asked = [u for u in b.asked if not u.startswith("blob:")]
     b.clean(*GONE)
     return f"{len(survey['marks'])} marks, notes in {', '.join(survey['notes_files'])}"
+
+
+def rename(b, s):
+    """A new name with the scanner, without it and after a restart, and when somebody else changed it meanwhile."""
+    there = lambda: s.call("GET", "/v1/surveys")["surveys"][0]  # noqa: E731
+
+    def away(on=True):
+        """The scanner is out of reach, but the page can still be loaded"""
+        b.context.route("**/v1/**", lambda r: r.abort()) if on else b.context.unroute("**/v1/**")
+        if on:
+            b.page.reload()
+            b.see("Connecting", 10, "state")
+            b.tap("tab-Surveys")
+
+    def give(name):
+        b.tap("rename")
+        b.id("rename-text").fill("  ")
+        assert not b.id("rename-save").is_enabled(), "an empty name can be saved"
+        b.id("rename-text").fill(name)
+        b.tap("rename-save")
+        b.see(name, 5, "title")
+
+    b.open()
+    b.see("Safe to switch off", 15, "safe")
+    b.tap("start")
+    b.see("Recording", 10, "state")
+    time.sleep(6)
+    b.tap("stop")
+    b.see("Ready", 20, "state")
+    b.tap("tab-Surveys")
+    b.page.get_by_role("button", name="Unnamed survey, details").first.click()  # the other one began with the scanner
+    b.id("note").fill("Seil 20 m")  # typed, but not saved yet
+    give("Halle 1")
+    s.until("name on the scanner", lambda _: there()["name"] == "Halle 1", 8)
+    b.id("name-on-scanner").wait_for(state="detached", timeout=5000)
+    b.tap("save")
+    b.see("Saved on the scanner", 10)
+    assert (there()["name"], there()["note"]) == ("Halle 1", "Seil 20 m"), there()
+    files = s.files()
+
+    away()
+    b.page.get_by_role("button", name="Halle 1, details").click()
+    give("Große Halle")
+    b.see("On the scanner: Halle 1", 3, "name-on-scanner")
+    b.see(there()["segments"][0]["folder"], 3)
+    b.see("sent by itself", 3, "rename-waits")
+    b.shot("rename-waits")
+    away()  # the app is opened again
+    b.see("On the scanner: Halle 1", 5)
+    b.shot("rename-list")
+    b.page.get_by_role("button", name="Große Halle, details").click()
+    with b.page.expect_download(timeout=8000) as got:
+        b.tap("share")
+    assert got.value.suggested_filename.endswith("Halle.txt") and pathlib.Path(got.value.path()).read_text("utf-8").startswith("Große Halle\n"), got.value.suggested_filename
+    assert there()["name"] == "Halle 1"
+    away(False)
+    sent = s.until("the name after the link is back", lambda _: there()["name"] == "Große Halle", 25)
+    b.id("name-on-scanner").wait_for(state="detached", timeout=5000)
+
+    for mine in (True, False):
+        away()
+        b.page.get_by_role("button", name=f"{there()['name']}, details").click()
+        give("Meine Halle" if mine else "Noch eine")
+        s.call("PUT", f"/v1/surveys/{there()['id']}", {"name": "Ihre Halle"})  # another phone
+        away(False)
+        b.see("Which one is right?", 25, "rename-asks")
+        time.sleep(1)
+        assert there()["name"] == "Ihre Halle", "replaced without asking"
+        b.shot("rename-asks")
+        b.tap("rename-mine" if mine else "rename-theirs")
+        b.id("rename-asks").wait_for(state="detached", timeout=5000)
+        kept = "Meine Halle" if mine else "Ihre Halle"
+        b.see(kept, 5, "title")
+        s.until("the chosen name", lambda _: there()["name"] == kept, 10)
+    assert s.files() == files, "files were renamed"
+    b.asked = [u for u in b.asked if not u.startswith("blob:")]
+    b.clean(*GONE)
+    return f"sent {sent} s after the link was back"
 
 
 def pictures(b, s):
@@ -390,6 +483,8 @@ def other_scanner(b, s):
 
 def demo(b, s):
     b.open("")
+    b.see(APP, 5, "versions")
+    b.see("shown while one is connected", 2, "versions")
     b.tap("demo")
     b.see("DEMO")
     b.see("Ready", 3, "state")
@@ -400,16 +495,36 @@ def demo(b, s):
     b.tap("tab-Scanner")
     b.tap("stop")
     b.see("Ready", 5, "state")
+    b.tap("tab-Surveys")
+    b.page.get_by_role("button", name="Unnamed survey, details").click()
+    b.tap("rename")
+    b.id("rename-text").fill("Probe")
+    b.tap("rename-save")
+    b.see("Probe", 5, "title")
+    b.id("name-on-scanner").wait_for(state="detached", timeout=5000)
+    b.tap("tab-Settings")
+    b.see("made up by this app", 3, "versions")
     assert not [u for u in b.asked if "/v1/" in u], b.asked
     b.clean()
 
 
 def picture(b):
-    """Share of the view that is drawn on, and the number of white pixels (way and scanner)"""
+    """Share of the view that is drawn on, and the number of white pixels (the way)"""
     image = Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB")
     colors = image.getcolors(1 << 24)
     drawn = sum(n for n, c in colors if max(abs(a - b) for a, b in zip(c, (16, 20, 24))) > 6)
     return drawn / (image.width * image.height), sum(n for n, c in colors if min(c) > 250), image.tobytes()
+
+
+def scanner_sign(b):
+    """The orange arrowhead: number of pixels, and its box from the middle of the view in CSS pixels: left, top, right, bottom"""
+    image = Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB")
+    red, green, blue = image.split()
+    mask = ImageChops.multiply(ImageChops.multiply(red.point(lambda v: 255 * (v > 250)), green.point(lambda v: 255 * (117 < v < 128))), blue.point(lambda v: 255 * (v < 6)))
+    box = mask.getbbox()
+    assert box, "no arrowhead"
+    f = b.page.evaluate("devicePixelRatio")
+    return mask.histogram()[255], [round(v / f - size / f / 2) for v, size in zip(box, image.size * 2)]
 
 
 def differ(a, b):
@@ -452,12 +567,15 @@ def live_view(b, s):
     b.see("pictures per second", 10, "live")
     time.sleep(2)
     first = picture(b)
-    assert first[0] > 0.05 and first[1] > 50, first[:2]
+    assert first[0] > 0.05, first[0]
+    sign, (left, top, right, bottom) = scanner_sign(b)
+    assert sign > 800 and top < -12 and 2 < bottom < 20 and abs(left + right) <= 3, (sign, left, top, right, bottom)  # in the middle, points away from the viewer
     assert s.viewers() == 1, s.viewers()
     b.shot("live-behind")
     b.tap("from")
     time.sleep(1)
     assert picture(b)[0] > 0.02
+    assert scanner_sign(b)[1][1] < -18, scanner_sign(b)
     b.shot("live-above")
     rate = int(re.search(r"Live, (\d+)", b.id("live").inner_text())[1])
     assert b.page.evaluate(f"{GL}.getError()") == 0
@@ -499,6 +617,7 @@ def map_view(b, s):
     s.freeze_live()
     before = at_rest(b)
     assert before[0] > 0.1 and before[1] > 100, before[:2]
+    near = scanner_sign(b)
     box = b.page.locator("canvas").bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     moves = {}
@@ -515,6 +634,9 @@ def map_view(b, s):
     b.page.mouse.wheel(0, 500)
     time.sleep(0.3)
     moves["wheel"] = differ(before[2], picture(b)[2])
+    far = scanner_sign(b)
+    assert abs(far[0] / near[0] - 1) < 0.1 and max(abs(x - y) for x, y in zip(far[1], near[1])) <= 1, f"the arrowhead is not the same from far away: {near} {far}"
+    b.shot("map-far")
     b.page.mouse.wheel(0, -500)
     assert (d := differ(before[2], at_rest(b)[2])) < 0.005, f"zoomed back, {d:.1%} of the picture is different"
     if BROWSER == "chromium":
@@ -530,6 +652,7 @@ def map_view(b, s):
     time.sleep(0.7)
     after = at_rest(b)
     assert differ(now[2], after[2]) < 0.005 and after[0] > 0.1, "the picture is not the same after the loss"
+    assert scanner_sign(b) == near, "the arrowhead is not the same after the loss"
     assert b.page.evaluate(f"{GL}.getError()") == 0
     s.freeze_live(False)
     b.see("Following", 20, "live")
@@ -796,7 +919,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, switch_off, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):

@@ -4,12 +4,14 @@ usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb 
 Needs pillow and av. Shows what a person would see: it reads the screen and the notifications, and taps buttons by their label.
 """
 import io
+import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import av
@@ -165,6 +167,26 @@ def main_functions(s):
     wait("Do not move", 12)
     wait("Ready", 60)
     assert len(s.files()) >= 3, s.files()
+    info = s.call("GET", "/v1/info")
+    tap("Settings")
+    down_to("versions-help")
+    tap("versions-help")
+    wait("not made or endorsed by the original project", 5)
+    swipe()
+    time.sleep(1)
+    shot("versions")
+    for said in (json.loads((pathlib.Path(__file__).parents[1] / "app.json").read_text())["expo"]["version"], info["gateway_version"], f"{info['controller']['version']}, build {info['controller']['hash']}"):
+        assert any(said in x for x in texts()), (said, texts())
+
+
+def down_to(name):
+    """The settings are long."""
+    for _ in range(25):
+        if any(n[3] == name for n in screen()):
+            return
+        swipe()
+        time.sleep(0.5)
+    raise AssertionError(f"{name} was not found further down; screen: {texts()}")
 
 
 def write(field, text):
@@ -214,6 +236,62 @@ def survey_steps(s):
     shot("steps-details")
     assert len(saved()["notes_files"]) == 2, saved()["notes_files"]
     return "both marks and the notes are on the stick"
+
+
+def rename(s):
+    """A new name without the scanner survives the end of the app and is sent later. One that was changed on the scanner meanwhile is not replaced without asking."""
+    write("name", "Hall 1")
+    tap("Start")
+    wait("Stop", 10)
+    time.sleep(6)
+    tap("Stop")
+    wait("Hall 1 finished", 25)
+    there = lambda: s.call("GET", "/v1/surveys")["surveys"][0]  # noqa: E731
+    survey = there()["id"]
+    entry = f"survey-{survey}"
+
+    def give(name):
+        tap("rename")
+        time.sleep(1.5)  # the old name is selected then
+        adb("shell", "input", "text", name.replace(" ", "%s"))
+        adb("shell", "input", "keyevent", "111")
+        tap("rename-save")
+        wait(name, 5)
+
+    gateway(s, "STOP")
+    wait("Link lost", 25)
+    tap("Surveys")
+    tap(entry)
+    give("Great hall")
+    wait("On the scanner: Hall 1", 5)
+    shot("rename-waits")
+    adb("shell", "am", "force-stop", APP)
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("Surveys", 40)
+    tap("Surveys")
+    wait("On the scanner: Hall 1", 10)
+    tap(entry)
+    wait("Great hall", 5)
+    gateway(s, "CONT")
+    sent = s.until("the name after the link is back", lambda _: there()["name"] == "Great hall", 40)
+    wait("On the scanner:", 10, gone=True)
+    gateway(s, "STOP")
+    tap("tab-Scanner")
+    wait("Link lost", 25)
+    tap("tab-Surveys")
+    give("Mine")
+    other = threading.Thread(target=s.call, args=("PUT", f"/v1/surveys/{survey}", {"name": "Theirs"}))  # another phone, whose request waits already when the scanner wakes up
+    other.start()
+    time.sleep(1)
+    gateway(s, "CONT")
+    other.join()
+    wait("Which one is right?", 40)
+    shot("rename-asks")
+    assert there()["name"] == "Theirs", there()
+    tap("rename-theirs")
+    wait("Which one is right?", 5, gone=True)
+    wait("Theirs", 5)
+    return f"sent {sent} s after the link was back"
 
 
 def hold(name, ms):
@@ -304,6 +382,10 @@ def follow(s):
     tap("where-phone")
     wait("Automatic", 5)
     shot("follow-settings")
+    down_to("check-weak")
+    tap("check-weak")
+    wait("How to tell you:", 5)
+    shot("follow-message")
     tap("tab-Scanner")
     tap("Start")
     wait("Stop", 10)
@@ -954,7 +1036,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
