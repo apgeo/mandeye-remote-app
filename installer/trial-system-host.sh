@@ -53,7 +53,7 @@ n=0; jobs=
 start() {  # every scenario on its own virtual scanner, all at the same time
   n=$((n + 1)); (dir=/run/t/$n; port=$((2222 + n)); mkdir -p $dir; scenario "$@") > $n.log 2>&1 & jobs="$jobs $!"
 }
-start "new access point" reboot old_works refuses replace own_works reboot own_works replug own_works again own_works uninstall old_works reboot old_works same
+start "new access point" reboot old_works refuses replace own_works logs_and_statistics reboot own_works replug own_works again own_works uninstall old_works reboot old_works same
 start "5 GHz does not work, switched off from the app" reboot no_5ghz replace own_works app_switches_off gone
 start "new access point does not work" reboot broken replace_fails kept_works uninstall old_works same
 start "keep the old access point" reboot keep kept_works kept_replug kept_works usb2_choice uninstall old_works same

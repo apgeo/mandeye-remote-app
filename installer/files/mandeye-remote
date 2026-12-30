@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | rest MINUTES | rest off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | rest MINUTES | rest off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
@@ -25,6 +25,15 @@ case ${1:-} in
       *) echo "usb2 on or usb2 off?" >&2; exit 2;;
     esac
     echo "This counts from the next start of the scanner.";;
+  statistics|logs)  # may the app show them? off: it cannot switch them on. on: also if somebody switched them off in the app
+    case ${2:-} in on) allowed=true;; off) allowed=false;; *) echo "$1 on or $1 off?" >&2; exit 2;; esac
+    settings=/etc/mandeye-gateway.toml
+    if sed -n "/^\[$1\]/,/^\[/p" $settings | grep -q '^allowed *='; then sed -i "/^\[$1\]/,/^\[/s/^allowed *= *[a-z]*/allowed = $allowed/" $settings
+    elif grep -q "^\[$1\]" $settings; then sed -i "/^\[$1\]/a allowed = $allowed" $settings
+    else printf '\n[%s]\nallowed = %s\n' "$1" $allowed >> $settings; fi
+    [ $allowed = false ] || rm -f "/var/lib/mandeye-gateway/$1-off"
+    systemctl try-restart mandeye-gateway.service
+    echo "Done. The phone connects again by itself. A recording goes on.";;
   rest)  # stop the lidar's motor after so many minutes without a recording. "lidar_rest_after_s" in mandeye_config.json on the stick comes before it
     case ${2:-} in
       off) seconds=0;;
@@ -63,7 +72,7 @@ case ${1:-} in
     rmdir /etc/systemd/system/mandeye_controller.service.d 2>/dev/null || true
     rm -f /etc/mandeye-remote/hostapd.conf /etc/mandeye-remote/dnsmasq.conf /etc/mandeye-remote/nftables.conf /etc/mandeye-remote/network.sh /etc/mandeye-remote/wifi-switch
     rmdir /etc/mandeye-remote 2>/dev/null || true
-    rm -rf /opt/mandeye-gateway /var/lib/mandeye-remote
+    rm -rf /opt/mandeye-gateway /var/lib/mandeye-remote /var/lib/mandeye-gateway
     systemctl daemon-reload
     systemctl try-reload-or-restart NetworkManager.service 2>/dev/null || true
     [ -z "$restart" ] || systemctl restart --no-block mandeye_controller.service

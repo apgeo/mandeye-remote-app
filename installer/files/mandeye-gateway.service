@@ -8,8 +8,13 @@ StartLimitIntervalSec=0
 User=@USER@
 # for vcgencmd (power supply state)
 SupplementaryGroups=video
+# to read the scanner's log when the app asks for it; it gives no other right
+SupplementaryGroups=systemd-journal
 # here it asks mandeye-poweroff to switch the scanner off
 RuntimeDirectory=mandeye-gateway
+# here it remembers what was switched off in the app
+StateDirectory=mandeye-gateway
+StateDirectoryMode=0700
 Environment=PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m mandeye_gateway
 Restart=always
