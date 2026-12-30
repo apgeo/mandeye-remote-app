@@ -122,7 +122,9 @@ broken) mkdir -p /etc/systemd/system/mandeye-ap.service.d; printf '[Service]\nEx
 replace_fails)
   ! sh $setup --interface wlan0 --country RO --replace-wifi > /tmp/out 2>&1 || fail "reported success"
   tail -1 /tmp/out | grep -q 'ssid=TEST-AP' || { tail -3 /tmp/out; fail "no code for the old access point"; }; ok "gives up and brings the old one back";;
-keep) sh $setup --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail install; }; ok installed;;
+keep)
+  i=0; until ip -4 address show dev wlan0 | grep -q inet || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done  # dhcpcd sets it some seconds after the start
+  sh $setup --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail install; }; ok installed;;
 kept_works)
   printf '%s' "$(code)" | grep -q 'url=http://192.168.4.1:8080&.*ssid=TEST-AP&password=old%20pass%26word%3D1&' || fail "wrong code"
   phone_joins TEST-AP 'old pass&word=1' || fail "phone cannot join"
