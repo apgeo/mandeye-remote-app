@@ -3,7 +3,7 @@ import { Text, TextInput, View } from 'react-native';
 import { odometry } from '../odometry'; // without extension: odometry.web.ts takes its place in a browser
 import { KINDS, type Kind, type Quality, set, type Where } from '../odometryTypes.ts';
 import { share } from '../share';
-import { Button, Card, color, s } from '../ui.tsx';
+import { Button, Card, color, Group, s } from '../ui.tsx';
 import { SpeedTrial } from './SpeedTrial.tsx';
 
 const WHERE: [Where, string][] = [['scanner', 'Scanner'], ['phone', 'Phone'], ['both', 'Both']];
@@ -40,33 +40,43 @@ export function OdometrySettings() {
   return (
     <>
       <Text style={s.heading}>Way and map</Text>
-      <Text style={s.dim}>Calculated by. "Both" compares two methods and tells when they disagree. Changing this or the quality begins a new map.</Text>
-      <View style={s.buttons}>
-        {WHERE.map(([w, name]) => <Button key={w} testID={`where-${w}`} label={name} tone={all.where === w ? 'active' : 'quiet'} onPress={() => put(['where'], w)} />)}
-      </View>
+      <Group>
+        <Text style={s.label}>Calculated by</Text>
+        <Text style={s.dim}>"Both" compares two methods and tells when they disagree. Changing this or the quality begins a new map.</Text>
+        <View style={s.buttons}>
+          {WHERE.map(([w, name]) => <Button key={w} testID={`where-${w}`} label={name} tone={all.where === w ? 'active' : 'quiet'} onPress={() => put(['where'], w)} />)}
+        </View>
+      </Group>
       {all.where === 'scanner' ? <Text style={s.dim}>The messages about the way need the calculation on the phone.</Text> : (
         <>
-          <Text style={s.dim}>Quality. "Automatic" becomes faster when the phone falls behind or gets hot.</Text>
-          <View style={[s.buttons, { flexWrap: 'wrap' }]}>
-            {QUALITY.map(([q, name]) => <Button key={q} testID={`quality-${q}`} label={name} tone={all.quality === q ? 'active' : 'quiet'} onPress={() => put(['quality'], q)} />)}
-          </View>
-          <Text style={s.dim}>When you come back to a place that was mapped before, the app says how far the map is off, and offers to straighten it.</Text>
-          <Button testID="loops-automatic" label={`Straighten the map by itself: ${all.loops.automatic ? 'on' : 'off'}`} tone={all.loops.automatic ? 'active' : 'quiet'}
-            onPress={() => put(['loops', 'automatic'], !all.loops.automatic)} />
-          <Text style={s.dim}>Messages</Text>
+          <Group>
+            <Text style={s.label}>Quality</Text>
+            <Text style={s.dim}>"Automatic" becomes faster when the phone falls behind or gets hot.</Text>
+            <View style={[s.buttons, { flexWrap: 'wrap' }]}>
+              {QUALITY.map(([q, name]) => <Button key={q} testID={`quality-${q}`} label={name} tone={all.quality === q ? 'active' : 'quiet'} onPress={() => put(['quality'], q)} />)}
+            </View>
+          </Group>
+          <Group>
+            <Text style={s.label}>Coming back to a mapped place</Text>
+            <Text style={s.dim}>The app says how far the map is off, and offers to straighten it.</Text>
+            <Button testID="loops-automatic" label={`Straighten the map by itself: ${all.loops.automatic ? 'on' : 'off'}`} tone={all.loops.automatic ? 'active' : 'quiet'}
+              onPress={() => put(['loops', 'automatic'], !all.loops.automatic)} />
+          </Group>
+          <Text style={s.label}>Messages</Text>
+          <Text style={s.dim}>Tap one to change how it is told.</Text>
           {(Object.keys(KINDS) as Kind[]).map((k) => {
             const c = all.checks[k];
             const how = !c.on ? 'off' : WAYS.filter(([w]) => c[w]).map(([, name]) => name.toLowerCase()).join(', ') || 'only kept in the list';
-            return (
-              <View key={k} style={{ gap: 10 }}>
-                <Button testID={`check-${k}`} label={`${KINDS[k].name}: ${how}`} onPress={() => setKind(kind === k ? null : k)} />
-                {kind === k && (
-                  <View style={[s.buttons, { flexWrap: 'wrap' }]}>
-                    <Button testID={`check-${k}-on`} label={c.on ? 'On' : 'Off'} tone={c.on ? 'active' : 'quiet'} onPress={() => put(['checks', k, 'on'], !c.on)} />
-                    {c.on && WAYS.map(([w, name]) => <Button key={w} testID={`check-${k}-${w}`} label={name} tone={c[w] ? 'active' : 'quiet'} onPress={() => put(['checks', k, w], !c[w])} />)}
-                  </View>
-                )}
-              </View>
+            const message = <Button key={k} testID={`check-${k}`} label={`${KINDS[k].name}: ${how}`} open={kind === k} onPress={() => setKind(kind === k ? null : k)} />;
+            return kind !== k ? message : (
+              <Group key={k} open>
+                {message}
+                <Text style={s.text}>{c.on ? 'How to tell you:' : 'You are not told of it:'}</Text>
+                <View style={[s.buttons, { flexWrap: 'wrap' }]}>
+                  <Button testID={`check-${k}-on`} label={c.on ? 'On' : 'Off'} tone={c.on ? 'active' : 'quiet'} onPress={() => put(['checks', k, 'on'], !c.on)} />
+                  {c.on && WAYS.map(([w, name]) => <Button key={w} testID={`check-${k}-${w}`} label={name} tone={c[w] ? 'active' : 'quiet'} onPress={() => put(['checks', k, w], !c[w])} />)}
+                </View>
+              </Group>
             );
           })}
         </>

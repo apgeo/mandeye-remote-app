@@ -12,10 +12,11 @@ export const TONE: Record<Tone, { back: string; text: string }> = {
   quiet: { back: '#36414b', text: '#ffffff' },
 };
 
-export function Button(p: { label: string; onPress: () => void; disabled?: boolean; big?: boolean; tone?: Tone; testID?: string }) {
+/** open: whether it shows what belongs to it, for a button that does so */
+export function Button(p: { label: string; onPress: () => void; disabled?: boolean; big?: boolean; tone?: Tone; open?: boolean; testID?: string }) {
   const tone = TONE[p.tone ?? 'quiet'];
   return (
-    <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ disabled: !!p.disabled }}
+    <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ disabled: !!p.disabled, expanded: p.open }} aria-expanded={p.open}
       disabled={p.disabled} onPress={p.onPress}
       style={({ pressed }) => [s.button, p.big && s.big, { backgroundColor: tone.back }, p.disabled && s.disabled, pressed && s.pressed]}>
       <Text style={[s.buttonText, p.big && s.bigText, { color: tone.text }]}>{p.label}</Text>
@@ -34,6 +35,9 @@ export function Row({ name, value, bad }: { name: string; value: string; bad?: b
 
 export const Card = ({ children }: { children: ReactNode }) => <View style={s.card}>{children}</View>;
 
+/** Choices that belong together, with what they are about. open: the one the user is working on */
+export const Group = ({ children, open }: { children: ReactNode; open?: boolean }) => <View style={[s.card, s.group, open && s.open]}>{children}</View>;
+
 export const s = StyleSheet.create({
   button: { flexGrow: 1, minHeight: 52, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   big: { minHeight: 96, borderRadius: 18 },
@@ -42,12 +46,15 @@ export const s = StyleSheet.create({
   buttonText: { fontSize: 17, fontWeight: '600' },
   bigText: { fontSize: 28, fontWeight: '700' },
   card: { backgroundColor: color.card, borderRadius: 14, padding: 16, gap: 10 },
+  group: { padding: 12, borderWidth: 2, borderColor: color.line },
+  open: { borderColor: color.key },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   name: { color: color.dim, fontSize: 16 },
   value: { color: color.text, fontSize: 16, fontWeight: '600', flexShrink: 1, textAlign: 'right', fontVariant: ['tabular-nums'] },
   text: { color: color.text, fontSize: 16, lineHeight: 22 },
   dim: { color: color.dim, fontSize: 15, lineHeight: 21 },
   heading: { color: color.text, fontSize: 20, fontWeight: '700' },
+  label: { color: color.text, fontSize: 17, fontWeight: '600' },
   input: { borderWidth: 1, borderColor: color.line, borderRadius: 10, paddingHorizontal: 14, minHeight: 50, color: color.text, fontSize: 17 },
   buttons: { flexDirection: 'row', gap: 12 },
 });
