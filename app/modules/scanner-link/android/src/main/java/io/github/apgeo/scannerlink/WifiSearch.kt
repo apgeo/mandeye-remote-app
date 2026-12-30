@@ -1,91 +1,104 @@
 package io.github.apgeo.scannerlink
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.wifi.WifiManager
-import android.os.Build
-import android.os.SystemClock
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+/** What [WifiSearch] needs from the phone. N: a network. */
+internal interface Phone<N> {
+  val now: Long
+  val wifiOn: Boolean
+  /** The WiFi networks this phone is in. */
+  fun wifis(): List<N>
+  fun isAlive(network: N): Boolean
+  /** Whether a scanner is there. */
+  fun answers(network: N): Boolean
+  /** Ask Android to join the scanner's WiFi. It opens a window for that, except perhaps when it was allowed before. */
+  fun ask()
+}
 
 /**
- * Finds the scanner's WiFi: the one this phone is already in, or else the one that Android is asked to join.
- * Android opens a window for that, so it is asked only once. Used by the thread of the link only.
+ * Finds the scanner's WiFi: the one this phone is already in, or else the one that Android is asked to join. Has no Android parts, so it can
+ * be checked on a PC. Used by the thread of the link; only [askNow], [joined] and [isElsewhere] also by others.
  */
-internal class WifiSearch(context: Context, private val target: Target, private val ask: () -> Unit) {
-  private val networks = context.getSystemService(ConnectivityManager::class.java)
-  private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-  private val others = mutableSetOf<Network>() // another scanner answers there
-  private var used: Network? = null // the phone was in it already
-  private var right = false
-  private var asked = false
-  private var askAt = 0L
+internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
+  private val others = mutableSetOf<N>() // a scanner answers there, but refuses the access code
+  private var last: N? = null // in use until now
+  private var used: N? = null // the same, if the phone was in it already
+  private var proven: N? = null // this scanner has sent its status there
+  private var askAt: Long? = 0
+  @Volatile private var joined: N? = null // through Android; can be found here a moment before Android tells
+  @Volatile private var wish = false
 
-  /** @return whether the scanner can be asked now. Otherwise call again a little later. */
-  fun found(): Boolean {
-    if (used != null && Link.network == used && networks.getNetworkCapabilities(used) == null) Link.network = null
-    if (Link.network != null) return true
-    used = null
-    if (!wifi.isWifiEnabled) {
-      Link.setState("wifi_off")
-      asked = right
-      askAt = SystemClock.elapsedRealtime() + BY_ITSELF_MS
-      return false
+  /** The WiFi of this phone is switched off. */
+  var isOff = false
+    private set
+
+  /** The phone is in the WiFi of a scanner that refuses the access code: another one, or the code has changed. */
+  @Volatile var isElsewhere = false
+    private set
+
+  fun askNow() { wish = true }
+
+  /** Android has joined this one for the app. */
+  fun joined(network: N) { joined = network }
+
+  private fun isKnown(network: N?) = network != null && network == used && network != joined
+
+  /**
+   * @param current the network in use
+   * @param recording as far as known: then it is worth asking again and again
+   * @return the network to use now. If null, call again a little later
+   */
+  fun find(current: N?, recording: Boolean): N? {
+    if (current != null && phone.isAlive(current)) {
+      last = current
+      return current
     }
-    if (Link.state == "wifi_off") Link.setState("waiting_wifi")
-    @Suppress("DEPRECATION")
-    for (network in networks.allNetworks) {
-      val can = networks.getNetworkCapabilities(network) ?: continue
-      if (network in others || !can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || !can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) continue
-      if (!answers(network)) continue
-      used = network
-      Link.network = network
-      return true
+    if (last != null) {
+      // The phone comes back by itself to a WiFi that it knows, but not to one that it joined for this app.
+      askAt = phone.now + if (isKnown(last)) KNOWN_MS else JOINED_MS
+      if (!isKnown(last)) proven = null // it had to be asked, so it no longer knows the one of before
+      last = null
+      used = null
     }
-    if (!asked && Build.VERSION.SDK_INT >= 29 && SystemClock.elapsedRealtime() >= askAt) {
-      asked = true
-      ask()
+    isOff = !phone.wifiOn
+    if (isOff) {
+      askAt = phone.now + if (proven != null) KNOWN_MS else SWITCHED_ON_MS
+      return null
     }
-    return false
+    others.retainAll { phone.isAlive(it) }
+    isElsewhere = others.isNotEmpty()
+    phone.wifis().firstOrNull { it !in others && phone.answers(it) }?.let {
+      last = it
+      used = it
+      return it
+    }
+    val now = phone.now
+    if (wish || askAt?.let { now >= it } == true) {
+      wish = false
+      askAt = if (recording) now + AGAIN_MS else null
+      phone.ask()
+    }
+    return null
   }
 
-  /** The scanner has sent its status. If this phone leaves its WiFi now, it comes back by itself and Android need not be asked. */
-  fun connected() {
-    if (used == null) return
-    right = true
-    asked = true
+  /** The scanner has sent its status through this network. */
+  fun connected(network: N?) {
+    if (isKnown(network)) proven = network
   }
 
-  /** The access code was refused. @return whether that was only another scanner, in whose WiFi the phone happened to be */
-  fun isOther(): Boolean {
-    val network = used ?: return false
-    if (right) return false
+  /** The access code was refused in this network. @return whether to go on, because the phone only happened to be in it */
+  fun isOther(network: N?): Boolean {
+    if (network == null || !isKnown(network) || network == proven) return false
     others += network
+    isElsewhere = true
+    last = null
     used = null
-    Link.network = null
+    askAt = phone.now
     return true
   }
 
-  /** Whether a scanner is there. Asked without the access code: any WiFi may be the current one. */
-  private fun answers(network: Network): Boolean = try {
-    val c = network.openConnection(URL(target.url + "/v1/info")) as HttpURLConnection
-    try {
-      c.connectTimeout = ANSWER_MS
-      c.readTimeout = ANSWER_MS
-      c.instanceFollowRedirects = false
-      c.responseCode == 401 && c.contentType.orEmpty().startsWith("application/json")
-    } finally {
-      c.disconnect()
-    }
-  } catch (e: IOException) {
-    false
-  }
-
   private companion object {
-    const val ANSWER_MS = 1500
-    const val BY_ITSELF_MS = 8000L // after WiFi was switched on, the phone may join a network it knows
+    const val SWITCHED_ON_MS = 8_000L // the phone may join a WiFi that it knows
+    const val JOINED_MS = 15_000L
+    const val KNOWN_MS = 60_000L
+    const val AGAIN_MS = 300_000L
   }
 }

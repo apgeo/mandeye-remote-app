@@ -204,10 +204,15 @@ test('where the scanner was at some time, by the time of the lidar', () => {
   check(105_000, 119_000);
   here.step({ kind: 'new' }, phone + 200_000); // the link was lost for longer
   for (let s = 0; s < 200; s++) here.step(pose(s * 1000), phone + 200_000);
-  here.step(pose(199_900), phone + 200_000);
-  check(119_000, 199_000);
-  here.step(pose(200_000, 3), phone + 200_100);
-  assert.equal(here.at(phone + 200_100), null, 'lost');
+  here.step(pose(199_900), phone + 200_000); // the last place, which can be old
+  assert.equal(here.at(phone + 199_900), null, 'not sure yet');
+  here.step(pose(200_000), phone + 200_100);
+  check(119_000, 199_900);
+  here.step(pose(200_100, 3), phone + 200_200);
+  assert.equal(here.at(phone + 200_200), null, 'lost');
   here.step(pose(5000), phone + 201_000);
   assert.equal(here.at(phone + 150_000), null, 'the clock was set back');
+  here.clear();
+  for (const time of [1000, 2000, 3000, 3900]) here.step(pose(time), phone + 64_000); // the calculation has been silent for a minute
+  assert.equal(here.at(phone + 64_000), null, 'only old places');
 });

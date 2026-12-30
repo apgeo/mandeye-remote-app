@@ -471,11 +471,16 @@ class OdometryTest {
     check(105_000, 119_000)
     here.step(MapMessage.New(1), phone + 200_000) // the link was lost for longer
     for (s in 0..199) here.step(pose(s * 1000L), phone + 200_000)
-    here.step(pose(199_900), phone + 200_000)
-    check(119_000, 199_000)
-    here.step(pose(200_000, 3), phone + 200_100)
-    assertNull("lost", here.at(phone + 200_100))
+    here.step(pose(199_900), phone + 200_000) // the last place, which can be old
+    assertNull("not sure yet", here.at(phone + 199_900))
+    here.step(pose(200_000), phone + 200_100)
+    check(119_000, 199_900)
+    here.step(pose(200_100, 3), phone + 200_200)
+    assertNull("lost", here.at(phone + 200_200))
     here.step(pose(5000), phone + 201_000)
     assertNull("the clock was set back", here.at(phone + 150_000))
+    here.clear()
+    for (ms in listOf(1000L, 2000, 3000, 3900)) here.step(pose(ms), phone + 64_000) // the calculation has been silent for a minute
+    assertNull("only old places", here.at(phone + 64_000))
   }
 }

@@ -17,7 +17,7 @@ sealed class Notice {
  * An alert is announced once, when it appears. A lost link says nothing about the recording, so it is never reported as
  * "stopped", and only a link lost for a while during a recording is announced.
  */
-class AlertPolicy(private val linkLostAfterMs: Long) {
+class AlertPolicy(@Volatile var linkLostAfterMs: Long) {
   private val shown = mutableSetOf<String>()
   private var lostSince: Long? = null
   private var busy = false
@@ -33,7 +33,7 @@ class AlertPolicy(private val linkLostAfterMs: Long) {
     lostSince = null
     if (shown.remove(LINK_LOST)) out += Notice.Remove(LINK_LOST)
     val state = status.optString("state")
-    busy = state in BUSY
+    busy = state in BUSY || !status.isNull("recording") // an error may come in the middle of one
     val alerts = status.optJSONArray("alerts")
     val present = mutableSetOf<String>()
     var worst = ""

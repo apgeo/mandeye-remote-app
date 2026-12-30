@@ -701,6 +701,52 @@ def scanner_wifi(s):
     return f"connected {by_itself} s after WiFi was on, back after {back} s"
 
 
+def lost_wifi(s):
+    """The scanner's WiFi goes while the phone's stays on: Android is asked again, first for a WiFi that the phone knew, then for one that it joined for the app."""
+    port = s.url.rsplit(":", 1)[1]
+
+    def join(limit):
+        """Android's window: choose the WiFi if it does not do so itself."""
+        start = time.time()
+        while "Ready" not in (seen := texts()):
+            assert time.time() - start < limit, f"not joined; screen: {seen}"
+            for label in ("AndroidWifi", "Connect"):
+                if label in seen and "Cancel" in seen:
+                    tap(label)
+            time.sleep(1)
+        return round(time.time() - start)
+
+    def forget():
+        for line in adb("shell", "cmd", "wifi", "list-networks").splitlines():
+            if "AndroidWifi" in line:
+                adb("shell", "cmd", "wifi", "forget-network", line.split()[0])
+
+    try:
+        adb("shell", "pm", "clear", APP)
+        adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        adb("shell", "am", "force-stop", "com.android.settings")
+        adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url=http://10.0.2.2:{port}&token={TOKEN}&ssid=AndroidWifi' {APP}")
+        wait("Ready", 40)
+        forget()
+        wait("Ready", 30, gone=True)
+        shot("wifi-lost")
+        wait("Try again", 20)
+        known = join(100)  # after a minute
+        adb("shell", "svc", "wifi", "disable")
+        wait("WiFi of this phone is off", 30)
+        adb("shell", "svc", "wifi", "enable")
+        joined = join(50)
+        adb("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open")  # now the user joins it in the settings
+        time.sleep(3)
+        wait("Ready", 40)
+        time.sleep(5)
+        wait("Ready", 5)
+    finally:
+        adb("shell", "svc", "wifi", "enable")
+        adb("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open")
+    return f"back {known} s after a known WiFi was lost, {joined} s after one joined for the app"
+
+
 def diagnose(s):
     """After a failure: does the scanner answer the PC and the phone, and what does the link say?"""
     dev = [os.environ["ADB"], "-s", os.environ["SERIAL"]]
@@ -711,7 +757,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, scanner_wifi, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, scanner_wifi, lost_wifi, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)

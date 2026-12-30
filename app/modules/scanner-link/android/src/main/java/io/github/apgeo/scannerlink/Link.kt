@@ -17,6 +17,9 @@ data class Target(val url: String, val token: String, val ssid: String?, val pas
         o.optLong("linkLostAfterS", 60) * 1000)
     }
   }
+
+  /** The same scanner, whatever the phone does when it is lost. */
+  fun isSame(other: Target?) = other != null && other.copy(linkLostAfterMs = linkLostAfterMs) == this
 }
 
 /** What service and screens share. The service writes, the module reads and passes changes to JavaScript. */
@@ -40,7 +43,7 @@ object Link {
 
   /** Nothing may be asked from, or told about, the scanner before once another one is chosen. The service starts a moment later. */
   fun leave(next: Target) {
-    if (target == null || target == next) return
+    if (target == null || next.isSame(target)) return
     target = null
     setStatus(null)
     setState("connecting")

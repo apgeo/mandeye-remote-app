@@ -51,6 +51,21 @@ class LinkTest {
     assertEquals(emptyList<Notice>(), policy.onLost(100_000))
   }
 
+  @Test fun `an error in the middle of a recording is still a recording`() {
+    policy.onStatus(status("offline").put("recording", JSONObject()))
+    assertTrue(policy.isBusy)
+    policy.onLost(0)
+    assertEquals(listOf("+link_lost"), keys(policy.onLost(60_000)))
+    policy.onStatus(status("offline").put("recording", JSONObject.NULL))
+    assertTrue(!policy.isBusy)
+  }
+
+  @Test fun `another time for the alert is not another scanner`() {
+    val t = Target("http://a:1", "t", "net", "p", 60_000)
+    assertTrue(t.isSame(t.copy(linkLostAfterMs = 30_000)))
+    assertTrue(!t.isSame(t.copy(ssid = "other")) && !t.isSame(null))
+  }
+
   @Test fun `link lost while idle is not announced`() {
     policy.onStatus(status("idle"))
     policy.onLost(0)

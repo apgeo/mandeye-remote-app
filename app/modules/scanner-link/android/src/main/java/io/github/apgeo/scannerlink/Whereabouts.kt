@@ -38,15 +38,17 @@ class Here(private val nearMs: Long = 3000, private val keepMs: Long = 600_000) 
 class HereFromScanner {
   private val here = Here(1500, 3_600_000)
   private var before = Long.MIN_VALUE
+  private var came = 0L
   private var apart = Long.MAX_VALUE
-  private var live = false // the way so far has come
+  private var live = false // the places come as they are calculated, not the way so far or what has waited
 
   /** @param now uptime of the phone in ms */
   @Synchronized fun step(message: MapMessage, now: Long) {
     if (message is MapMessage.New || message is MapMessage.Pose && message.timeMs < before) clear() // the lidar's clock was set back
     if (message !is MapMessage.Pose) return
-    if (before != Long.MIN_VALUE && message.timeMs - before < 1000) live = true
+    if (before != Long.MIN_VALUE && message.timeMs - before in 1..999 && (now - came) * 2 >= message.timeMs - before) live = true
     before = message.timeMs
+    came = now
     apart = minOf(apart, now - message.timeMs)
     here.step(message, message.timeMs)
   }

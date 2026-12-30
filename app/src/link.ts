@@ -31,6 +31,7 @@ export interface ScannerLink {
 type Native = {
   snapshot(): { link: LinkState; status: string | null; ageMs: number };
   start(target: string): void;
+  again(): void;
   stop(): void;
   request(method: string, path: string, body: string | null): Promise<{ code: number; body: string }>;
   addListener(event: 'onLink' | 'onStatus', listener: (e: { value: string }) => void): { remove(): void };
@@ -43,8 +44,7 @@ let newest = 0;
 export function connect(connection: Connection, linkLostAfterS: number): ScannerLink {
   const service = native();
   const mine = ++newest; // the service has one target, so an earlier link would ask the wrong scanner
-  const again = () => service.start(JSON.stringify({ ...connection, linkLostAfterS }));
-  again();
+  service.start(JSON.stringify({ ...connection, linkLostAfterS }));
 
   return {
     watch(listener) {
@@ -60,7 +60,7 @@ export function connect(connection: Connection, linkLostAfterS: number): Scanner
       if (mine !== newest) throw new Error('This scanner is no longer connected');
       return service.request(method, path, body);
     }),
-    again,
+    again: connection.ssid ? () => service.again() : undefined,
     stop: () => service.stop(),
   };
 }

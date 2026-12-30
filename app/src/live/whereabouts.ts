@@ -11,15 +11,18 @@ const KEEP_MS = 3_600_000;
 export class Whereabouts {
   private steps: { at: number; place: number[] | null }[] = []; // times of the lidar
   private before = -Infinity;
+  private came = 0;
   private apart = Infinity;
-  private live = false; // the way so far has come
+  private live = false; // the places come as they are calculated, not the way so far or what has waited
 
   /** @param now time of this computer in ms */
   step(m: MapMessage, now: number) {
     if (m.kind === 'new' || (m.kind === 'pose' && m.time < this.before)) this.clear(); // the lidar's clock was set back
     if (m.kind !== 'pose') return;
-    if (m.time - this.before < 1000) this.live = true;
+    const later = m.time - this.before;
+    if (later > 0 && later < 1000 && (now - this.came) * 2 >= later) this.live = true;
     this.before = m.time;
+    this.came = now;
     this.apart = Math.min(this.apart, now - m.time);
     const s = this.steps;
     if (s.length >= 2 && s[s.length - 2].at > m.time - 250) s.pop(); // four in a second are enough

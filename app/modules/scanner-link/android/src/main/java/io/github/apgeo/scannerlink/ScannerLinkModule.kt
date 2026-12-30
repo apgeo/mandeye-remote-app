@@ -33,6 +33,11 @@ class ScannerLinkModule : Module() {
       ContextCompat.startForegroundService(context, Intent(context, LinkService::class.java).putExtra(LinkService.TARGET, target))
     }
 
+    /** Ask Android once more for the scanner's WiFi. */
+    Function("again") {
+      ContextCompat.startForegroundService(context, Intent(context, LinkService::class.java).putExtra(LinkService.AGAIN, true))
+    }
+
     Function("stop") {
       context.getSharedPreferences(LinkService.PREFS, Context.MODE_PRIVATE).edit().clear().apply()
       context.stopService(Intent(context, LinkService::class.java))

@@ -29,15 +29,19 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Keeps the connection to the scanner while the app is in the background or the phone is locked, and raises the
  * notifications. The screens only show what this service has received.
  */
 class LinkService : Service() {
-  private var worker: Thread? = null
+  private val lock = Any() // for worker, wifi and Link.network: an old thread or callback must not change what the new one uses
+  @Volatile private var worker: Thread? = null
   private var wifi: ConnectivityManager.NetworkCallback? = null
+  @Volatile private var search: WifiSearch<Network>? = null
   @Volatile private var connection: HttpURLConnection? = null
   private lateinit var wake: PowerManager.WakeLock
   private lateinit var radio: WifiManager.WifiLock
@@ -80,10 +84,16 @@ class LinkService : Service() {
       stopSelf()
       return START_NOT_STICKY
     }
-    // Chosen again after Android had not joined the WiFi: ask once more.
-    if (target != Link.target || worker == null || Link.state == "wifi_refused") {
+    if (worker == null || !target.isSame(Link.target)) {
       disconnect()
       connect(target)
+    } else {
+      policy.linkLostAfterMs = target.linkLostAfterMs
+      // "Try again", or chosen again after Android had not joined the WiFi. What is known about a recording stays.
+      if (intent?.getBooleanExtra(AGAIN, false) == true || Link.state == "wifi_refused" || search?.isElsewhere == true) {
+        search?.askNow()
+        worker?.interrupt()
+      }
     }
     return START_STICKY
   }
@@ -94,16 +104,20 @@ class LinkService : Service() {
     Odometry.onTarget(target)
     Link.setStatus(null)
     Link.setState(if (target.ssid != null) "waiting_wifi" else "connecting")
-    worker = Thread({ run(target) }, "scanner-link").also { it.start() }
+    synchronized(lock) { worker = Thread({ run(target) }, "scanner-link") }
+    worker?.start()
   }
 
   private fun disconnect() {
     val old = worker
-    worker = null
+    synchronized(lock) {
+      worker = null
+      leaveWifi()
+      Link.network = null
+    }
+    search = null
     old?.interrupt()
     connection?.disconnect()
-    leaveWifi()
-    Link.network = null
     Link.target = null
   }
 
@@ -115,9 +129,12 @@ class LinkService : Service() {
   @RequiresApi(29)
   private fun joinWifi(target: Target) {
     leaveWifi()
-    val specifier = WifiNetworkSpecifier.Builder().setSsid(target.ssid!!).apply {
-      target.password?.let { setWpa2Passphrase(it) }
-    }.build()
+    Link.setState("waiting_wifi")
+    val specifier = try {
+      WifiNetworkSpecifier.Builder().setSsid(target.ssid!!).apply { target.password?.let { setWpa2Passphrase(it) } }.build()
+    } catch (e: IllegalArgumentException) { // no WiFi has such a name or password
+      return Link.setState("wifi_refused")
+    }
     val request = NetworkRequest.Builder()
       .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
       .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -125,51 +142,116 @@ class LinkService : Service() {
       .build()
     val callback = object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Network) {
-        Link.network = network
-        worker?.interrupt() // do not wait for the next attempt
+        synchronized(lock) {
+          if (wifi !== this) return
+          search?.joined(network)
+          Link.network = network
+          worker?.interrupt() // do not wait for the next attempt
+        }
       }
 
       override fun onLost(network: Network) {
-        if (Link.network == network) Link.network = null
+        synchronized(lock) {
+          if (wifi !== this || Link.network != network) return
+          Link.network = null
+        }
         connection?.disconnect()
       }
 
       override fun onUnavailable() {
-        if (Link.network == null) Link.setState("wifi_refused")
+        synchronized(lock) {
+          if (wifi === this && Link.network == null) Link.setState(if (search?.isElsewhere == true) "unauthorized" else "wifi_refused")
+        }
       }
     }
     wifi = callback
     getSystemService(ConnectivityManager::class.java).requestNetwork(request, callback, JOIN_MS)
   }
 
+  /** The phone's side of the search, for the thread [me]. */
+  private inner class ThisPhone(private val target: Target, private val me: Thread) : Phone<Network> {
+    private val networks = getSystemService(ConnectivityManager::class.java)
+    private val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    override val now get() = SystemClock.elapsedRealtime()
+    override val wifiOn get() = wifi.isWifiEnabled
+    override fun isAlive(network: Network) = networks.getNetworkCapabilities(network) != null
+
+    @Suppress("DEPRECATION")
+    override fun wifis() = networks.allNetworks.filter {
+      val can = networks.getNetworkCapabilities(it)
+      can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+    }
+
+    /** Asked without the access code: any WiFi may be the current one. */
+    override fun answers(network: Network): Boolean = try {
+      val c = network.openConnection(URL(target.url + "/v1/info")) as HttpURLConnection
+      try {
+        c.connectTimeout = ANSWER_MS
+        c.readTimeout = ANSWER_MS
+        c.instanceFollowRedirects = false
+        c.responseCode == 401 && c.contentType.orEmpty().startsWith("application/json")
+      } finally {
+        c.disconnect()
+      }
+    } catch (e: Exception) {
+      false
+    }
+
+    override fun ask() {
+      main.post {
+        synchronized(lock) {
+          if (worker !== me || Link.network != null) return@post
+          if (Build.VERSION.SDK_INT >= 29) joinWifi(target)
+          else Link.setState(if (search?.isElsewhere == true) "unauthorized" else "wifi_refused") // the user has to join it in the settings
+        }
+      }
+    }
+  }
+
   private fun run(target: Target) {
     val me = Thread.currentThread()
     var pause = 1000L
-    val search = target.ssid?.let {
-      WifiSearch(this, target) { main.post { if (worker === me && Link.network == null && Build.VERSION.SDK_INT >= 29) joinWifi(target) } }
-    }
+    var heard = SystemClock.elapsedRealtime()
+    val search = target.ssid?.let { WifiSearch(ThisPhone(target, me)) }
+    synchronized(lock) { if (worker === me) this.search = search }
     while (worker === me) {
-      if (search == null || search.found()) {
-        try {
-          follow(target, me, search) { pause = 1000L; search?.connected() }
-        } catch (e: Exception) {
-          Log.i(TAG, "link: $e")
+      try {
+        if (search == null || find(search, me)) follow(target, me, search) {
+          pause = 1000L
+          heard = SystemClock.elapsedRealtime()
         }
-        connection = null
+      } catch (e: Exception) {
+        Log.i(TAG, "link: $e")
       }
+      connection = null
       if (worker !== me) return
       if (Link.state == "online") Link.setState("lost")
       if (Link.status != null) apply(policy.onLost(SystemClock.elapsedRealtime()))
       try {
         Thread.sleep(pause)
-        pause = (pause * 2).coerceAtMost(if (Link.state == "unauthorized") 30000L else 5000L)
+        val most = if (Link.state == "unauthorized") 30_000L else if (SystemClock.elapsedRealtime() - heard > 600_000) 15_000L else 5000L
+        pause = (pause * 2).coerceAtMost(most)
       } catch (e: InterruptedException) {
         pause = 1000L
       }
     }
   }
 
-  private fun follow(target: Target, me: Thread, search: WifiSearch?, connected: () -> Unit) {
+  /** @return whether the phone is in the scanner's WiFi */
+  private fun find(search: WifiSearch<Network>, me: Thread): Boolean {
+    val current = Link.network
+    val found = search.find(current, policy.isBusy)
+    synchronized(lock) {
+      if (worker !== me) return false
+      if (Link.network == current) Link.network = found // otherwise Android has just joined it
+      if (Link.network != null) return true
+    }
+    if (search.isOff) Link.setState("wifi_off") else if (Link.state == "wifi_off") Link.setState(if (Link.status != null) "lost" else "waiting_wifi")
+    return false
+  }
+
+  private fun follow(target: Target, me: Thread, search: WifiSearch<Network>?, connected: () -> Unit) {
+    val network = Link.network
     // The gateway sends at least every 2 seconds, so 8 seconds of silence mean that the link is gone.
     val c = Link.open(target, "GET", "/v1/events", 8000)
     connection = c
@@ -177,15 +259,17 @@ class LinkService : Service() {
       when (c.responseCode) {
         200 -> Unit
         401 -> {
-          if (search?.isOther() != true) Link.setState("unauthorized")
+          if (search?.isOther(network) != true) return Link.setState("unauthorized")
+          synchronized(lock) { if (worker === me && Link.network == network) Link.network = null }
           return
         }
         else -> return
       }
       EventReader(c.inputStream.bufferedReader()).forEach { kind, data ->
-        if (worker !== me || Link.target != target) return@forEach
+        if (worker !== me) throw IOException("another scanner was chosen")
         if (kind == "status") {
           connected()
+          search?.connected(network)
           val status = JSONObject(data)
           val notices = policy.onStatus(status)
           Link.setStatus(data)
@@ -257,7 +341,9 @@ class LinkService : Service() {
 
   companion object {
     const val TARGET = "target"
+    const val AGAIN = "again"
     const val PREFS = "scanner_link"
+    private const val ANSWER_MS = 1500
     private const val JOIN_MS = 90_000 // Android does not always tell that its window was closed
     private const val TAG = "ScannerLink"
     private const val ONGOING = "connection"
