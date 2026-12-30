@@ -118,6 +118,13 @@ class Server(unittest.IsolatedAsyncioTestCase):
         await self.call("PUT", "/v1/surveys/none", "Error", 404, json={"name": "x"})
         details = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", json={"project": "P", "note": "n"})
         self.assertEqual((details["name"], details["project"], details["note"]), ("Höhle 1", "P", "n"))
+        for given in ({"expected_name": None}, {"expected_name": "Other"}):
+            refused = await self.call("PUT", "/v1/surveys/" + survey["id"], "Error", 409, json={"name": "Lake", **given})
+            self.assertEqual(refused["error"], "renamed")
+        await self.call("PUT", "/v1/surveys/" + survey["id"], "Error", 400, json={"name": "Lake", "expected_name": 5})
+        self.assertEqual((await self.call("GET", "/v1/surveys", "SurveyList"))["surveys"][0]["name"], "Höhle 1")
+        lake = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", json={"name": "Lake", "expected_name": " Höhle 1"})
+        self.assertEqual(lake["name"], "Lake")
         cut = await self.call("PUT", "/v1/surveys/" + survey["id"], "Survey", data=b'{"team": "A\\ud83d"}')
         self.assertEqual(cut["team"], "A?")
         mark = f"/v1/surveys/{survey['id']}/marks/"

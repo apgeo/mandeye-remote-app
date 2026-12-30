@@ -325,8 +325,8 @@ class Service:
     async def surveys(self):
         return await self._on_disk_or_wait(self.tracker.list, self.sample.writable)
 
-    async def describe(self, survey_id, details):
-        return await self._on_disk_or_wait(self.tracker.describe, survey_id, details)
+    async def describe(self, survey_id, details, *expected):
+        return await self._on_disk_or_wait(self.tracker.describe, survey_id, details, *expected)
 
     async def mark(self, survey_id, mark_id, values):
         return await self._on_disk_or_wait(self.tracker.mark, survey_id, mark_id, values)

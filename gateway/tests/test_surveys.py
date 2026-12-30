@@ -254,6 +254,21 @@ class Disk(unittest.TestCase):
         self.assertEqual(sorted(s["name"] or "" for s in self.list()), ["", "Old one"])
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("lidar*")})
 
+    def test_a_name_is_replaced_only_if_it_is_the_expected_one(self):
+        self.record()
+        survey = self.list()[0]["id"]
+        self.assertEqual(self.t.describe(survey, {"name": "A"}, None)["name"], "A")  # it had none
+        for expected in (None, "B"):
+            before = (self.root / SLOTS[0]).read_bytes(), (self.root / SLOTS[1]).read_bytes()
+            self.assertEqual(self.t.describe(survey, {"name": "C", "note": "n"}, expected), "renamed")
+            self.assertEqual(((self.root / SLOTS[0]).read_bytes(), (self.root / SLOTS[1]).read_bytes()), before)
+            self.assertEqual((self.list()[0]["name"], self.list()[0]["note"]), ("A", None))
+        self.assertEqual(self.t.describe(survey, {"name": "C"}, "A")["name"], "C")
+        self.assertEqual(self.t.describe(survey, {"name": "C"}, "A")["name"], "C")  # sent again, because the answer was lost
+        self.assertEqual(self.t.describe(survey, {"note": "n"}, "A"), "renamed")
+        self.assertEqual(self.t.describe(survey, {"name": "D"})["name"], "D")  # an older app
+        self.assertIsNone(self.t.describe("nothing", {"name": "x"}, None))
+
     def test_one_damaged_list_file(self):
         for damage in (b"", b'{"sequence": 99', b"\0" * 500):
             for slot in SLOTS:

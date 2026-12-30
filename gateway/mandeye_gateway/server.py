@@ -155,10 +155,17 @@ def build(service, token, page=WEB):
         return web.json_response(survey)
 
     async def describe(request):
-        details = _details(await _body(request))
+        body = await _body(request)
+        details = _details(body)
         if not details:
             return error(400, "bad_details", "Expected: " + ", ".join(f"{k} (at most {n} characters)" for k, n in LENGTHS.items()))
-        return changed(await service.describe(request.match_info["id"], details))
+        expected = [body["expected_name"]] if "expected_name" in body else []
+        if not all(name is None or isinstance(name, str) for name in expected):
+            return error(400, "bad_details", "The expected name is not a text.")
+        survey = await service.describe(request.match_info["id"], details, *[(name or "").strip() or None for name in expected])
+        if survey == "renamed":
+            return error(409, "renamed", "Somebody else has changed the name of this survey.")
+        return changed(survey)
 
     async def mark(request):
         values = _mark(await _body(request))

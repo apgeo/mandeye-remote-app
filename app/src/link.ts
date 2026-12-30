@@ -16,7 +16,8 @@ export interface ScannerLink {
   command(command: Command, details?: Details): Promise<CommandResult>;
   surveys(): Promise<SurveyList>;
   /** Changes what is given; empty text clears. */
-  describe(id: string, details: Details): Promise<Survey>;
+  /** expected: the name that is to be replaced. The scanner refuses (409) when the survey has another one by now */
+  describe(id: string, details: Details, expected?: string | null): Promise<Survey>;
   /** Adds or changes a mark. The same one can be sent again. */
   mark(survey: string, id: string, mark: NewMark): Promise<Survey>;
   unmark(survey: string, id: string): Promise<Survey>;

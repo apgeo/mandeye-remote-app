@@ -35,7 +35,7 @@ export function calls(send: Send, sendFile: SendFile = async () => { throw new R
   return {
     command: (command, details) => request('POST', `/v1/recording/${command}`, { ...details, phone_time: new Date().toISOString() }),
     surveys: () => request('GET', '/v1/surveys'),
-    describe: (id, details) => request('PUT', `/v1/surveys/${encodeURIComponent(id)}`, details),
+    describe: (id, details, expected) => request('PUT', `/v1/surveys/${encodeURIComponent(id)}`, { ...details, expected_name: expected }), // undefined is left out
     mark: (survey, id, mark) => request('PUT', `/v1/surveys/${encodeURIComponent(survey)}/marks/${id}`, mark),
     unmark: (survey, id) => request('DELETE', `/v1/surveys/${encodeURIComponent(survey)}/marks/${id}`),
     attach: async (survey, mark, name) => read(await sendFile(media(survey, mark, name), name)),

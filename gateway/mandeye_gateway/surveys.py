@@ -378,11 +378,15 @@ class Tracker:
                 except OSError as e:
                     log.warning("not deleted: %s", e)
 
-    def describe(self, survey_id, details):
-        """Changes name, project, team or note. @return the survey, or None if there is no such survey"""
+    def describe(self, survey_id, details, *expected):
+        """Changes name, project, team or note.
+        @param expected at most one: the name that is to be replaced. The wanted one is fine, too: a phone repeats itself when the answer was lost
+        @return the survey, None if there is no such survey, or "renamed" when it has another name: then nothing is changed"""
         survey = self._find(survey_id)
         if survey is None:
             return None
+        if expected and survey["name"] not in (*expected, details.get("name", *expected)):
+            return "renamed"
         survey.update(details)
         self._save(survey)
         return self._with_sizes(survey, {})

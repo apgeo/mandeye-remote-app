@@ -697,7 +697,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Details"];
+                "application/json": components["schemas"]["Details"] & {
+                    /** @description The name that is to be replaced, null for none. If the survey has another one by now, nothing is changed (409). Older scanners do not look at this */
+                    expected_name?: string | null;
+                };
             };
         };
         responses: {
@@ -713,6 +716,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

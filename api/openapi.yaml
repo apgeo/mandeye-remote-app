@@ -123,7 +123,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Details'
+              allOf:
+                - $ref: '#/components/schemas/Details'
+                - type: object
+                  properties:
+                    expected_name:
+                      type: [string, 'null']
+                      description: The name that is to be replaced, null for none. If the survey has another one by now, nothing is changed (409). Older scanners do not look at this
       responses:
         '200':
           description: The changed survey
@@ -133,6 +139,7 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
   /v1/surveys/{id}/files:
     get:
