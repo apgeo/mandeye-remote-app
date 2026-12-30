@@ -5,7 +5,8 @@ export type Statistics = Schemas['Statistics'];
 export type Switches = Schemas['Switches'];
 export type Log = Schemas['Log'];
 export type LogPart = Schemas['LogPart'];
-export type LogStart = Schemas['LogStarts']['starts'][number];
+export type LogStarts = Schemas['LogStarts'];
+export type LogStart = LogStarts['starts'][number];
 export type LidarEvent = Schemas['LidarEvent'];
 export type LidarEvents = Schemas['LidarEvents'];
 
@@ -15,7 +16,7 @@ export interface Maintenance {
   /** For every phone, until somebody changes it again. */
   allow(what: keyof Switches, on: boolean): Promise<Switches>;
   statistics(): Promise<Statistics>;
-  starts(): Promise<LogStart[]>;
+  starts(): Promise<LogStarts>;
   log(part: LogPart, start: number, warningsOnly: boolean): Promise<Log>;
   lidarEvents(start: number): Promise<LidarEvents>;
   /** The newest status file that the recorder wrote beside a recording, without places. null: there is none */
@@ -28,7 +29,7 @@ export const maintenance = (ask: Ask): Maintenance => ({
   switches: () => ask('GET', '/v1/switches'),
   allow: (what, on) => ask('PUT', '/v1/switches', { [what]: on }),
   statistics: () => ask('GET', '/v1/statistics'),
-  starts: async () => (await ask<Schemas['LogStarts']>('GET', '/v1/logs/starts')).starts,
+  starts: () => ask('GET', '/v1/logs/starts'),
   log: (part, start, warningsOnly) => ask('GET', `/v1/logs?part=${part}&start=${start}&level=${warningsOnly ? 'warnings' : 'all'}`),
   lidarEvents: (start) => ask('GET', `/v1/logs/lidar?start=${start}`),
   async newestStatusFile() {
@@ -69,8 +70,8 @@ export function groups(x: Statistics, rest: Status['lidar_rest'] = null): Group[
   const unset = apart != null && apart > 3600_000;
   return [
     ...x.lidars.map((l): Group => {
-      const flow = (now: number | null, normal: number | null): string => (now == null ? (rest === 'resting' ? 'rests' : NONE) : `${Math.round(now)}${normal ? ` of ${normal}` : ''} packets/s`);
-      const few = (now: number | null, normal: number | null) => now != null && (now === 0 || (normal != null && now < normal * 0.95));
+      const flow = (now: number | null, normal: number | null): string => (rest && !now ? (rest === 'resting' ? 'rests' : 'wakes up') : now == null ? NONE : `${Math.round(now)}${normal ? ` of ${normal}` : ''} packets/s`);
+      const few = (now: number | null, normal: number | null) => !rest && now != null && (now === 0 || (normal != null && now < normal * 0.95));
       return { title: `Lidar ${l.model ?? ''} ${l.serial}`.replace(/ +/g, ' '), lines: [
         { name: 'Points', value: flow(l.points_per_s, l.points_normal), bad: few(l.points_per_s, l.points_normal) },
         { name: 'Motion data', value: flow(l.imu_per_s, l.imu_normal), bad: few(l.imu_per_s, l.imu_normal) },
@@ -128,7 +129,7 @@ export const eventLine = (e: LidarEvent) => `${clockTime(e.at)}  ${e.level === '
 
 /** What to know about a text that is not the whole log. */
 export const missing = (x: { cut: boolean; limited: boolean }): string | null =>
-  x.limited ? 'Something is being recorded, so only the newest 500 lines were looked at.' : x.cut ? 'There is more in the log. These are the newest lines.' : null;
+  x.limited ? 'Something is being recorded, so only the newest lines were looked at.' : x.cut ? 'There is more in the log. These are the newest lines.' : null;
 
 /** For another app: the end is what matters. */
 export function toShare(text: string): string {
@@ -158,7 +159,7 @@ export async function report(scanner: Maintenance, about: { name: string; app: s
   const steps: [string, () => Promise<string>][] = [
     ['Statistics', async () => groups(await scanner.statistics(), status?.lidar_rest).map((g) => [g.title, ...g.lines.map((l) => `  ${l.name}: ${l.value}`)].join('\n')).join('\n')],
     ['Newest status file of the recorder', async () => { const f = await scanner.newestStatusFile(); return f ? `${f.path}\n${json(f.content)}` : ''; }],
-    ['Starts of the scanner', async () => (await scanner.starts()).map(startName).join('\n')],
+    ['Starts of the scanner', async () => (await scanner.starts()).starts.map(startName).join('\n')],
     ...starts.flatMap((start): [string, () => Promise<string>][] => {
       const when = start ? 'the start before' : 'this start';
       return [

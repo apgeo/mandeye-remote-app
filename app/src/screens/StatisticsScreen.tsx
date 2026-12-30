@@ -39,7 +39,7 @@ export function StatisticsScreen({ link, online, status, onBack }: ToolProps) {
       <Button testID="back" label="Back to the settings" onPress={onBack} />
       <Text style={s.heading}>Statistics</Text>
       {!online && <Text testID="statistics-hint" style={[s.text, { color: '#ffd180' }]}>No connection to the scanner. {now ? 'These are the last values.' : ''}</Text>}
-      {online && message && <Text testID="statistics-hint" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
+      {online && message && <Text testID="statistics-hint" style={[s.text, { color: '#ffd180' }]}>{message}{now ? ' These are the last values.' : ''}</Text>}
       {online && on && !now && !message && <Text style={s.dim}>Measuring</Text>}
       {(on || !online) && now && groups(now, status?.lidar_rest).map((g) => (
         <Card key={g.title}>

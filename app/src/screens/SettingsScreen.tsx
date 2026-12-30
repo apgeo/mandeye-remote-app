@@ -25,7 +25,7 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
   const { asked, onAsk } = p;
   const [tool, setTool] = useState<Tool | null>(null);
   const change = (mode: Mode) => (scanner && p.busy ? onAsk(mode) : p.onMode(mode));
-  if (tool && !asked && p.mode.kind !== 'none') return <ToolScreen tool={tool} link={p.link} online={p.online} info={p.info} status={p.status} name={scanner?.name ?? 'Demo'} onBack={() => setTool(null)} />;
+  if (tool && !asked && p.mode.kind !== 'none') return <ToolScreen key={scanner?.url ?? 'demo'} tool={tool} link={p.link} online={p.online} info={p.info} status={p.status} name={scanner?.name ?? 'Demo'} onBack={() => setTool(null)} />;
   return (
     <>
       <Text style={s.heading}>Scanner</Text>

@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import app from '../../app.json';
-import { eventLine, fileName, type LogPart, type LogStart, missing, PARTS, report, SHOWN_LINES, startName, toShare } from '../maintenance.ts';
+import { eventLine, fileName, type LogPart, type LogStarts, missing, PARTS, report, SHOWN_LINES, startName, toShare } from '../maintenance.ts';
 import { saveText } from '../save'; // without extension: a browser takes save.web.ts
 import { share } from '../share';
 import { Button, Card, s } from '../ui.tsx';
 import { SwitchCard, text, type ToolProps, useSwitch } from './SwitchCard.tsx';
 
 type What = LogPart | 'lidar';
-type Found = { title: string; lines: string[]; note: string | null };
+type Found = { title: string; file: string; lines: string[]; note: string | null };
 const WHAT: [What, string][] = [['lidar', 'Lidar events'], ...PARTS];
 const FIRST_STARTS = 3;
 
@@ -19,11 +19,12 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
   const [what, setWhat] = useState<What>('lidar');
   const [start, setStart] = useState(0);
   const [warnings, setWarnings] = useState(false);
-  const [starts, setStarts] = useState<LogStart[] | null>(null);
+  const [starts, setStarts] = useState<LogStarts | null>(null);
   const [all, setAll] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const recording = !!status?.recording;
   const open = useRef(true);
   useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
 
@@ -44,20 +45,21 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
   };
 
   useEffect(() => {
-    if (!link || !online || !on || starts) return;
+    if (!link || !online || !on || (starts && (!starts.limited || recording))) return; // during a recording perhaps only this start is told
     run('Looking for the starts', async () => { const x = await link.maintenance.starts(); if (open.current) setStarts(x); });
-  }, [link, online, on]);
+  }, [link, online, on, recording]);
 
   const choose = (change: () => void) => { change(); setFound(null); setMessage(null); };
   const label = WHAT.find(([w]) => w === what)![1];
   const read = () => link && run('Reading', async () => {
     const title = `${label}, ${start ? `${-start} start${start === -1 ? '' : 's'} before` : 'this start'}`;
+    const file = what === 'lidar' ? 'lidar events' : `log ${what}`;
     if (what === 'lidar') {
       const x = await link.maintenance.lidarEvents(start);
-      setFound({ title, lines: x.events.filter((e) => !warnings || e.level !== 'info').map(eventLine), note: missing(x) });
+      setFound({ title, file, lines: x.events.filter((e) => !warnings || e.level !== 'info').map(eventLine), note: missing(x) });
     } else {
       const x = await link.maintenance.log(what, start, warnings);
-      setFound({ title, lines: x.text ? x.text.split('\n') : [], note: missing(x) });
+      setFound({ title, file, lines: x.text ? x.text.split('\n') : [], note: missing(x) });
     }
   });
   const everything = () => link && run('Reading everything', async () => {
@@ -66,7 +68,7 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
     return made && `Saved: ${await saveText(fileName('report', new Date()), made)}`;
   });
 
-  const listed = all ? starts ?? [] : (starts ?? []).slice(0, FIRST_STARTS);
+  const listed = (starts?.starts ?? []).slice(0, all ? undefined : FIRST_STARTS);
   const content = found ? [found.title, found.note, ...found.lines].filter((x) => x !== null).join('\n') : '';
   return (
     <>
@@ -79,7 +81,8 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
             {WHAT.map(([w, text]) => <Button key={w} testID={`log-${w}`} label={text} tone={what === w ? 'active' : 'quiet'} onPress={() => choose(() => setWhat(w))} />)}
           </View>
           {listed.map((x) => <Button key={x.start} testID={`start${x.start}`} label={startName(x)} tone={start === x.start ? 'active' : 'quiet'} onPress={() => choose(() => setStart(x.start))} />)}
-          {!all && (starts?.length ?? 0) > FIRST_STARTS && <Button testID="more-starts" label={`Show all ${starts!.length} starts`} onPress={() => setAll(true)} />}
+          {starts?.limited && <Text testID="starts-hint" style={s.dim}>Something is being recorded. Earlier starts can be chosen afterwards.</Text>}
+          {starts && !all && starts.starts.length > FIRST_STARTS && <Button testID="more-starts" label={`Show all ${starts.starts.length} starts`} onPress={() => setAll(true)} />}
           <View style={s.buttons}>
             <Button testID="log-all" label="Everything" tone={warnings ? 'quiet' : 'active'} onPress={() => choose(() => setWarnings(false))} />
             <Button testID="log-warnings" label="Only problems" tone={warnings ? 'active' : 'quiet'} onPress={() => choose(() => setWarnings(true))} />
@@ -97,7 +100,7 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
             <>
               <View style={s.buttons}>
                 {Platform.OS !== 'web' && <Button testID="log-share" label="Share" onPress={() => run('Sharing', () => share(`Scanner: ${found.title}`, toShare(content)))} />}
-                <Button testID="log-save" label="Save as a file" disabled={!!busy} onPress={() => run('Saving', async () => `Saved: ${await saveText(fileName(what === 'lidar' ? 'lidar events' : `log ${what}`, new Date()), content)}`)} />
+                <Button testID="log-save" label="Save as a file" disabled={!!busy} onPress={() => run('Saving', async () => `Saved: ${await saveText(fileName(found.file, new Date()), content)}`)} />
               </View>
               {found.lines.length > SHOWN_LINES && <Text style={s.dim}>The last {SHOWN_LINES} of {found.lines.length.toLocaleString()} lines. "Save as a file" gives all of them.</Text>}
               <Text testID="log-text" selectable style={l.text}>{found.lines.slice(-SHOWN_LINES).join('\n')}</Text>
