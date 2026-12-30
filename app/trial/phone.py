@@ -370,6 +370,8 @@ def pictures(s):
     assert len(sizes) == 2 and all(max(x) <= 2560 and x[1] > x[0] for x in sizes), sizes  # the phone stands upright
     assert 1.5 < voice < 4, voice
     tap("summary-details")
+    wait("Back to the list", 15)
+    down_to("media-voice")
     wait("Play voice note", 15)
     shot("pictures-details")
     adb("shell", "input", "keyevent", "4")
@@ -379,6 +381,7 @@ def pictures(s):
 def follow(s):
     """The phone calculates the way itself; the summary tells how far it went."""
     tap("Settings")
+    down_to("where-phone")
     tap("where-phone")
     wait("Automatic", 5)
     shot("follow-settings")
@@ -415,6 +418,7 @@ def follow(s):
 def laps(s):
     """In a cave that is a ring the phone notices that it was here before, and the next recording goes on in the map of the first."""
     tap("Settings")
+    down_to("where-phone")
     tap("where-phone")
     wait("Automatic", 5)
     tap("tab-Scanner")
@@ -470,6 +474,7 @@ def noticed(name, limit):
 def stopped(s):
     """The phone calculates, locked, and its data stops coming: it says so, and says when it goes on. A lost link is told once only."""
     tap("Settings")
+    down_to("where-phone")
     tap("where-phone")
     wait("Automatic", 5)
     tap("tab-Scanner")
