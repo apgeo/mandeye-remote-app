@@ -146,6 +146,7 @@ for s in mandeye-gateway mandeye-live; do sed "s/@USER@/$user/" "$here/files/$s.
 cp "$here/files/mandeye-poweroff.path" "$here/files/mandeye-poweroff.service" /etc/systemd/system/
 install -m 755 "$here/files/mandeye-remote" /usr/local/sbin/mandeye-remote
 cp "$here/files/qr.py" /opt/mandeye-gateway/qr.py
+chmod -R a+rX /opt/mandeye-gateway  # also what an earlier installation left unreadable
 if [ -n "$wifi" ]; then  # USB 3 beside the adapter disturbs its 2.4 GHz, and Debian's hostapd does not notice an adapter that comes back
   [ -f /etc/systemd/system/mandeye-usb-stick.service ] || new_stick=1  # switched off by the owner of the scanner: stays off
   install -m 755 "$here/files/mandeye-usb-wifi" /usr/local/sbin/mandeye-usb-wifi

@@ -284,6 +284,8 @@ class Map:
     def remove(self, queue):
         self.watchers.pop(queue, None)
         if not self.watchers and self.task:
+            if self.ending:
+                self.ending.cancel()
             self.ending = asyncio.create_task(self.end_later())
 
     async def end_later(self):
@@ -341,7 +343,7 @@ def asks(url, token):
         try:
             async with ClientSession(timeout=ClientTimeout(total=5)) as s, s.get(url + "/v1/status", headers={"X-Mandeye-Token": token}) as answer:
                 status = await answer.json()
-                return bool(status["recording"]) or status["state"] in ("offline", "starting")
+                return bool(status["recording"]) or status["state"] not in ("idle", "lidar_error", "storage_error")  # its first seconds have no details
         except (ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError):
             return None
     return recording

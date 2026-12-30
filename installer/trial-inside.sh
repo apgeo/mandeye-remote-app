@@ -22,7 +22,9 @@ install)
   [ -z "$(find /opt/mandeye-gateway ! -perm -o=r | head -3)" ] || fail "the services cannot read their files"
   grep -q '^mandeye://connect?url=http://10.55.0.1:8080&token=[0-9a-f]\{32\}&ssid=mandeye-....&password=[0-9a-f]\{16\}' /tmp/install || fail "no code printed"
   grep -q '█' /tmp/install || fail "no QR picture"
+  chmod -R go-rwx /opt/mandeye-gateway
   sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install2 2>&1 || fail "second installation"
+  [ -z "$(find /opt/mandeye-gateway ! -perm -o=r | head -3)" ] || fail "second installation did not repair the rights"
   [ "$(grep ^mandeye: /tmp/install)" = "$(grep ^mandeye: /tmp/install2)" ] || fail "second installation changed the code"
   if [ "$VERSION_CODENAME" = bookworm ]; then
     ! cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller not replaced"
