@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -212,6 +212,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /v1/surveys/{id}/marks/{mark}/media/{name}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: mark, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9-]{1,40}$' } }
+      - { name: name, in: path, required: true, description: 'Chosen by the phone. jpg: a picture, m4a: a voice note', schema: { type: string, pattern: '^[A-Za-z0-9-]{1,60}\.(jpg|m4a)$' } }
+    put:
+      operationId: putMedia
+      summary: Attach a picture or voice note to a mark that is on the scanner already. Sending the same one again does no harm
+      description: |
+        Not while something is being recorded (409, unless allowed in the settings of the scanner). If a recording starts meanwhile, it has to be sent again later.
+        The file goes beside the notes on the stick, never into the folder of a recording.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        '200':
+          description: The changed survey
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Survey' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteMedia
+      summary: Remove a picture or voice note, also from the stick
+      responses:
+        '200':
+          description: The changed survey
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Survey' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
 components:
   securitySchemes:
@@ -393,7 +431,7 @@ components:
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, power-off, way] }
+          items: { type: string, enum: [copy, media, power-off, way] }
     CommandResult:
       type: object
       required: [result, state, reason, message]
@@ -458,6 +496,16 @@ components:
         place: { type: [array, 'null'], items: { type: number }, minItems: 3, maxItems: 3 }
         folder: { type: [string, 'null'] }
         file: { type: [integer, 'null'], description: Number of the recorded file with this moment; may be one off }
+        media: { type: array, items: { $ref: '#/components/schemas/Media' }, description: Since 1.3.0 }
+    Media:
+      type: object
+      required: [name, type, path, bytes]
+      description: A picture or voice note
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [picture, voice] }
+        path: { type: string, description: On the stick }
+        bytes: { type: integer }
     Problem:
       type: object
       required: [code, severity, lidar, at_s, lasted_s]
@@ -647,7 +695,8 @@ components:
             team: Ana, Ion
             note: Low part after the second junction only from one side.
             marks:
-              - { id: m1, kind: Junction, text: left goes down, at_s: 312.4, phone_time: '2026-12-27T08:05:13Z', place: null, folder: continousScanning_0003, file: 62 }
+              - { id: m1, kind: Junction, text: left goes down, at_s: 312.4, phone_time: '2026-12-27T08:05:13Z', place: null, folder: continousScanning_0003, file: 62,
+                  media: [{ name: m1-1.jpg, type: picture, path: notes/continousScanning_0003_0000/media/m1-1.jpg, bytes: 1400000 }] }
             problems:
               - { code: controller_restarted, severity: critical, lidar: null, at_s: 598.0, lasted_s: 300.0 }
             empty_files: 0

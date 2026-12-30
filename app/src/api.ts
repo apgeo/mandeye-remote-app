@@ -225,6 +225,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/surveys/{id}/marks/{mark}/media/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                mark: string;
+                /** @description Chosen by the phone. jpg: a picture, m4a: a voice note */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach a picture or voice note to a mark that is on the scanner already. Sending the same one again does no harm
+         * @description Not while something is being recorded (409, unless allowed in the settings of the scanner). If a recording starts meanwhile, it has to be sent again later.
+         *     The file goes beside the notes on the stick, never into the folder of a recording.
+         */
+        put: operations["putMedia"];
+        post?: never;
+        /** Remove a picture or voice note, also from the stick */
+        delete: operations["deleteMedia"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -334,7 +361,7 @@ export interface components {
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "power-off" | "way")[];
+            can?: ("copy" | "media" | "power-off" | "way")[];
         };
         CommandResult: {
             /** @enum {string} */
@@ -387,6 +414,17 @@ export interface components {
             folder: string | null;
             /** @description Number of the recorded file with this moment; may be one off */
             file: number | null;
+            /** @description Since 1.3.0 */
+            media?: components["schemas"]["Media"][];
+        };
+        /** @description A picture or voice note */
+        Media: {
+            name: string;
+            /** @enum {string} */
+            type: "picture" | "voice";
+            /** @description On the stick */
+            path: string;
+            bytes: number;
         };
         /** @description An alert that was present during the recording */
         Problem: {
@@ -768,6 +806,68 @@ export interface operations {
                 id: string;
                 /** @description Chosen by the phone */
                 mark: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changed survey */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Survey"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    putMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                mark: string;
+                /** @description Chosen by the phone. jpg: a picture, m4a: a voice note */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": unknown;
+            };
+        };
+        responses: {
+            /** @description The changed survey */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Survey"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    deleteMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                mark: string;
+                /** @description Chosen by the phone. jpg: a picture, m4a: a voice note */
+                name: string;
             };
             cookie?: never;
         };

@@ -11,7 +11,8 @@ import uuid
 import zlib
 from datetime import datetime, timezone
 
-from . import notes
+from . import media, notes
+from .media import inside
 
 log = logging.getLogger("mandeye_gateway")
 
@@ -74,6 +75,8 @@ class Store:
                 continue
         self.sequence = best["sequence"] if best else 0
         self.surveys = [{**new_fields(), **s} for s in best["surveys"]] if best else []
+        for survey in self.surveys:
+            survey["marks"] = [{**m, "media": m.get("media", [])} for m in survey["marks"]]
         self.saved = True
 
     def changed_disk(self):
@@ -107,6 +110,7 @@ class Tracker:
         self.settings = settings  # config.Notes; None: no files with notes
         self.wall = wall  # clock for the times in the list
         self.active = None
+        self._to_delete = []  # pictures and voice notes
         self.started = None  # monotonic
         self.expected = None  # (details, phone_time, until) from a command
         self._closed = None  # (survey, when), for problems that are noticed with the end of a recording
@@ -133,7 +137,7 @@ class Tracker:
     def update(self, sample, now):
         """Call about once per second, not in the event loop: it reads the disk."""
         if self.store.changed_disk():
-            self.active, self._close_left_over = None, True
+            self.active, self._close_left_over, self._to_delete = None, True, []
             self.store.load()
         kind = {"recording": "continuous", "still_countdown": "still", "still_recording": "still"}.get(sample.state)
         if sample.state == "saving":
@@ -158,6 +162,7 @@ class Tracker:
             self._open(sample, kind, now)
         if not self.store.saved:
             self.store.save()  # the disk may be writable again
+        self._delete([])
 
     def _take_over(self, sample, kind, now):
         """After a restart of the gateway: go on with the survey if the controller has been recording all the time."""
@@ -230,7 +235,7 @@ class Tracker:
         s = self.settings
         if s and s.formats and not survey["active"] and (survey["notes_files"] or survey["marks"] or any(survey[d] for d in DETAILS)):
             try:
-                survey["notes_files"] = notes.write(self.store.root, s.folder, s.formats, survey)
+                survey["notes_files"] = notes.write(self.store.root, s.folder, s.formats, survey, s.page)
             except (OSError, ValueError) as e:  # the list is what counts
                 log.warning("notes not written: %s", e)
         self.store.save()
@@ -303,7 +308,7 @@ class Tracker:
         if old is None and len(survey["marks"]) >= (self.settings.max_marks if self.settings else 2000):
             return "full"
         folder, number = self._file_at(survey, values["at_s"])
-        mark = {"id": mark_id, **values, "folder": folder, "file": number}
+        mark = {"id": mark_id, **values, "folder": folder, "file": number, "media": old["media"] if old else []}
         survey["marks"] = sorted([m for m in survey["marks"] if m is not old] + [mark], key=lambda m: m["at_s"] or 0)
         self._save(survey)
         return self._with_sizes(survey, {})
@@ -312,9 +317,63 @@ class Tracker:
         survey = self._find(survey_id)
         if survey is None:
             return None
+        gone = [x for m in survey["marks"] if m["id"] == mark_id for x in m["media"]]
         survey["marks"] = [m for m in survey["marks"] if m["id"] != mark_id]
         self._save(survey)
+        self._delete(gone)
         return self._with_sizes(survey, {})
+
+    def _marked(self, survey_id, mark_id):
+        """@return survey and mark, or (None, None). Looks only at surveys in the list, because the others have no marks"""
+        found = ((s, m) for s in self.store.surveys if s["id"] == survey_id for m in s["marks"] if m["id"] == mark_id)
+        return next(found, (None, None))
+
+    def media_place(self, survey_id, mark_id, name):
+        """@return where a picture or voice note of this mark belongs, below the root; None if there is no such mark, or "full" """
+        survey, mark = self._marked(survey_id, mark_id)
+        if mark is None:
+            return None
+        old = next((x["path"] for x in mark["media"] if x["name"] == name), None)
+        if old is None and len(mark["media"]) >= self.settings.max_media:
+            return "full"
+        if old and media.ours(self.store.root, self.settings.folder, old):
+            return old
+        return f"{self.settings.folder}/{notes.base(survey)}/media/{name}"
+
+    def attach(self, survey_id, mark_id, entry):
+        """The file is there already. @return the survey, or None if there is no such mark (any more)"""
+        survey, mark = self._marked(survey_id, mark_id)
+        if mark is None:
+            self._delete([entry])
+            return None
+        mark["media"] = sorted([x for x in mark["media"] if x["name"] != entry["name"]] + [entry], key=lambda x: x["name"])
+        self._save(survey)
+        return self._with_sizes(survey, {})
+
+    def detach(self, survey_id, mark_id, name):
+        """Removes a picture or voice note. One that is gone already is no fault. @return the survey, or None if there is no such mark"""
+        survey, mark = self._marked(survey_id, mark_id)
+        if mark is None:
+            return None
+        gone = [x for x in mark["media"] if x["name"] == name]
+        mark["media"] = [x for x in mark["media"] if x["name"] != name]
+        self._save(survey)
+        self._delete(gone)
+        return self._with_sizes(survey, {})
+
+    def _delete(self, gone):
+        """Later, if the list cannot be written now: on the stick it still names them."""
+        self._to_delete += gone
+        if not self.store.saved or not self._to_delete:
+            return
+        named = {x["path"] for s in self.store.surveys for m in s["marks"] for x in m["media"]}  # one may have been sent again
+        gone, self._to_delete = [x for x in self._to_delete if x["path"] not in named], []
+        for x in gone:
+            if media.ours(self.store.root, self.settings.folder, x["path"]):
+                try:
+                    os.unlink(os.path.join(self.store.root, x["path"]))
+                except OSError as e:
+                    log.warning("not deleted: %s", e)
 
     def describe(self, survey_id, details):
         """Changes name, project, team or note. @return the survey, or None if there is no such survey"""
@@ -389,7 +448,7 @@ class Tracker:
             if s["last"] is not None and inside(self.store.root, s["folder"]):
                 found.update({f"{s['folder']}/{name}": length for n, name, length in sorted(_sizes(os.path.join(self.store.root, s["folder"])))
                               if s["first"] <= n <= s["last"]})
-        for path in survey["notes_files"]:
+        for path in survey["notes_files"] + [x["path"] for m in survey["marks"] for x in m["media"]]:
             if not inside(self.store.root, path):
                 continue
             try:
@@ -408,12 +467,6 @@ class Tracker:
 
 def _parse(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
-
-
-def inside(root, path):
-    """Is it really there? Names come from a file on the stick, and a link could lead anywhere on the computer."""
-    root = os.path.realpath(root)
-    return not os.path.isabs(path) and os.path.realpath(os.path.join(root, path)) == os.path.join(root, path)
 
 
 def _sizes(folder):

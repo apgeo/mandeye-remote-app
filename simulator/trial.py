@@ -1,7 +1,7 @@
 """Real controller, real gateway, simulated lidar: every fault must raise its alert, and no other, in time.
 
 usage: trial.py CTL_DIR [NAME ...]     CTL_DIR: run-gcc-integration-... from build-controller.sh
-Every trial has its own container; four run at a time.
+Every trial has its own container; four run at a time.  TRIAL=other names for the containers, when somebody else runs trials here
 """
 import concurrent.futures
 import json
@@ -10,6 +10,7 @@ import pathlib
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -34,7 +35,7 @@ def two_ports():
 
 class Scanner:
     def __init__(self, name, ctl, **env):
-        self.name = f"mandeye-trial-{name}"
+        self.name = f"mandeye-{os.environ.get('TRIAL', 'trial')}-{name}"
         ports = []
         for _ in range(2):
             with socket.socket() as s:
@@ -95,6 +96,13 @@ class Scanner:
     def files(self):
         found = subprocess.run(["docker", "exec", self.name, "sh", "-c", "find /data -name '*.laz' -size +0"], capture_output=True, text=True).stdout
         return sorted(found.split())
+
+    def notes(self, folder):
+        """A copy of the notes folder of the stick"""
+        out = pathlib.Path(tempfile.mkdtemp(prefix=f"{self.name}-", dir=folder))
+        packed = subprocess.run(["docker", "exec", self.name, "tar", "-C", "/data", "-c", "notes"], check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-C", out, "-x"], input=packed, check=True)
+        return out
 
 
 def normal(s):

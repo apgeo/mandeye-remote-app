@@ -5,7 +5,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from . import API_VERSION, __version__, system
+from . import API_VERSION, __version__, media, system
 from .health import Monitor
 from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
@@ -42,6 +42,7 @@ class Service:
         self._recording_files = None  # (first file seen, files, points)
         self._listed = (None, {})  # survey and its files, for copying
         self.copies = 0  # files that are being sent
+        self.receiving = set()  # pictures and voice notes that are just arriving
         self._off_at = None
         self._alerts = []  # as of the tick before
         self._sent = (None, 0.0)
@@ -123,7 +124,7 @@ class Service:
             count[3] += sample.last_file_points or 0
 
     def _keep_flushed(self, sample):
-        if is_busy(sample.state) or sample.state in ("starting", "offline"):
+        if is_busy(sample.state) or sample.state in ("starting", "offline") or self.receiving:
             self._flushed = False
         elif not self._flushed and (self._flush_task is None or self._flush_task.done()):
             async def flush():
@@ -144,7 +145,7 @@ class Service:
                 "controller": {"version": c.get("version"), "hash": c.get("hash"), "hardware": c.get("hardware"),
                                "lidar_sdk": None},
                 "features": self.controller.features,
-                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("power-off", self._can_power_off()), ("way", True)) if yes]}
+                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("way", True)) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -159,7 +160,7 @@ class Service:
             "system": {"cpu_temp_c": s.cpu_temp_c, "mem_available_mb": s.mem_available_mb, "mem_total_mb": s.mem_total_mb,
                        "under_voltage": s.under_voltage, "throttled": s.throttled,
                        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")},
-            "safe_to_power_off": bool(still_there and self._flushed and not lost and not s.limited),
+            "safe_to_power_off": bool(still_there and self._flushed and not self.receiving and not lost and not s.limited),
             "limited": s.limited}
 
     def _recording(self, now):
@@ -226,6 +227,8 @@ class Service:
                 return self._result(*REJECTED[state])
             if not anyway and self.copies:
                 return self._result("copying", "Files are being copied to a phone.")
+            if not anyway and self.receiving:
+                return self._result("copying", "Pictures or voice notes are just arriving.")
             if self.sample.writable is not False:
                 try:
                     saved = await asyncio.wait_for(asyncio.to_thread(system.flush, self.config.recordings), FLUSH_TIMEOUT_S)
@@ -248,9 +251,13 @@ class Service:
         """@return why no file may be sent now, or None. Asked again and again while one is being sent"""
         if not self.config.copies.allowed:
             return "not_allowed", "Copying is switched off on this scanner."
-        if not self.config.copies.while_recording and (is_busy(self.sample.state) or self.sample.state == "starting" or self.tracker.active):  # silent while recording: it may still go on
+        if not self.config.copies.while_recording and self._may_record():
             return "recording", "Files are copied only while nothing is being recorded."
         return None
+
+    def _may_record(self):
+        """Also when the controller is silent since a recording: that may still go on."""
+        return bool(is_busy(self.sample.state) or self.sample.state == "starting" or self.tracker.active)
 
     async def files(self, survey_id):
         """@return {path: bytes}, or None if there is no such survey"""
@@ -294,6 +301,30 @@ class Service:
 
     async def unmark(self, survey_id, mark_id):
         return await self._on_disk_or_wait(self.tracker.unmark, survey_id, mark_id)
+
+    # --- pictures and voice notes -----------------------------------------------------------------------------------
+
+    def media_refused(self):
+        """@return why no picture or voice note is taken now, or None. Asked again and again while one is arriving"""
+        if not self.config.notes.media:
+            return "not_allowed", "Pictures and voice notes are switched off on this scanner."
+        if not self.config.notes.media_while_recording and self._may_record():
+            return "recording", "Pictures and voice notes are taken only while nothing is being recorded."
+        return None
+
+    async def media_place(self, survey_id, mark_id, name, size):
+        """@return path below the root, None (no such mark), "full" (the mark) or "no_room" (the stick)"""
+        free = self.sample.free_bytes
+        if free is not None and free < size + self.config.notes.media_reserve_mb * 1e6:
+            return "no_room"
+        return await self._on_disk_or_wait(self.tracker.media_place, survey_id, mark_id, name)
+
+    async def attach(self, survey_id, mark_id, path, size):
+        self._flushed = False
+        return await self._on_disk_or_wait(self.tracker.attach, survey_id, mark_id, media.entry(path, size))
+
+    async def detach(self, survey_id, mark_id, name):
+        return await self._on_disk_or_wait(self.tracker.detach, survey_id, mark_id, name)
 
     async def _on_disk_or_wait(self, function, *args):
         """For requests: wait for a running disk call instead of giving up."""

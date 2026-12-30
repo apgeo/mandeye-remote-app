@@ -9,7 +9,9 @@ import re
 import socket
 import time
 
-from aiohttp import web
+from aiohttp import ClientPayloadError, web
+
+from .media import NAME, Incoming, looks_right
 
 IP_FREEBIND = 15  # allows listening before the access point has its address
 LENGTHS = {"name": 100, "project": 100, "team": 200, "note": 4000}
@@ -218,6 +220,55 @@ def build(service, token, page=WEB):
             if source:
                 source.close()
 
+    async def media(request):
+        """One picture or voice note, as it is. Only a complete one counts, and a recording that starts comes first."""
+        survey_id, mark_id, name = (request.match_info[k] for k in ("id", "mark", "name"))
+        refused = service.media_refused()
+        if refused:
+            return error(409, *refused)
+        size = request.content_length
+        if not size or size > service.config.notes.max_media_mb * 1e6:
+            return error(400, "bad_size", f"A picture or voice note may have at most {service.config.notes.max_media_mb:g} MB.")
+        path = await service.media_place(survey_id, mark_id, name, size)
+        if path is None:
+            return error(404, "no_mark", "There is no such mark.")
+        if path == "full":
+            return error(400, "too_many", "This mark has no room for more pictures or voice notes.")
+        if path == "no_room":
+            return error(503, "no_room", "The USB stick is too full for pictures and voice notes.")
+        if path in service.receiving or len(service.receiving) >= service.config.copies.at_once:
+            return error(503, "busy", "Other files are just arriving.")
+        service.receiving.add(path)
+        file = None
+        disk = lambda function, *args: asyncio.wait_for(asyncio.to_thread(function, *args), 20)  # noqa: E731
+        try:
+            piece = await asyncio.wait_for(request.content.readexactly(min(12, size)), 20)
+            if not looks_right(name, piece):
+                return error(400, "bad_media", "This is not a JPEG picture or an MPEG-4 voice note.")
+            file, got = await disk(Incoming, service.config.recordings, path), 0
+            while piece:
+                await disk(file.write, piece)
+                got += len(piece)
+                refused = service.media_refused()
+                if refused:
+                    return error(409, *refused)
+                piece = await asyncio.wait_for(request.content.read(PIECE), 20) if got < size else b""
+            if got != size:
+                return error(503, "cut_off", "It did not arrive completely.")
+            await disk(file.finish)
+            return changed(await service.attach(survey_id, mark_id, path, size))
+        except (asyncio.IncompleteReadError, ClientPayloadError):
+            return error(503, "cut_off", "It did not arrive completely.")
+        except (OSError, asyncio.TimeoutError):
+            return error(503, "not_saved", "This could not be saved, because the disk cannot be written.")
+        finally:
+            service.receiving.discard(path)
+            if file:
+                asyncio.get_running_loop().run_in_executor(None, file.drop)  # nobody waits for a stick that hangs
+
+    async def no_media(request):
+        return changed(await service.detach(*(request.match_info[k] for k in ("id", "mark", "name"))))
+
     async def power_off(request):
         body = await _body(request)
         return web.json_response(await asyncio.shield(service.power_off(body.get("anyway") is True)))
@@ -234,9 +285,12 @@ def build(service, token, page=WEB):
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", describe)
     app.router.add_get("/v1/surveys/{id}/files", files)
-    app.router.add_get("/v1/surveys/{id}/files/{path:[^/]+/[^/]+}", file)
+    app.router.add_get("/v1/surveys/{id}/files/{path:[^/]+(?:/[^/]+){1,3}}", file)
     app.router.add_put("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", mark)
     app.router.add_delete("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", unmark)
+    one = "/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}/media/{name:" + NAME.pattern + "}"
+    app.router.add_put(one, media)
+    app.router.add_delete(one, no_media)
     _add_page(app, page)
 
     async def close_streams(_):

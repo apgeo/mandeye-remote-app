@@ -37,6 +37,12 @@ folder = "notes"                            # on the stick
 formats = ["txt", "csv"]                    # txt: everything, to read; csv: the marks, for other programs; [] for none
 max_marks = 2000                            # per survey
 max_problems = 200
+page = true                                 # with pictures or voice notes: also a page (html) that shows them, for any browser
+media = true                                # take pictures and voice notes of the marks from the phones
+media_while_recording = false               # it takes time from the stick and from the WiFi; until then they wait on the phone
+max_media = 20                              # per mark
+max_media_mb = 25.0                         # one picture or voice note
+media_reserve_mb = 500.0                    # stays free for recordings
 
 [chunks]                                    # points and motion data for a phone that calculates the way itself
 keep_s = 120.0                              # how long a WiFi gap may last without losing data

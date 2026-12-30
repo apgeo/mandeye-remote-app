@@ -29,6 +29,12 @@ class Notes:
     formats: list = field(default_factory=lambda: ["txt", "csv"])
     max_marks: int = 2000
     max_problems: int = 200
+    page: bool = True
+    media: bool = True
+    media_while_recording: bool = False
+    max_media: int = 20
+    max_media_mb: float = 25.0
+    media_reserve_mb: float = 500.0
 
 
 @dataclass
