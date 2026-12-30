@@ -260,6 +260,70 @@ def survey_steps(b, s):
     return f"{len(survey['marks'])} marks, notes in {', '.join(survey['notes_files'])}"
 
 
+def pictures(b, s):
+    """A picture of a mark: kept at once, on the stick after the recording, on the page beside the notes, and removed again."""
+    photo = io.BytesIO()
+    Image.effect_noise((4000, 3000), 60).convert("RGB").save(photo, "JPEG")
+
+    def add():
+        with b.page.expect_file_chooser() as chooser:
+            b.tap("picture-add")
+        chooser.value.set_files({"name": "photo.jpg", "mimeType": "image/jpeg", "buffer": photo.getvalue()})
+
+    marks = lambda: s.call("GET", "/v1/surveys")["surveys"][0]["marks"]  # noqa: E731
+    b.open()
+    b.see("Safe to switch off", 15, "safe")
+    b.id("name").fill("Bilder")
+    b.tap("start")
+    b.see("Recording", 10, "state")
+    b.tap("mark-Junction")
+    assert not b.id("voice-add").count(), "a browser cannot record without https"
+    add()
+    b.id("media-picture").locator("img").wait_for(timeout=15_000)
+    b.see("1 only on this phone, sent when nothing is being recorded", 5, "media-unsent")
+    b.shot("pictures-recording")
+    time.sleep(8)
+    assert marks()[0]["media"] == [], marks()
+    b.tap("stop")
+    sent = s.until("picture on the scanner", lambda _: len(marks()[0]["media"]) == 1, 40)
+    b.see("Pictures, voice notes", 15)
+    b.shot("pictures-summary")
+    path = marks()[0]["media"][0]["path"]
+    copy = s.notes(SHOTS)
+    page, = copy.rglob("*.html")
+    stored = Image.open(next(copy.rglob("*.jpg")))
+    stored.load()
+    assert stored.size == (2560, 1920), stored.size
+    seen = b.context.new_page()
+    seen.goto(page.as_uri())
+    seen.locator("img").first.wait_for()
+    assert seen.evaluate("[...document.images].map(i => i.naturalWidth)") == [2560]
+    seen.screenshot(path=SHOTS / "web-pictures-stick.png")
+    seen.close()
+    b.page.reload()  # pictures are remembered
+    b.see("Ready", 15, "state")
+    b.tap("tab-Surveys")
+    b.page.get_by_role("button", name="Bilder, details").click()
+    b.id("media-picture").locator("img").wait_for(timeout=15_000)
+    b.tap("mark-line")
+    add()
+    s.until("second picture", lambda _: len(marks()[0]["media"]) == 2, 30)
+    b.shot("pictures-details")
+    b.id("media-picture").first.click()
+    b.tap("media-remove")
+    b.see("Really remove?", 3)
+    b.tap("media-remove")
+    s.until("one picture removed", lambda _: [m["path"] for m in marks()[0]["media"]] != [path] and len(marks()[0]["media"]) == 1, 40)
+    b.tap("mark-remove")
+    b.see("Its pictures and voice notes are removed too", 3)
+    b.tap("mark-remove")
+    s.until("mark removed", lambda _: marks() == [], 20)
+    left = subprocess.run(["docker", "exec", s.name, "find", "/data", "-name", "*.jpg*"], capture_output=True, text=True).stdout
+    assert left == "", left
+    b.clean()
+    return f"on the scanner {sent} s after the end"
+
+
 def link_loss(b, s):
     """The gateway freezes, then it is killed: both are shown as lost, and the recording has no gap."""
     b.open()
@@ -732,7 +796,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, switch_off, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, switch_off, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):

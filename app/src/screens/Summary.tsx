@@ -12,6 +12,7 @@ import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx
 export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; checking: boolean; drafts: Drafts; onDetails: () => void; onDone: () => void }) {
   const { survey } = p.page;
   const form = p.drafts.get(p.page.key) as Filled | undefined;
+  const attached = survey.marks.reduce((n, m) => n + new Set([...p.book.media.of(p.page.key, m.id), ...(m.media ?? [])].map((x) => x.name)).size, 0);
   const [message, setMessage] = useState<string | null>(null);
   const v = p.checking || survey.active ? { text: 'Checking what was saved', tone: 'active' as const } : verdict(survey);
   const save = async (then: () => void) => {
@@ -30,6 +31,7 @@ export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; o
       {!survey.active && <Row name="Duration" value={duration(survey.duration_s)} />}
       <Row name="Saved" value={`${survey.files ?? 0} files, ${size(survey.bytes)}`} />
       <Row name="Marks" value={`${survey.marks.length}${p.page.waiting ? `, ${p.page.waiting} not sent` : ''}`} />
+      {!!attached && <Row name="Pictures, voice notes" value={`${attached}${p.page.media ? `, ${p.page.media} only on the phone` : ''}`} />}
       {!survey.active && followedRows(odometry()?.recording(survey.id) ?? null, survey).map((r) => <Row key={r.name} {...r} />)}
       <DetailsForm fields={['name', 'note']} value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
       {message && <Text style={[s.text, { color: '#ffd180' }]}>{message}</Text>}

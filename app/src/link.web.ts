@@ -1,13 +1,15 @@
 // The link in a browser. It behaves like LinkService.kt, but lives only as long as the page.
-import { calls } from './calls.ts';
+import { calls, Refused } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
 import { EventReader } from './events.ts';
 import type { ScannerLink, Snapshot } from './link.ts';
+import { fileOf } from './mediaFiles.web.ts';
 import type { LinkState } from './view.ts';
 
 const SILENCE_MS = 8000; // the gateway sends at least every 2 seconds
 const ANSWER_MS = 20000;
+const FILE_MS = 120_000;
 
 let current: { connection: Connection; stop: () => void } | null = null;
 
@@ -120,6 +122,12 @@ export function connect(connection: Connection, _linkLostAfterS: number): Scanne
       const answer = await fetch(connection.url + path, {
         method, body, cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS), headers: body === null ? headers : { ...headers, 'Content-Type': 'application/json' },
       }).catch(() => { throw new Error('No connection to the scanner'); });
+      return { code: answer.status, body: await answer.text() };
+    }, async (path, name) => {
+      const body = await fileOf(name);
+      if (!body) throw new Refused(400, 'The file is not in this browser any more.');
+      const answer = await fetch(connection.url + path, { method: 'PUT', body, cache: 'no-store', signal: AbortSignal.timeout(FILE_MS), headers: { ...headers, 'Content-Type': 'application/octet-stream' } })
+        .catch(() => { throw new Error('No connection to the scanner'); });
       return { code: answer.status, body: await answer.text() };
     }),
     stop,

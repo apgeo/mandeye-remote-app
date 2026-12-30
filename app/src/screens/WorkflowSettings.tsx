@@ -32,6 +32,10 @@ export function WorkflowSettings({ value, onChange }: { value: Workflow; onChang
       <View style={s.buttons}>
         {[10, 20, 40].map((n) => <Button key={n} label={`${n} s`} tone={value.offS === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, offS: n })} />)}
       </View>
+      <Text style={s.dim}>Pictures of marked places. Larger ones take longer to send</Text>
+      <View style={s.buttons}>
+        {([[1280, 'small'], [2560, 'normal'], [4096, 'large']] as const).map(([n, label]) => <Button key={n} testID={`set-side-${label}`} label={label} tone={value.pictureSide === n ? 'active' : 'quiet'} onPress={() => onChange({ ...value, pictureSide: n })} />)}
+      </View>
       {Platform.OS !== 'web' && (
         <>
           <Text style={s.dim}>Copying to the phone: stop waiting when the scanner is out of reach for</Text>

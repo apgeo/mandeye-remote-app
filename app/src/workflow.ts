@@ -1,4 +1,5 @@
 // The steps of a survey: checks before the start, name, marks, summary, notes. No React here, so it can be checked directly.
+import { countText } from './attached.ts';
 import type { Followed } from './odometryTypes.ts';
 import { ALERT_TEXT, duration, type Mark, minutes, size, type Status, type Survey, type Tone } from './view.ts';
 
@@ -13,8 +14,9 @@ export type Workflow = {
   offS: number; // so long after switching off the power may be cut
   mapFromStart: boolean; // the scanner's map begins with the recording, not when it is first looked at
   copyWaitMin: number; // so long a copy waits for a scanner that does not answer
+  pictureSide: number; // longest side of the pictures of marks, in pixels
 };
-export const WORKFLOW: Workflow = { checklist: true, minMinutes: 60, maxClockS: 60, suggestNames: true, summary: true, marks: ['Junction', 'Station', 'Problem', 'Note'], offS: 20, mapFromStart: true, copyWaitMin: 30 };
+export const WORKFLOW: Workflow = { checklist: true, minMinutes: 60, maxClockS: 60, suggestNames: true, summary: true, marks: ['Junction', 'Station', 'Problem', 'Note'], offS: 20, mapFromStart: true, copyWaitMin: 30, pictureSide: 2560 };
 export const MAX_KINDS = 8;
 
 /** Settings from an older version, or damaged ones: takes what fits and the default for the rest. */
@@ -29,6 +31,7 @@ export function readWorkflow(text: string | null): Workflow {
   for (const key of ['checklist', 'suggestNames', 'summary', 'mapFromStart'] as const) if (typeof given[key] === 'boolean') out[key] = given[key];
   for (const key of ['minMinutes', 'maxClockS', 'offS'] as const) if (typeof given[key] === 'number' && given[key] >= 0 && Number.isFinite(given[key])) out[key] = given[key];
   if (typeof given.copyWaitMin === 'number' && Number.isInteger(given.copyWaitMin) && given.copyWaitMin > 0) out.copyWaitMin = given.copyWaitMin;
+  if (typeof given.pictureSide === 'number' && given.pictureSide >= 640 && given.pictureSide <= 8000) out.pictureSide = Math.round(given.pictureSide);
   if (Array.isArray(given.marks)) out.marks = kinds(given.marks.filter((k) => typeof k === 'string').join(','));
   return out;
 }
@@ -140,7 +143,7 @@ export function followedRows(f: Followed | null, s: Survey): { name: string; val
   return rows;
 }
 
-export const markLine = (m: Mark) => `${duration(m.at_s)}  ${m.kind}${m.text ? `: ${m.text}` : ''}`;
+export const markLine = (m: Mark) => `${duration(m.at_s)}  ${m.kind}${m.text ? `: ${m.text}` : ''}${m.media?.length ? ` (${countText(m.media)})` : ''}`;
 
 /** To send to somebody. The gateway writes nearly the same beside the recording, see notes.py. */
 export function notesText(s: Survey, followed: Followed | null = null): string {

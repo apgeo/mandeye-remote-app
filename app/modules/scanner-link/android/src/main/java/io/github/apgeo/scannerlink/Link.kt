@@ -3,6 +3,7 @@ package io.github.apgeo.scannerlink
 import android.net.Network
 import android.os.SystemClock
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -87,9 +88,32 @@ object Link {
         c.setRequestProperty("Content-Type", "application/json")
         c.outputStream.use { it.write(bytes) }
       }
-      val code = c.responseCode
-      val stream = if (code < 400) c.inputStream else c.errorStream
-      return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+      return answer(c)
+    } finally {
+      c.disconnect()
+    }
+  }
+
+  private fun answer(c: HttpURLConnection): Pair<Int, String> {
+    val code = c.responseCode
+    val stream = if (code < 400) c.inputStream else c.errorStream
+    return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+  }
+
+  /** Sends a whole file. @return HTTP code and body */
+  fun send(path: String, file: File): Pair<Int, String> {
+    val target = target ?: throw IOException("Not connected")
+    val c = open(target, "PUT", path, 60000)
+    try {
+      c.doOutput = true
+      c.setFixedLengthStreamingMode(file.length())
+      c.setRequestProperty("Content-Type", "application/octet-stream")
+      try {
+        c.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 64 * 1024) } }
+      } catch (e: IOException) { // perhaps the scanner refused it before it had everything, then it said why
+        return try { answer(c) } catch (_: IOException) { throw e }
+      }
+      return answer(c)
     } finally {
       c.disconnect()
     }

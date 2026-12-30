@@ -11,6 +11,7 @@ export type Info = Schemas['Info'];
 export type Details = Schemas['Details'];
 export type Mark = Schemas['Mark'];
 export type NewMark = Schemas['NewMark'];
+export type Media = Schemas['Media'];
 export type LinkState = 'off' | 'connecting' | 'waiting_wifi' | 'wifi_off' | 'wifi_refused' | 'online' | 'lost' | 'unauthorized';
 export type Command = 'start' | 'stop' | 'still';
 export type Tone = 'good' | 'active' | 'warning' | 'bad' | 'quiet';

@@ -1,6 +1,9 @@
 // What the app asks of the scanner, whatever carries the request: the Kotlin service or the browser.
 import type { ScannerLink } from './link.ts';
 
+type Answer = { code: number; body: string };
+/** Sends a file of this phone, known by its name. */
+export type SendFile = (path: string, name: string) => Promise<Answer>;
 export type Send = (method: string, path: string, body: string | null) => Promise<{ code: number; body: string }>;
 
 /** The scanner answered, but did not do it. */
@@ -13,9 +16,12 @@ export class Refused extends Error {
   }
 }
 
-export function calls(send: Send): Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark' | 'info' | 'powerOff'> {
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const answer = await send(method, path, body === undefined ? null : JSON.stringify(body));
+export function calls(send: Send, sendFile: SendFile = async () => { throw new Refused(400, 'This cannot be sent from here.'); }):
+  Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark' | 'attach' | 'detach' | 'info' | 'powerOff'> {
+  const request = async <T>(method: string, path: string, body?: unknown) => read<T>(await send(method, path, body === undefined ? null : JSON.stringify(body)));
+  const media = (survey: string, mark: string, name: string) => `/v1/surveys/${encodeURIComponent(survey)}/marks/${mark}/media/${name}`;
+
+  function read<T>(answer: Answer): T {
     let data: any = null;
     try {
       data = JSON.parse(answer.body);
@@ -32,6 +38,8 @@ export function calls(send: Send): Pick<ScannerLink, 'command' | 'surveys' | 'de
     describe: (id, details) => request('PUT', `/v1/surveys/${encodeURIComponent(id)}`, details),
     mark: (survey, id, mark) => request('PUT', `/v1/surveys/${encodeURIComponent(survey)}/marks/${id}`, mark),
     unmark: (survey, id) => request('DELETE', `/v1/surveys/${encodeURIComponent(survey)}/marks/${id}`),
+    attach: async (survey, mark, name) => read(await sendFile(media(survey, mark, name), name)),
+    detach: (survey, mark, name) => request('DELETE', media(survey, mark, name)),
     info: () => request('GET', '/v1/info'),
     powerOff: (anyway) => request('POST', '/v1/power/off', { anyway }),
   };

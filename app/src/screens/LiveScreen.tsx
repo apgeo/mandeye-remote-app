@@ -10,6 +10,7 @@ import type { Drawn } from '../live/measuring.ts';
 import { mapBegan } from '../odometryTypes.ts';
 import { Button, color, s, TONE } from '../ui.tsx';
 import { liveHint, type LiveInfo, mapHint, marksWithoutPlace } from '../view.ts';
+import { Attachments } from './Attachments.tsx';
 import { DistancePanel, useDistances } from './Distances.tsx';
 import { placeAt } from '../way'; // without extension: way.web.ts takes its place in a browser
 import { useViewLimits } from './MapSettings.tsx';
@@ -72,6 +73,12 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
       {source === 'map' && set.length > marks.length && <Text testID="no-place" style={[s.text, v.hint]}>{marksWithoutPlace(set.length - marks.length)}</Text>}
       {source === 'map' && <ProblemList seen={problems} />}
       {((marked && recording) || !!said) && <Text testID="said" accessibilityLiveRegion="polite" style={[s.text, v.hint]}>{marked && recording ? `${marked.kind} kept${set.some((m) => m.id === marked.id && m.place) ? '' : ', without a place on the map'}` : said}</Text>}
+      {marked && recording && !marking && (
+        <View style={v.attach}>
+          <Attachments key={marked.id} book={p.book} page={recording.page} mark={marked.id} add />
+          <Button testID="marked-done" label="Done" onPress={() => setMarked(null)} />
+        </View>
+      )}
       {marking && recording && <View style={v.buttons}>{p.kinds.map((k) => <Button key={k} testID={`mark-${k}`} tone="active" label={k} onPress={() => mark(k)} />)}</View>}
       {distances.on ? <DistancePanel {...distances} /> : <View style={v.buttons}>
         <Button testID="source" tone="active" label={source === 'map' ? 'Show now' : 'Show map'} onPress={() => show(source === 'map' ? 'now' : 'map')} />
@@ -89,5 +96,6 @@ const v = StyleSheet.create({
   all: { flex: 1 },
   empty: { flex: 1, padding: 16 },
   hint: { textAlign: 'center', padding: 8, color: color.dim },
+  attach: { paddingHorizontal: 10, gap: 10 },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center', padding: 10 },
 });

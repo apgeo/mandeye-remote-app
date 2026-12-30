@@ -1,6 +1,6 @@
 // A scanner that exists only in the app, to try it without hardware.
 import type { ScannerLink, Snapshot, SurveyList } from './link.ts';
-import type { Command, CommandResult, Details, Info, LinkState, NewMark, State, Status, Survey } from './view.ts';
+import type { Command, CommandResult, Details, Info, LinkState, Media, NewMark, State, Status, Survey } from './view.ts';
 
 const STILL_S = 35;
 
@@ -93,7 +93,7 @@ export class DemoScanner implements ScannerLink {
   private link = (): LinkState => (Date.now() - this.offAt > 2000 && Date.now() - this.offAt < 60_000 ? 'lost' : 'online');
 
   async info(): Promise<Info> {
-    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['power-off'] };
+    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off'] };
   }
 
   async powerOff(): Promise<CommandResult> {
@@ -118,9 +118,23 @@ export class DemoScanner implements ScannerLink {
 
   async mark(id: string, mark: string, m: NewMark): Promise<Survey> {
     const survey = this.find(id);
-    const made = { text: null, at_s: null, phone_time: null, place: null, ...m, id: mark, folder: null, file: null };
+    const made = { text: null, at_s: null, phone_time: null, place: null, ...m, id: mark, folder: null, file: null, media: survey.marks.find((x) => x.id === mark)?.media ?? [] };
     survey.marks = [...survey.marks.filter((x) => x.id !== mark), made].sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0));
     return { ...survey };
+  }
+
+  private media(id: string, mark: string, name: string, more: Media[]): Survey {
+    const survey = this.find(id);
+    survey.marks = survey.marks.map((m) => (m.id === mark ? { ...m, media: [...(m.media ?? []).filter((x) => x.name !== name), ...more] } : m));
+    return { ...survey };
+  }
+
+  async attach(id: string, mark: string, name: string): Promise<Survey> {
+    return this.media(id, mark, name, [{ name, type: name.endsWith('.jpg') ? 'picture' : 'voice', path: `notes/${name}`, bytes: 0 }]);
+  }
+
+  async detach(id: string, mark: string, name: string): Promise<Survey> {
+    return this.media(id, mark, name, []);
   }
 
   async unmark(id: string, mark: string): Promise<Survey> {

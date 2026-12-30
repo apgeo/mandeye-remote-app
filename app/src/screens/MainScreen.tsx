@@ -103,12 +103,17 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
           <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
           {recording && current && (
             // also without a link: the marks wait on the phone
-            <Marks key={current} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent} unsafe={book.unsafe}
+            <Marks key={current} book={book} page={page} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent} unsafe={book.unsafe}
               placeAt={(ms) => (view.stale ? null : placeAt(ms))} placed={(id) => !!book.marks(page).find((m) => m.id === id)?.place} count={book.marks(page).length} onMark={(id, mark) => book.mark(view.stale ? null : link, page, id, mark)} />
           )}
         </>
       ) : (
         <>
+          {book.media.quiet && !!book.mediaToSend && (
+            <Text testID="media-sending" accessibilityLiveRegion="polite" style={[s.text, m.message]}>
+              {book.media.trouble ? `Pictures and voice notes are still on the phone: ${book.media.trouble}` : `Sending pictures and voice notes, ${book.mediaToSend} left. Do not switch the scanner off yet.`}
+            </Text>
+          )}
           {workflow.summary && done && (
             <Summary key={done.key} page={done} book={book} link={link} online={now.link === 'online'} checking={p.checking} drafts={p.drafts} onDone={() => p.onFinished(null)}
               onDetails={() => { p.onFinished(null); p.onDetails(done.key); }} />

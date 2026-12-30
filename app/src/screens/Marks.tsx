@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { newMark } from '../book.ts';
+import { type Book, newMark } from '../book.ts';
 import { Button, Card, color, s } from '../ui.tsx';
 import { duration, type NewMark } from '../view.ts';
+import { Attachments } from './Attachments.tsx';
 
 const PAUSE_MS = 1500;
 
 /** One tap keeps the moment; the text can follow, or not. Whatever is typed is kept, also when another tab is opened. */
-export function Marks(p: { kinds: string[]; at: () => number | null; placeAt: (ms: number) => number[] | null; placed: (id: string) => boolean; onMark: (id: string, mark: NewMark | null) => void; count: number; unsent: number; unsafe: number }) {
+export function Marks(p: { book: Book; page: string; kinds: string[]; at: () => number | null; placeAt: (ms: number) => number[] | null; placed: (id: string) => boolean; onMark: (id: string, mark: NewMark | null) => void; count: number; unsent: number; unsafe: number }) {
   const [last, setLast] = useState<{ id: string; mark: NewMark } | null>(null);
   const [text, setText] = useState('');
+  const [sure, setSure] = useState(false);
   const kept = !!last && text.trim() === (last.mark.text ?? '');
 
   const keep = () => {
@@ -31,7 +33,16 @@ export function Marks(p: { kinds: string[]; at: () => number | null; placeAt: (m
     const made = newMark(kind, p.at(), p.placeAt(Date.now()));
     setLast(made);
     setText('');
+    setSure(false);
     p.onMark(made.id, made.mark);
+  };
+  const sent = p.book.marks(p.page).find((x) => x.id === last?.id)?.media;
+  const remove = () => {
+    if (!last) return;
+    if (!sure && (sent?.length || p.book.media.of(p.page, last.id).length)) return setSure(true);
+    p.onMark(last.id, null);
+    setLast(null);
+    setSure(false);
   };
   return (
     <Card>
@@ -44,7 +55,8 @@ export function Marks(p: { kinds: string[]; at: () => number | null; placeAt: (m
           <Text testID="last-mark" accessibilityLiveRegion="polite" style={s.text}>{last.mark.kind} at {duration(last.mark.at_s)}{kept ? ` kept${p.placed(last.id) ? '' : ', without a place on the map'}` : ''}</Text>
           <TextInput testID="mark-text" style={s.input} value={text} maxLength={500} placeholder="What is here? (optional)" placeholderTextColor={color.dim}
             onChangeText={setText} onSubmitEditing={keep} />
-          <Button testID="mark-undo" label="Remove this mark" onPress={() => { p.onMark(last.id, null); setLast(null); }} />
+          <Attachments key={last.id} book={p.book} page={p.page} mark={last.id} media={sent} add />
+          <Button testID="mark-undo" tone={sure ? 'bad' : 'quiet'} label={sure ? 'Really remove it, with its pictures and voice notes?' : 'Remove this mark'} onPress={remove} />
         </>
       )}
       <Text style={s.dim}>{p.count} {p.count === 1 ? 'mark' : 'marks'} so far{p.unsent ? `. ${p.unsent} on the phone, not yet on the scanner` : ''}</Text>

@@ -38,7 +38,7 @@ export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online:
   );
 }
 
-function Entry({ page: { survey, waiting }, from, onPress }: { page: Page; from?: string; onPress: () => void }) {
+function Entry({ page: { survey, waiting, media }, from, onPress }: { page: Page; from?: string; onPress: () => void }) {
   const v = verdict(survey);
   return (
     <Pressable testID={`survey-${survey.id}`} accessibilityRole="button" accessibilityLabel={`${survey.name ?? 'Unnamed survey'}, details`} onPress={onPress}>
@@ -48,7 +48,7 @@ function Entry({ page: { survey, waiting }, from, onPress }: { page: Page; from?
           {survey.project ? `${survey.project}\n` : ''}{when(survey)}{from ? `, ${from}` : ''}{'\n'}
           {survey.kind === 'still' ? 'Still scan' : 'Recording'}{survey.active ? ', running' : `, ${duration(survey.duration_s)}`}
           {`, ${survey.files} files, ${size(survey.bytes)}`}
-          {survey.marks.length ? `, ${survey.marks.length} ${survey.marks.length === 1 ? 'mark' : 'marks'}` : ''}{waiting ? ` (${waiting} not sent)` : ''}
+          {survey.marks.length ? `, ${survey.marks.length} ${survey.marks.length === 1 ? 'mark' : 'marks'}` : ''}{waiting ? ` (${waiting} not sent)` : ''}{media ? `, ${media} pictures or voice notes only on the phone` : ''}
         </Text>
         {(v.tone === 'bad' || v.tone === 'warning') && <Text style={[s.text, { color: v.tone === 'bad' ? '#ff8a80' : '#ffd180' }]}>{v.text}</Text>}
       </Card>

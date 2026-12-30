@@ -1,4 +1,5 @@
 // What the phone knows about surveys: a copy that can be read without the scanner, and marks that still have to be sent.
+import { Attached, type Item, MEDIA } from './attached.ts';
 import { Refused } from './calls.ts';
 import type { ScannerLink } from './link.ts';
 import type { Details, Mark, NewMark, Survey } from './view.ts';
@@ -22,7 +23,7 @@ export function memory(): Storage {
 /** page: key of the survey. mark null: to be removed. refused: the scanner's reason, it is not sent again */
 type Waiting = { page: string; id: string; mark: NewMark | null; refused?: string };
 type Saved = { survey: Survey; scanner: string; seenAt: number };
-export type Page = Saved & { key: string; here: boolean; waiting: number; refused: string | null };
+export type Page = Saved & { key: string; here: boolean; waiting: number; refused: string | null; media: number }; // media: pictures and voice notes that are only on this phone
 
 const PAGE = 'survey:', PICTURE = 'picture:', MARK = 'mark:';
 // Surveys found on the disk are named after their folder, and another stick may have the same folder.
@@ -52,11 +53,13 @@ export class Book {
   private storage: Storage;
   private scanner: string;
   private changed: () => void;
+  readonly media: Attached;
 
-  constructor(storage: Storage, scanner: string, changed: () => void) {
+  constructor(storage: Storage, scanner: string, changed: () => void, removeFile: (name: string) => Promise<void> = async () => {}) {
     this.storage = storage;
     this.scanner = scanner;
     this.changed = () => { if (!this.closed) changed(); };
+    this.media = new Attached(storage, removeFile, this.changed);
   }
 
   /** Another scanner is chosen: nothing more may be sent from here. */
@@ -79,6 +82,8 @@ export class Book {
       };
       await read(MARK, (w: Waiting | null) => { if (w?.id && w.page && !this.waiting.some((x) => place(x) === place(w))) this.waiting.push(w); });
       for (const w of this.waiting) if (w.mark && !w.mark.place) this.placeless.add(w.id);
+      await read(MEDIA, (i) => this.media.loaded(i));
+      for (const k of this.here) this.known(k); // the scanner may have answered faster than the phone's storage
       this.changed();
       await read(PAGE, (p: Saved | null) => { if (p?.survey?.id && !this.saved.has(key(p.survey))) this.saved.set(key(p.survey), { ...p, survey: whole(p.survey) }); });
     } catch {
@@ -131,12 +136,19 @@ export class Book {
     const page = { survey, scanner: this.scanner, seenAt: Date.now() };
     this.saved.set(k, page);
     if (JSON.stringify(before?.survey) !== JSON.stringify(survey)) void this.keep(PAGE + k, JSON.stringify(page));
-    for (const w of this.waiting.filter((x) => x.page === unknown(survey.id))) { // now it is known which one it is
-      const known = { ...w, page: k };
-      this.waiting = this.waiting.map((x) => (x === w ? known : x));
-      void this.keepMark(known).then(() => this.drop(place(w)));
-    }
+    this.known(k);
     return k;
+  }
+
+  /** What was made before the recording was read belongs to this one. */
+  private known(k: string) {
+    const from = unknown(this.saved.get(k)!.survey.id);
+    this.media.moved(from, k);
+    for (const w of this.waiting.filter((x) => x.page === from)) {
+      const next = { ...w, page: k };
+      this.waiting = this.waiting.map((x) => (x === w ? next : x));
+      void this.keepMark(next).then(() => this.drop(place(w)));
+    }
   }
 
   /** Key of the recording that is running. */
@@ -148,7 +160,7 @@ export class Book {
   pages(): Page[] {
     const all = [...this.saved].map(([k, p]) => {
       const mine = this.waiting.filter((w) => w.page === k);
-      return { ...p, key: k, here: this.here.includes(k), waiting: mine.length, refused: mine.find((w) => w.refused)?.refused ?? null,
+      return { ...p, key: k, here: this.here.includes(k), waiting: mine.length, refused: mine.find((w) => w.refused)?.refused ?? null, media: this.media.onlyHere(k),
         survey: mine.length ? { ...p.survey, marks: withWaiting(p.survey.marks, mine) } : p.survey };
     });
     return all.sort((a, b) => Number(!!b.survey.active && b.here) - Number(!!a.survey.active && a.here) || (b.survey.started_at ?? '').localeCompare(a.survey.started_at ?? ''));
@@ -197,7 +209,33 @@ export class Book {
     this.waiting = [...this.waiting.filter((x) => place(x) !== place(w)), w];
     this.changed();
     await this.keepMark(w);
+    if (!mark) await this.media.forget(page, id);
     if (link) await this.send(link);
+  }
+
+  /** The file is there already. While it was made, the recording may have been read and the mark moved to its page, or the mark was removed. */
+  async attach(page: string, mark: string, file: Pick<Item, 'name' | 'type' | 'bytes' | 'seconds'>) {
+    const now = [page, ...this.saved.keys()].find((k) => this.marks(k).some((m) => m.id === mark));
+    if (!now) return this.media.dropFile(file.name);
+    await this.media.add({ ...file, page: now, mark });
+  }
+
+  /** Those for a survey on the connected scanner. */
+  get mediaToSend() {
+    const refused = this.waiting.filter((w) => w.refused).map((w) => w.id);
+    return this.here.reduce((n, k) => n + this.media.waiting(k, this.marks(k).map((m) => m.id).filter((id) => !refused.includes(id))), 0);
+  }
+
+  /** Pictures and voice notes, each after its mark. Only while the scanner is not recording: that comes first. */
+  async sendMedia(link: ScannerLink) {
+    if (this.closed || !this.media.waiting()) return;
+    if (this.media.pages().some(fromFolder)) await this.read(link).catch(() => { this.here = []; });
+    const ready = (page: string, mark: string) => {
+      if (this.closed || !this.here.includes(page) || this.waiting.some((w) => w.page === page && w.id === mark)) return null;
+      const { survey } = this.saved.get(page)!;
+      return survey.marks.some((m) => m.id === mark) ? survey.id : '';
+    };
+    await this.media.send(link, ready, (s) => { if (!this.closed) this.put(s); }, () => this.read(link));
   }
 
   /** Only to surveys that are in the scanner now; the others wait for their stick. */
@@ -260,6 +298,7 @@ export class Book {
     this.here = this.here.filter((h) => h !== k);
     this.waiting = this.waiting.filter((w) => w.page !== k);
     await Promise.all([PAGE + k, PICTURE + k, ...marks.map(place)].map((x) => this.drop(x)));
+    await this.media.forget(k);
     this.changed();
   }
 }
@@ -268,7 +307,7 @@ function withWaiting(marks: Mark[], waiting: Waiting[]): Mark[] {
   const changed = new Map(waiting.map((w) => [w.id, w.mark]));
   const out = marks.filter((m) => !changed.has(m.id));
   for (const [id, m] of changed) {
-    if (m) out.push({ id, kind: m.kind, text: m.text ?? null, at_s: m.at_s ?? null, phone_time: m.phone_time ?? null, place: m.place ?? null, folder: null, file: null });
+    if (m) out.push({ id, kind: m.kind, text: m.text ?? null, at_s: m.at_s ?? null, phone_time: m.phone_time ?? null, place: m.place ?? null, folder: null, file: null, media: marks.find((x) => x.id === id)?.media });
   }
   return out.sort((a, b) => (a.at_s ?? 0) - (b.at_s ?? 0));
 }

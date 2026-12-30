@@ -5,12 +5,24 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 /** JavaScript side of [LinkService]. */
 class ScannerLinkModule : Module() {
   private val context: Context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  /** In a thread of its own, because commands wait for each other, and must not wait for a large picture or a slow link. */
+  private fun aside(promise: Promise, work: () -> Any) {
+    Thread({
+      try {
+        promise.resolve(work())
+      } catch (e: Throwable) { // also when there is not enough memory
+        promise.reject("ERR_MEDIA", e.message ?: "It did not work", e)
+      }
+    }, "media").start()
+  }
 
   override fun definition() = ModuleDefinition {
     Name("ScannerLink")
@@ -98,6 +110,25 @@ class ScannerLinkModule : Module() {
       Prop("measuring") { view: LiveView, value: Boolean -> view.setMeasuring(value) }
       Prop("measured") { view: LiveView, value: List<List<Double>> -> view.setMeasured(value) }
       Prop("followNumber") { view: LiveView, _: Int -> view.follow() }
+    }
+
+    // Pictures and voice notes of the marks, see src/mediaFiles.ts
+    AsyncFunction("keepPicture") { name: String, from: String, side: Int, promise: Promise ->
+      aside(promise) { MediaFiles.keepPicture(context, name, from, side).toDouble() }
+    }
+    Function("startVoice") { name: String -> MediaFiles.startVoice(context, name) }
+    Function("stopVoice") { MediaFiles.stopVoice()?.let { (bytes, seconds) -> mapOf("bytes" to bytes.toDouble(), "seconds" to seconds) } }
+    Function("mediaUri") { name: String -> MediaFiles.file(context, name).takeIf { it.exists() }?.let { android.net.Uri.fromFile(it).toString() } }
+    Function("playVoice") { name: String -> MediaFiles.play(context, name) }
+    Function("silence") { MediaFiles.silence() }
+    AsyncFunction("removeMedia") { name: String -> MediaFiles.file(context, name).delete(); Unit }
+    AsyncFunction("removeAllMedia") { prefix: String -> MediaFiles.removeAll(context, prefix) }
+    AsyncFunction("sendMedia") { path: String, name: String, promise: Promise ->
+      aside(promise) {
+        val file = MediaFiles.file(context, name)
+        val (code, text) = if (file.exists()) Link.send(path, file) else 400 to """{"message":"The file is not on this phone any more."}"""
+        mapOf("code" to code, "body" to text)
+      }
     }
 
     AsyncFunction("request") { method: String, path: String, body: String? ->

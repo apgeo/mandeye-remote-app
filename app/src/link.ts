@@ -20,6 +20,9 @@ export interface ScannerLink {
   /** Adds or changes a mark. The same one can be sent again. */
   mark(survey: string, id: string, mark: NewMark): Promise<Survey>;
   unmark(survey: string, id: string): Promise<Survey>;
+  /** Sends a picture or voice note of a mark that is on the scanner already; the file is known by its name, see mediaFiles.ts. */
+  attach(survey: string, mark: string, name: string): Promise<Survey>;
+  detach(survey: string, mark: string, name: string): Promise<Survey>;
   info(): Promise<Info>;
   /** anyway: also when it is not certain that everything is saved */
   powerOff(anyway: boolean): Promise<CommandResult>;
@@ -34,6 +37,7 @@ type Native = {
   again(): void;
   stop(): void;
   request(method: string, path: string, body: string | null): Promise<{ code: number; body: string }>;
+  sendMedia(path: string, name: string): Promise<{ code: number; body: string }>;
   addListener(event: 'onLink' | 'onStatus', listener: (e: { value: string }) => void): { remove(): void };
 };
 
@@ -59,6 +63,9 @@ export function connect(connection: Connection, linkLostAfterS: number): Scanner
     ...calls(async (method, path, body) => {
       if (mine !== newest) throw new Error('This scanner is no longer connected');
       return service.request(method, path, body);
+    }, async (path, name) => {
+      if (mine !== newest) throw new Error('This scanner is no longer connected');
+      return service.sendMedia(path, name);
     }),
     again: connection.ssid ? () => service.again() : undefined,
     stop: () => service.stop(),

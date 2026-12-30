@@ -1,7 +1,7 @@
 """The real app on an Android emulator, against gateway, real controller and simulated lidar.
 
 usage: phone.py CTL_DIR APK [NAME ...]        ANDROID_HOME=sdk  ADB=path/to/adb  SERIAL=emulator-5594  SHOTS=folder  REPLAY=cave.replay (beside it ring.replay)
-Shows what a person would see: it reads the screen and the notifications, and taps buttons by their label.
+Needs pillow and av. Shows what a person would see: it reads the screen and the notifications, and taps buttons by their label.
 """
 import io
 import os
@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import av
+from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "simulator"))
 from large import LargeMap  # noqa: E402
@@ -194,6 +197,88 @@ def survey_steps(s):
     shot("steps-details")
     assert len(saved()["notes_files"]) == 2, saved()["notes_files"]
     return "both marks and the notes are on the stick"
+
+
+def hold(name, ms):
+    """Keep a finger on a button."""
+    end = time.time() + 10
+    while not (found := [(n[0], n[1]) for n in screen() if n[3] == name]):
+        assert time.time() < end, f"{name} is not on the screen: {texts()}"
+        time.sleep(0.3)
+    x, y = found[0]
+    adb("shell", "input", "swipe", *map(str, (x, y, x + 3, y + 3, ms)))
+
+
+def pictures(s):
+    """Pictures and voice notes of a mark, also without a link; the app is killed before they are sent."""
+    marks = lambda: s.call("GET", "/v1/surveys")["surveys"][0]["marks"]  # noqa: E731
+    kinds = lambda: sorted(m["type"] for x in marks() for m in x["media"])  # noqa: E731
+    adb("shell", "pm", "grant", APP, "android.permission.CAMERA")
+    write("name", "Pictures")
+    tap("Start")
+    wait("Stop", 10)
+    tap("mark-Junction")
+    tap("picture-add")
+    wait("Take the picture", 15)
+    time.sleep(3)  # the camera of the emulator starts slowly
+    tap("Light: off")
+    wait("Light: on", 5)
+    shot("pictures-camera")
+    tap("shutter")
+    wait("1 only on this phone", 25)
+    hold("voice-add", 1200)  # Android asks the first time
+    wait("While using the app", 10)
+    time.sleep(1.5)  # Android ignores a tap that comes too soon
+    tap("While using the app")
+    wait("Now hold the button", 10)
+    hold("voice-add", 200)
+    wait("Too short", 5)
+    hold("voice-add", 3000)
+    wait("Play voice note, 0:0", 8)
+    tap("media-voice")
+    wait("Stop playing", 3)
+    wait("Play voice note", 8)
+    shot("pictures-mark")
+    tap("tab-View")
+    tap("mark")
+    tap("mark-Station")
+    wait("Station kept", 10)
+    tap("picture-add")
+    wait("Take the picture", 15)
+    tap("camera-cancel")
+    hold("voice-add", 2500)
+    wait("Play voice note", 8)
+    shot("pictures-view")
+    tap("marked-done")
+    wait("Play voice note", 5, gone=True)
+    tap("tab-Scanner")
+    subprocess.run(["docker", "exec", s.name, "pkill", "-STOP", "-f", "mandeye_gateway --config"], check=True)
+    wait("Link lost", 25)
+    tap("mark-Problem")
+    tap("picture-add")
+    wait("Take the picture", 15)
+    time.sleep(3)
+    tap("shutter")
+    wait("1 only on this phone", 25)
+    adb("shell", "am", "force-stop", APP)
+    subprocess.run(["docker", "exec", s.name, "pkill", "-CONT", "-f", "mandeye_gateway --config"], check=True)
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("Recording", 40)
+    s.until("all marks", lambda _: len(marks()) == 3, 25)
+    assert kinds() == [], "sent during the recording"
+    tap("Stop")
+    sent = s.until("everything on the scanner", lambda _: kinds() == ["picture", "picture", "voice", "voice"], 60)
+    files = s.notes(SHOTS)
+    sizes = [Image.open(f).size for f in files.rglob("*.jpg")]
+    with av.open(str(next(files.rglob("*.m4a")))) as f:
+        voice = sum(x.samples for x in f.decode(audio=0)) / f.streams.audio[0].codec_context.sample_rate
+    assert len(sizes) == 2 and all(max(x) <= 2560 and x[1] > x[0] for x in sizes), sizes  # the phone stands upright
+    assert 1.5 < voice < 4, voice
+    tap("summary-details")
+    wait("Play voice note", 15)
+    shot("pictures-details")
+    adb("shell", "input", "keyevent", "4")
+    return f"on the scanner {sent} s after the end, {sizes}, voice {voice:.1f} s"
 
 
 def follow(s):
@@ -757,7 +842,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, scanner_wifi, lost_wifi, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, scanner_wifi, lost_wifi, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -767,7 +852,7 @@ if __name__ == "__main__":
     failed = False
     for name in names:  # one phone, so one after the other
         port, start, more = two_ports(), time.time(), {}
-        if name in ("follow", "stopped", "measuring", "survey_steps"):
+        if name in ("follow", "stopped", "measuring", "survey_steps", "pictures"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
         if name == "laps":  # make_replay.py ring
             more = {"LIVE_PORT": port + 1, "REPLAY": str(pathlib.Path(os.environ["REPLAY"]).with_name("ring.replay"))}

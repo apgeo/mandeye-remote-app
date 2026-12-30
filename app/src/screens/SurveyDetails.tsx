@@ -7,6 +7,7 @@ import { share } from '../share'; // without extension: share.web.ts takes its p
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
 import { duration, type Mark, size } from '../view.ts';
 import { followedRows, markLine, notesText, problemText, verdict, when } from '../workflow.ts';
+import { Attachments } from './Attachments.tsx';
 import { CopyCard } from './CopyCard.tsx';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
@@ -17,7 +18,9 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
   const [message, setMessage] = useState<string | null>(null);
   const [picture, setPicture] = useState<string | null>(null);
   const [mark, setMark] = useState<Mark | null>(null);
+  const [sure, setSure] = useState(false);
   const [forget, setForget] = useState(false);
+  const onlyHere = [p.page.waiting && `${p.page.waiting} marks`, p.page.media && `${p.page.media} pictures or voice notes`].filter(Boolean).join(' and ');
   const can = p.online && here && !!p.link;
   const v = verdict(survey);
   const followed = survey.active ? null : odometry()?.recording(survey.id) ?? null;
@@ -42,6 +45,8 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
     p.book.mark(p.online ? p.link : null, p.page.key, id, next && { kind: next.kind, text: next.text, at_s: next.at_s, phone_time: next.phone_time, place: next.place });
     setMark(null);
   };
+  const remove = (m: Mark) => (!sure && (m.media?.length || p.book.media.of(p.page.key, m.id).length) ? setSure(true) : change(null, m.id));
+  const strays = p.book.media.strays(p.page.key, survey.marks.map((m) => m.id));
 
   return (
     <>
@@ -79,13 +84,22 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
             <Text style={s.text}>{duration(m.at_s)}  {m.kind}</Text>
             <TextInput testID="mark-text" style={s.input} value={mark.text ?? ''} maxLength={500} autoFocus placeholder="Text" placeholderTextColor={color.dim}
               onChangeText={(text) => setMark({ ...mark, text })} />
+            <Attachments book={p.book} page={p.page.key} mark={m.id} media={m.media} add />
+            {sure && <Text style={s.text}>Its pictures and voice notes are removed too.</Text>}
             <View style={s.buttons}>
-              <Button label="Remove" tone="bad" onPress={() => change(null, m.id)} />
+              <Button testID="mark-remove" label={sure ? 'Really remove?' : 'Remove'} tone="bad" onPress={() => remove(m)} />
               <Button label="Cancel" onPress={() => setMark(null)} />
               <Button label="Save" tone="good" onPress={() => change(mark, m.id)} />
             </View>
           </View>
-        ) : <Text key={m.id} accessibilityRole="button" accessibilityHint="Change this mark" style={[s.text, d.mark]} onPress={() => setMark(m)}>{markLine(m)}</Text>)}
+        ) : (
+          <View key={m.id}>
+            <Text testID="mark-line" accessibilityRole="button" accessibilityHint="Change this mark" style={[s.text, d.mark]} onPress={() => { setSure(false); setMark(m); }}>{markLine(m)}</Text>
+            <Attachments book={p.book} page={p.page.key} mark={m.id} media={m.media} />
+          </View>
+        ))}
+        {!!strays.length && <Text style={s.text}>Only on this phone; the mark was removed on the scanner:</Text>}
+        {strays.map((id) => <Attachments key={id} book={p.book} page={p.page.key} mark={id} />)}
         {!!p.page.waiting && <Text style={s.dim}>{p.page.waiting} only on the phone{p.page.refused ? `. The scanner refused: ${p.page.refused}` : '. Sent when this recording is in the scanner again'}</Text>}
       </Card>
 
@@ -105,7 +119,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
       {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget
-        ? <Button testID="forget-yes" tone="bad" label={p.page.waiting ? `Remove, with ${p.page.waiting} marks that are only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); odometry()?.forgetMap(survey.id); p.onBack(); }} />
+        ? <Button testID="forget-yes" tone="bad" label={onlyHere ? `Remove, with ${onlyHere} only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); odometry()?.forgetMap(survey.id); p.onBack(); }} />
         : <Button testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
     </>
   );

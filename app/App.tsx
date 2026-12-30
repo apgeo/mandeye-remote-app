@@ -8,6 +8,7 @@ import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
 import { followWay, placeAt } from './src/way';
 import { OdometryBanner } from './src/OdometryMessages.tsx';
 import { onOpened, opened } from './src/opened';
+import { Refused } from './src/calls.ts';
 import type { Connection } from './src/connect.ts';
 import type { Filled } from './src/screens/DetailsForm.tsx';
 import { LiveScreen } from './src/screens/LiveScreen.tsx';
@@ -48,7 +49,7 @@ export default function App() {
   used.current = link;
   const [typed, setTyped] = useState<Record<string, Partial<Filled>>>({});
   const drafts = { get: (key: string) => typed[key], set: (key: string, value: Partial<Filled> | null) => setTyped(({ [key]: _, ...rest }) => (value ? { ...rest, [key]: value } : rest)) };
-  const { book, refresh, checking } = useBook(link, now, mode?.kind === 'scanner' ? mode.connection.name : '', mode?.kind === 'demo', finished);
+  const { book, refresh, checking } = useBook(link, now, mode?.kind === 'scanner' ? mode.connection.name : '', mode?.kind === 'demo', finished, info && !!info.can?.includes('media'), workflow.pictureSide);
   const recording = now.status?.recording ?? null;
   const current = recording?.survey_id ?? null;
   const running = useRef<string | null>(null);
@@ -150,8 +151,12 @@ export default function App() {
   useEffect(() => {
     if (!link || now.link !== 'online') return;
     let open = true;
-    link.info().then((i) => { if (open) setInfo(i); }).catch(() => {}); // older software: what it cannot do is not offered
-    return () => { open = false; };
+    let again: ReturnType<typeof setTimeout>;
+    const ask = () => link.info().then((i) => { if (open) setInfo(i); }).catch((e) => { // older software: what it cannot do is not offered
+      if (open && !(e instanceof Refused)) again = setTimeout(ask, 5000);
+    });
+    ask();
+    return () => { open = false; clearTimeout(again); };
   }, [link, now.link]);
 
   const store = (key: string, value: unknown) => { AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {}); };
