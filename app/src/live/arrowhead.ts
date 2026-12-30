@@ -28,6 +28,22 @@ export function heading(pose: Matrix, before: number[] | null): number[] {
   return length > 0.001 ? [x / length, y / length] : before ?? [1, 0];
 }
 
+/** Remembers the last answer, but only for one view: in the map the scanner points elsewhere than in the live view. */
+export class Heading {
+  private last: number[] | null = null;
+  private map = false;
+
+  forget() {
+    this.last = null;
+  }
+
+  of(pose: Matrix, map: boolean): number[] {
+    if (map !== this.map) this.last = null;
+    this.map = map;
+    return this.last = heading(pose, this.last);
+  }
+}
+
 /** Two times two triangles as x, y in pixels from the place of the scanner, y upwards: first the dark edge, then the arrowhead. turn, height: of the viewer, in degrees */
 export function arrowhead([dx, dy]: number[], turn: number, height: number, size: number): Float32Array<ArrayBuffer> {
   const [a, h] = [turn * Math.PI / 180, height * Math.PI / 180];

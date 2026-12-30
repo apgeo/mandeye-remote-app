@@ -462,7 +462,8 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
   private var buffer = 0
   private var aspect = 1f
 
-  private var heading: FloatArray? = null // of the scanner, see there
+  private val heading = Heading() // of the scanner
+  private val arrow = direct(FloatArray(48)) // the chip reads from it after the call that names it: it must not be collected meanwhile
 
   fun add(message: LiveMessage) {
     waiting += message
@@ -482,7 +483,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
         way.clear()
         if (m.map == null || m.map != mapNumber) { // the place in the middle was one of another map
           pose = still
-          heading = null
+          heading.forget()
           follow()
         }
         mapNumber = m.map ?: mapNumber
@@ -564,25 +565,22 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
 
   /** The scanner itself, on the screen. Changes "camera" and "level" */
   private fun drawScanner(camera: Camera, fade: Int, level: Int) {
-    val now = if (map) pose else this.level
-    val pointed = heading(now, heading)
-    heading = pointed
+    val onMap = map // the other thread may change it meanwhile
+    val now = if (onMap) pose else this.level
+    val pointed = heading.of(now, onMap)
     val at = FloatArray(4)
-    if (map) camera.project(100 * now[12], 100 * now[13], 100 * now[14], at) else camera.project(0f, 0f, 0f, at)
+    if (onMap) camera.project(100 * now[12], 100 * now[13], 100 * now[14], at) else camera.project(0f, 0f, 0f, at)
     if (at[3] < 0.1f || surfaceWidth == 0 || surfaceHeight == 0) return // behind the viewer
     val flat = arrowhead(pointed, turn, height, SCANNER_DP * density)
     GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, still, 0)
     GLES20.glUniformMatrix4fv(level, 1, false, still, 0)
     GLES20.glUniform1f(fade, -1f)
-    pointers(direct(FloatArray(2 * flat.size) { i -> // the shader divides by 100
-      val v = i / 4 * 2
-      when (i % 4) {
-        0 -> 100 * (at[0] / at[3] + 2 * flat[v] / surfaceWidth)
-        1 -> 100 * (at[1] / at[3] + 2 * flat[v + 1] / surfaceHeight)
-        2 -> 0f
-        else -> if (v < flat.size / 2) 4f else 3f // dark edge, orange
-      }
-    }))
+    for (v in flat.indices step 2) { // the shader divides by 100
+      arrow.put(2 * v, 100 * (at[0] / at[3] + 2 * flat[v] / surfaceWidth))
+      arrow.put(2 * v + 1, 100 * (at[1] / at[3] + 2 * flat[v + 1] / surfaceHeight))
+      arrow.put(2 * v + 3, if (v < flat.size / 2) 4f else 3f) // dark edge, orange
+    }
+    pointers(arrow)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, flat.size / 2)
   }
 

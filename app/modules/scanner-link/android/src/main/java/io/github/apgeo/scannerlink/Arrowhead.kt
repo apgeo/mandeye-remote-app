@@ -39,6 +39,22 @@ fun heading(pose: FloatArray, before: FloatArray?): FloatArray {
   return if (length > 0.001f) floatArrayOf(x / length, y / length) else before ?: floatArrayOf(1f, 0f)
 }
 
+/** Remembers the last answer, but only for one view: in the map the scanner points elsewhere than in the live view. */
+class Heading {
+  private var last: FloatArray? = null
+  private var map = false
+
+  fun forget() {
+    last = null
+  }
+
+  fun of(pose: FloatArray, map: Boolean): FloatArray {
+    if (map != this.map) last = null
+    this.map = map
+    return heading(pose, last).also { last = it }
+  }
+}
+
 /** Two times two triangles as x, y in pixels from the place of the scanner, y upwards: first the dark edge, then the arrowhead. turn, height: of the viewer, in degrees */
 fun arrowhead(heading: FloatArray, turn: Float, height: Float, size: Float): FloatArray {
   val a = Math.toRadians(turn.toDouble()).toFloat()

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrowhead, heading } from './arrowhead.ts';
+import { arrowhead, Heading, heading } from './arrowhead.ts';
 import type { Matrix } from './messages.ts';
 
 const D = Math.PI / 180;
@@ -38,6 +38,16 @@ test('heading: does not jump while the scanner is lifted to the top and a little
   near(degrees(last), 200, 1);
 });
 
+test('heading: after a switch of the view it does not keep the side of the other one', () => {
+  const kept = new Heading();
+  near(degrees(kept.of(pose(0, 0), false)), 0, 1);
+  near(degrees(kept.of(pose(170, 85), true)), 170, 1);
+  near(degrees(kept.of(pose(0, 85), false)), 0, 1);
+  near(degrees(kept.of(pose(0, 100), false)), 0, 1); // in the same view it does
+  kept.forget();
+  near(degrees(kept.of(pose(0, 100), false)), 180, 1);
+});
+
 const box = (a: Float32Array) => {
   const [x, y] = [0, 1].map((k) => [...a].filter((_, i) => i % 2 === k));
   return { left: Math.min(...x), right: Math.max(...x), low: Math.min(...y), high: Math.max(...y) };
@@ -59,6 +69,15 @@ test('arrowhead: points where the scanner does, is never only a line, and has an
     assert.ok(inner.right - inner.left > 17 && inner.high - inner.low > 17, `${turn} ${height}: ${JSON.stringify(inner)}`);
     for (const d of [inner.left - edge.left, edge.right - inner.right, inner.low - edge.low, edge.high - inner.high]) assert.ok(d > 1.4 && d < 12, `${turn} ${height}: edge of ${d}`);
   }
+});
+
+test('arrowhead: the edge of a sharp corner goes no further out than 0.4 of the size, and the others are not cut', () => {
+  let most = 0;
+  for (const height of [-89, -20, 0, 10, 25, 60, 89]) for (let turn = 0; turn < 360; turn += 5) {
+    const all = arrowhead([1, 0], turn, height, 20);
+    for (let i = 0; i < 12; i += 2) most = Math.max(most, Math.hypot(all[i] - all[i + 12], all[i + 1] - all[i + 13]));
+  }
+  assert.ok(most > 7.5 && most < 8, `${most}`);
 });
 
 test('arrowhead: the same numbers as on Android', () => {

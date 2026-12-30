@@ -41,6 +41,16 @@ class ArrowheadTest {
     near(last, 200.0, 1.0)
   }
 
+  @Test fun `after a switch of the view the arrow does not keep the side of the other one`() {
+    val kept = Heading()
+    near(kept.of(pose(0.0, 0.0), false), 0.0, 1.0)
+    near(kept.of(pose(170.0, 85.0), true), 170.0, 1.0)
+    near(kept.of(pose(0.0, 85.0), false), 0.0, 1.0)
+    near(kept.of(pose(0.0, 100.0), false), 0.0, 1.0) // in the same view it does
+    kept.forget()
+    near(kept.of(pose(0.0, 100.0), false), 180.0, 1.0)
+  }
+
   @Test fun `the arrowhead has the same numbers as in the browser, and is never only a line`() {
     val all = arrowhead(floatArrayOf(0.6f, 0.8f), 30f, 25f, 20f)
     assertEquals(24, all.size)

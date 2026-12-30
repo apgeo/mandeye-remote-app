@@ -1,5 +1,5 @@
 // Draws the live points, or the map with the way walked. The same picture as LiveView.kt draws on Android.
-import { arrowhead, heading } from './arrowhead.ts';
+import { arrowhead, Heading } from './arrowhead.ts';
 import { type Drawn, type Picked, VIEW_LIMITS, type ViewLimits } from './measuring.ts';
 import { level, type LiveMessage, type MapMessage, type Matrix, POINT_BYTES, STILL } from './messages.ts';
 import { choose, nextBudget, pick, project, type Tile, Tiles, Way } from './tiles.ts';
@@ -144,7 +144,7 @@ export class Renderer {
   private limits = VIEW_LIMITS;
   private tiles = new Tiles(VIEW_LIMITS.millions * 1e6);
   private pose = STILL;
-  private heading: number[] | null = null;
+  private heading = new Heading();
   private way = new Way(WAY);
   private marks = new Float32Array(0);
   private measured = new Float32Array(0);
@@ -295,7 +295,7 @@ export class Renderer {
     this.tiles = new Tiles(this.limits.millions * 1e6);
     this.way.clear();
     this.pose = STILL;
-    this.heading = null;
+    this.heading.forget();
     this.freeTiles();
   }
 
@@ -466,11 +466,10 @@ export class Renderer {
   /** The scanner itself */
   private drawScanner(t: Things, camera: Matrix) {
     const { gl, canvas, showMap } = this;
-    const pose = showMap ? this.pose : this.level;
-    this.heading = heading(pose, this.heading);
+    const pointed = this.heading.of(showMap ? this.pose : this.level, showMap);
     const [x, y, , w] = project(camera, ...(showMap ? this.scanner().map((v) => 100 * v) : [0, 0, 0]) as [number, number, number]);
     if (w < 0.1) return; // behind the viewer
-    const flat = arrowhead(this.heading, this.turn, this.height, SCANNER_SIZE * devicePixelRatio);
+    const flat = arrowhead(pointed, this.turn, this.height, SCANNER_SIZE * devicePixelRatio);
     this.fill(t.scanner, flat.map((v, i) => (i % 2 ? y / w + 2 * v / canvas.height : x / w + 2 * v / canvas.width)));
     gl.useProgram(t.flat.program);
     gl.bindVertexArray(t.marker);
