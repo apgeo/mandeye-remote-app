@@ -78,6 +78,7 @@ class LinkService : Service() {
     val json = intent?.getStringExtra(TARGET)?.also { prefs.edit().putString(TARGET, it).apply() } ?: prefs.getString(TARGET, null)
     ServiceCompat.startForeground(this, ONGOING_ID, ongoing("Connecting"),
       if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0)
+    lastSummary = "" // the notification has just been replaced
     val target = try {
       Target.parse(json!!)
     } catch (e: Exception) {
@@ -114,6 +115,7 @@ class LinkService : Service() {
       worker = null
       leaveWifi()
       Link.network = null
+      Link.reachedAnyway = null
     }
     search = null
     old?.interrupt()
@@ -182,9 +184,10 @@ class LinkService : Service() {
       can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
     }
 
-    /** Asked without the access code: any WiFi may be the current one. */
+    /** Asked without the access code: any WiFi may be the current one. If a VPN forbids to choose it, on the way that Android chooses. */
     override fun answers(network: Network): Boolean = try {
-      val c = network.openConnection(URL(target.url + "/v1/info")) as HttpURLConnection
+      val url = URL(target.url + "/v1/info")
+      val c = (if (Link.isForbidden(network)) url.openConnection() else network.openConnection(url)) as HttpURLConnection
       try {
         c.connectTimeout = ANSWER_MS
         c.readTimeout = ANSWER_MS
@@ -194,6 +197,7 @@ class LinkService : Service() {
         c.disconnect()
       }
     } catch (e: Exception) {
+      Log.i(TAG, "no scanner found in this WiFi: $e")
       false
     }
 
@@ -212,11 +216,12 @@ class LinkService : Service() {
     val me = Thread.currentThread()
     var pause = 1000L
     var heard = SystemClock.elapsedRealtime()
-    val search = target.ssid?.let { WifiSearch(ThisPhone(target, me)) }
+    val phone = ThisPhone(target, me)
+    val search = target.ssid?.let { WifiSearch(phone) }
     synchronized(lock) { if (worker === me) this.search = search }
     while (worker === me) {
       try {
-        if (search == null || find(search, me)) follow(target, me, search) {
+        if (search == null || (find(search, me) && isOpen(search, phone, me))) follow(target, me, search) {
           pause = 1000L
           heard = SystemClock.elapsedRealtime()
         }
@@ -247,6 +252,29 @@ class LinkService : Service() {
       if (Link.network != null) return true
     }
     if (search.isOff) Link.setState("wifi_off") else if (Link.state == "wifi_off") Link.setState(if (Link.status != null) "lost" else "waiting_wifi")
+    return false
+  }
+
+  /** @return whether the scanner can be asked in its WiFi: always, unless a VPN on this phone is in the way */
+  private fun isOpen(search: WifiSearch<Network>, phone: ThisPhone, me: Thread): Boolean {
+    val network = Link.network ?: return false
+    val forbidden = Link.isForbidden(network)
+    val open = !forbidden || phone.answers(network)
+    synchronized(lock) {
+      if (worker !== me || Link.network != network) return false
+      Link.reachedAnyway = if (forbidden && open) network else null
+      if (open) {
+        if (Link.state == "vpn") Link.setState(if (Link.status != null) "lost" else "connecting")
+        return true
+      }
+      Log.i(TAG, "link: a VPN on this phone blocks the way to the scanner")
+      Link.setState("vpn")
+      if (search.isBlocked(network)) {
+        leaveWifi()
+        Link.network = null
+      }
+    }
+    if (Link.status == null) summarize("Blocked by a VPN on this phone")
     return false
   }
 
@@ -306,10 +334,15 @@ class LinkService : Service() {
           .setContentIntent(openApp())
           .build())
     }
-    if (policy.summary != lastSummary) {
-      lastSummary = policy.summary
-      manager.notify(ONGOING_ID, ongoing(lastSummary))
-    }
+    summarize(policy.summary)
+  }
+
+  /** In the permanent notification. */
+  private fun summarize(text: String) {
+    if (text == lastSummary || (Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) return
+    lastSummary = text
+    NotificationManagerCompat.from(this).notify(ONGOING_ID, ongoing(text))
   }
 
   private fun release() {

@@ -2,10 +2,13 @@ package io.github.apgeo.scannerlink
 
 import android.net.Network
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.OsConstants
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URL
 
 /** Where the scanner is and how to reach it. */
@@ -25,7 +28,7 @@ data class Target(val url: String, val token: String, val ssid: String?, val pas
 
 /** What service and screens share. The service writes, the module reads and passes changes to JavaScript. */
 object Link {
-  /** connecting | waiting_wifi | wifi_off | wifi_refused | online | lost | unauthorized | off */
+  /** connecting | waiting_wifi | wifi_off | wifi_refused | vpn | online | lost | unauthorized | off */
   @Volatile var state = "off"
     private set
 
@@ -37,6 +40,9 @@ object Link {
   @Volatile private var statusAt = 0L
 
   @Volatile var network: Network? = null
+
+  /** A VPN keeps this app from choosing this network, but the scanner answers there on the way that Android chooses. */
+  @Volatile var reachedAnyway: Network? = null
 
   @Volatile var target: Target? = null
 
@@ -62,12 +68,22 @@ object Link {
     if (value != null) listener?.invoke("onStatus", value)
   }
 
+  /** Whether a VPN on this phone forbids this app to choose the network. Android tells at once, nothing is sent. */
+  fun isForbidden(network: Network): Boolean = try {
+    Socket().use { network.bindSocket(it) }
+    false
+  } catch (e: IOException) {
+    (e.cause as? ErrnoException)?.errno == OsConstants.EPERM // a network that is gone gives another one
+  }
+
   fun open(target: Target, method: String, path: String, readTimeoutMs: Int): HttpURLConnection {
     val url = URL(target.url + path)
     // Bound to the scanner's WiFi. Otherwise Android would send this over mobile data, as that WiFi has no internet.
     val network = network
     if (target.ssid != null && network == null) throw IOException("Not connected to the scanner's WiFi")
-    val c = (if (network != null) network.openConnection(url) else url.openConnection()) as HttpURLConnection
+    val forbidden = network != null && isForbidden(network)
+    if (forbidden && network != reachedAnyway) throw IOException("A VPN on this phone blocks the way to the scanner")
+    val c = (if (network != null && !forbidden) network.openConnection(url) else url.openConnection()) as HttpURLConnection
     c.requestMethod = method
     c.connectTimeout = 5000
     c.readTimeout = readTimeoutMs

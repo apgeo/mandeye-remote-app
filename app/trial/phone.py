@@ -43,6 +43,23 @@ def reader():
     return p
 
 
+def vpn_app():
+    """Build and install TrialVpn, a VPN that apps may not go around, as Tailscale is one."""
+    sdk, here = pathlib.Path(os.environ["ANDROID_HOME"]), pathlib.Path(__file__).parent
+    api = max((sdk / "platforms").glob("android-3[0-9]")) / "android.jar"
+    tools = max((sdk / "build-tools").iterdir())
+    with tempfile.TemporaryDirectory() as out:
+        for c in (["javac", "--release", "11", "-cp", api, "-d", out, here / "TrialVpn.java"],
+                  [tools / "aapt2", "link", "-I", api, "--manifest", here / "TrialVpn.xml", "-o", f"{out}/vpn.apk"],
+                  ["sh", "-c", f"cd {out} && {tools}/d8 --lib {api} --output . trialvpn/*.class && zip -q vpn.apk classes.dex"],
+                  ["keytool", "-genkeypair", "-keystore", f"{out}/key", "-storepass", "trial1", "-alias", "trial", "-keyalg", "RSA", "-dname", "CN=trial"],
+                  [tools / "apksigner", "sign", "--min-sdk-version", "30", "--ks", f"{out}/key", "--ks-pass", "pass:trial1", f"{out}/vpn.apk"]):
+            subprocess.run(c, check=True, capture_output=True)
+        adb("uninstall", "trialvpn")
+        assert "Success" in adb("install", f"{out}/vpn.apk", timeout=60)
+    adb("shell", "appops", "set", "trialvpn", "ACTIVATE_VPN", "allow")
+
+
 def screen(fingers=""):
     """Everything visible: (x, y, enabled, id, label, text). fingers: see ScreenReader.java"""
     READER.stdin.write(f"{fingers}\n")
@@ -861,6 +878,59 @@ def lost_wifi(s):
     return f"back {known} s after a known WiFi was lost, {joined} s after one joined for the app"
 
 
+def vpn(s):
+    """A VPN that apps may not go around. For its own addresses only: connect all the same. For everything: say so, also while recording, and go on by itself afterwards."""
+    def switch(what):
+        adb("shell", "am", "force-stop", "trialvpn")
+        if what:
+            adb("shell", "am", "start", "-W", "-n", "trialvpn/.TrialVpn", "--es", "routes", what)
+        for _ in range(40):
+            if ("type: VPN" in (seen := adb("shell", "dumpsys connectivity | grep NetworkAgentInfo | sed 's/ni{VPN CONNECTED/type: VPN/'"))) == bool(what):
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"VPN not switched: {seen}")
+
+    def code():
+        adb("shell", "pm", "clear", APP)
+        adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        adb("shell", f"am start -W -a android.intent.action.VIEW -d 'mandeye://connect?url=http://10.0.2.2:{s.url.rsplit(':', 1)[1]}&token={TOKEN}&ssid=AndroidWifi' {APP}")
+
+    vpn_app()
+    try:
+        adb("shell", "am", "force-stop", "com.android.settings")
+        switch("100.64.0.0/10")
+        code()
+        some = wait("Ready", 40)
+        assert "NetworkRequestDialogActivity" not in adb("shell", "dumpsys activity activities | grep -i resumed")
+        s.command("start")
+        wait("Recording", 30)
+        switch("0.0.0.0/0")
+        wait("A VPN on this phone blocks", 40)
+        shot("vpn-recording")
+        switch(None)
+        wait("Recording", 40)
+        time.sleep(3)
+        s.command("stop")
+        wait("Ready", 40)
+        switch("0.0.0.0/0")
+        code()
+        start = time.time()
+        while "Blocked by a VPN" not in (seen := texts()):
+            assert time.time() - start < 150, f"not named; screen: {seen}"
+            for label in ("AndroidWifi", "Connect"):  # Android's window
+                if label in seen and "Cancel" in seen:
+                    tap(label)
+            time.sleep(1)
+        named = round(time.time() - start)
+        notice("Blocked by a VPN", 10)
+        shot("vpn-blocked")
+        switch(None)
+        back = wait("Ready", 60)
+    finally:
+        adb("uninstall", "trialvpn")
+    return f"connected {some} s with a VPN for other addresses; one for all addresses named after {named} s, connected {back} s after it was off"
+
+
 def diagnose(s):
     """After a failure: does the scanner answer the PC and the phone, and what does the link say?"""
     dev = [os.environ["ADB"], "-s", os.environ["SERIAL"]]
@@ -871,7 +941,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)

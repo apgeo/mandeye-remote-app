@@ -25,6 +25,7 @@ internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
   private var askAt: Long? = 0
   @Volatile private var joined: N? = null // through Android; can be found here a moment before Android tells
   @Volatile private var wish = false
+  private var left = false // because of a VPN
 
   /** The WiFi of this phone is switched off. */
   var isOff = false
@@ -81,7 +82,22 @@ internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
 
   /** The scanner has sent its status through this network. */
   fun connected(network: N?) {
+    left = false
     if (isKnown(network)) proven = network
+  }
+
+  /**
+   * A VPN on this phone keeps this app out of this network. A WiFi that Android joined only for the app cannot be reached in another way,
+   * but one that the phone knows and joins by itself perhaps can.
+   * @return whether to leave it, to give the phone that chance; only once, because Android may open its window again afterwards
+   */
+  fun isBlocked(network: N): Boolean {
+    if (isKnown(network) || left) return false
+    left = true
+    last = null
+    used = null
+    askAt = phone.now + JOINED_MS
+    return true
   }
 
   /** The access code was refused in this network. @return whether to go on, because the phone only happened to be in it */

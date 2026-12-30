@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="trialvpn">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="33" />
+  <application android:label="Trial VPN">
+    <activity android:name=".TrialVpn" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    <service android:name=".TrialVpn$Tunnel" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE">
+      <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
+    </service>
+  </application>
+</manifest>

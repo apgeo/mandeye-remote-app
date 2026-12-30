@@ -142,6 +142,42 @@ class WifiSearchTest {
     assertFalse(search.isOther(null))
   }
 
+  @Test fun `a WiFi joined for the app and blocked by a VPN is left once, so that the phone can join it by itself`() {
+    pass(0)
+    phone.joined = "A"
+    search.joined("A")
+    pass(0)
+    assertTrue(search.isBlocked("A"))
+    phone.joined = null
+    current = null
+    phone.here = listOf("A2")
+    pass(5)
+    assertEquals("A2", current)
+    assertEquals(1, phone.asked.size)
+    assertFalse(search.isBlocked("A2")) // the phone is in it by itself, so leaving would not help
+  }
+
+  @Test fun `a WiFi blocked by a VPN that the phone does not know is asked for once more and then kept`() {
+    pass(0)
+    phone.joined = "A"
+    search.joined("A")
+    pass(0)
+    assertTrue(search.isBlocked("A"))
+    phone.joined = null
+    current = null
+    pass(10)
+    assertEquals(1, phone.asked.size)
+    pass(5)
+    assertEquals(2, phone.asked.size)
+    phone.joined = "B"
+    search.joined("B")
+    pass(0)
+    assertFalse(search.isBlocked("B"))
+    pass(600)
+    assertEquals("B", current)
+    assertEquals(2, phone.asked.size)
+  }
+
   @Test fun `a dead network is not used any more`() {
     current = "gone"
     pass(0)
