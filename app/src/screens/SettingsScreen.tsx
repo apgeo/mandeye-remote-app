@@ -8,12 +8,14 @@ import type { Workflow } from '../workflow.ts';
 import { MapSettings } from './MapSettings.tsx';
 import { OdometrySettings } from './OdometrySettings.tsx';
 import { Scanners } from './Scanners.tsx';
+import { ScannerTools, ToolScreen } from './ScannerTools.tsx';
+import type { Tool, ToolProps } from './SwitchCard.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
 
 export type Mode = { kind: 'none' } | { kind: 'demo' } | { kind: 'scanner'; connection: Connection };
 const WAITS = [30, 60, 180];
 
-export function SettingsScreen(p: {
+export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> & {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
   workflow: Workflow; onWorkflow: (w: Workflow) => void;
   scanners: Connection[]; info: Info | null; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
@@ -21,7 +23,9 @@ export function SettingsScreen(p: {
 }) {
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
   const { asked, onAsk } = p;
+  const [tool, setTool] = useState<Tool | null>(null);
   const change = (mode: Mode) => (scanner && p.busy ? onAsk(mode) : p.onMode(mode));
+  if (tool && !asked && p.mode.kind !== 'none') return <ToolScreen tool={tool} link={p.link} online={p.online} info={p.info} status={p.status} name={scanner?.name ?? 'Demo'} onBack={() => setTool(null)} />;
   return (
     <>
       <Text style={s.heading}>Scanner</Text>
@@ -43,6 +47,7 @@ export function SettingsScreen(p: {
           <Button label="End demo" onPress={() => p.onMode({ kind: 'none' })} />
         </Card>
       )}
+      {p.mode.kind !== 'none' && <ScannerTools info={p.info} online={p.online} onOpen={setTool} />}
       <Connect onConnection={(connection) => change({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
 

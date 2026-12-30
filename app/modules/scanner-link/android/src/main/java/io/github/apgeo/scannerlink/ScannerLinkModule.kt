@@ -67,6 +67,9 @@ class ScannerLinkModule : Module() {
     Function("stopCopy") { Copier.stop() }
     AsyncFunction("deleteCopy") { page: String -> Copier.delete(context, page) }
 
+    /** A log as a file in Download/MANDEYE. @return where it is */
+    AsyncFunction("saveText") { name: String, text: String, promise: Promise -> aside(promise) { Copier.saveText(context, name, text) } }
+
     Function("followWay") { on: Boolean -> Whereabouts.follow(on) }
     Function("placeAt") { time: Double -> Whereabouts.place(time.toLong()) }
 

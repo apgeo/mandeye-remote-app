@@ -34,6 +34,19 @@ interface Place {
   fun tidy()
 }
 
+/** Writes one whole file. If that fails, nothing of it stays. */
+internal fun Place.store(path: String, bytes: ByteArray) {
+  if (free() < bytes.size + 10_000_000L) throw IOException("Not enough room on the phone.")
+  val id = create(path)
+  try {
+    append(id).use { it.write(bytes) }
+    finish(id)
+  } catch (e: Exception) {
+    delete(id)
+    throw e
+  }
+}
+
 internal fun removeEmpty(folder: File) = folder.walkBottomUp().filter { it.isDirectory }.forEach { it.delete() } // fails when something is in it
 
 /** A plain folder. Unfinished files end in .part */

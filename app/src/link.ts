@@ -4,6 +4,7 @@ import { requireNativeModule } from 'expo';
 import { calls } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
+import type { Maintenance } from './maintenance.ts';
 import type { Command, CommandResult, Details, Info, LinkState, NewMark, Status, Survey } from './view.ts';
 
 /** at: when the status arrived, if it is not new */
@@ -24,6 +25,8 @@ export interface ScannerLink {
   attach(survey: string, mark: string, name: string): Promise<Survey>;
   detach(survey: string, mark: string, name: string): Promise<Survey>;
   info(): Promise<Info>;
+  /** Statistics and logs of the scanner */
+  maintenance: Maintenance;
   /** Wakes a resting lidar without a recording */
   wake(): Promise<CommandResult>;
   /** anyway: also when it is not certain that everything is saved */

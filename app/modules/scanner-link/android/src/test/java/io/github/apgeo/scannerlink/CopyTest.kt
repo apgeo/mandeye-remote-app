@@ -53,6 +53,24 @@ class CopyTest {
     assertEquals(s.files.size, root.walk().count { it.isFile })
   }
 
+  @Test fun `a text is stored whole or not at all, and again in place of the old one`() {
+    val text = "Höhle\n".toByteArray()
+    for (again in 1..2) Folder(root).store("log.txt", text)
+    assertArrayEquals(text, File(root, "log.txt").readBytes())
+    val real = Folder(root)
+    val full = object : Place by real {
+      override fun free() = 1000L
+    }
+    assertThrows(IOException::class.java) { full.store("full.txt", text) }
+    val broken = object : Place by real {
+      override fun append(id: String) = object : java.io.FilterOutputStream(real.append(id)) {
+        override fun write(b: ByteArray) { out.write(b, 0, 3); throw IOException("gone") }
+      }
+    }
+    assertThrows(IOException::class.java) { broken.store("broken.txt", text) }
+    assertEquals(listOf("log.txt"), root.walk().filter { it.isFile }.map { it.name }.toList())
+  }
+
   @Test fun `everything is copied, also after breaks at any place and with the app ended in between`() {
     for (cut in listOf(0L, 1000L, 4000L, 5000L, 5100L)) {
       dir.root.listFiles()!!.forEach { it.deleteRecursively() }

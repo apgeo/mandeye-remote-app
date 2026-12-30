@@ -400,8 +400,128 @@ def demo(b, s):
     b.tap("tab-Scanner")
     b.tap("stop")
     b.see("Ready", 5, "state")
+    b.tap("tab-Settings")
+    b.tap("statistics")
+    b.see("1041 of 1041 packets/s", 5)
+    b.tap("back")
+    b.tap("logs")
+    b.tap("log-read")
+    b.see("Found: DEMO", 5)
     assert not [u for u in b.asked if "/v1/" in u], b.asked
     b.clean()
+
+
+def maintenance(b, s):
+    b.open()
+    b.see("Safe to switch off", name="safe")
+    wait = lambda seconds: b.page.wait_for_timeout(seconds * 1000)  # time.sleep would hold back what the browser reports  # noqa: E731
+    questions = lambda: sum(u.endswith("/v1/statistics") for u in b.asked)  # noqa: E731
+
+    def still(seconds=5):
+        wait(0.5)  # one may just be on its way
+        before = questions()
+        wait(seconds)
+        return questions() == before
+
+    assert questions() == 0
+    b.tap("tab-Settings")
+    b.tap("statistics")
+    first = b.see("of 1041 packets/s", 8)
+    b.see("Free memory", 1)
+    before = questions()
+    wait(6)
+    assert 2 <= questions() - before <= 4, questions() - before
+    b.shot("statistics")
+    b.id("statistics-off").scroll_into_view_if_needed()
+    b.shot("statistics-2")
+    # another page in front, or the phone locked
+    seen = "v => { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); Object.defineProperty(document, 'hidden', { value: v === 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }"
+    b.page.evaluate(seen, "hidden")
+    assert still(), "asked although nobody can see it"
+    b.page.evaluate(seen, "visible")
+    before = questions()
+    wait(3)
+    assert questions() > before, "does not go on"
+    b.tap("statistics-off")
+    b.see("switched off on this scanner, for every phone", 5)
+    assert still(3) and s.call("GET", "/v1/switches") == {"statistics": "off", "logs": "on"}
+    b.shot("statistics-off")
+    b.tap("statistics-on")
+    b.see("of 1041 packets/s", 8)
+    s.call("PUT", "/v1/switches", {"statistics": False})  # by another phone
+    b.see("switched off on this scanner, for every phone", 8)
+    b.tap("statistics-on")
+    b.see("of 1041 packets/s", 8)
+    b.tap("back")
+    assert still(), "asked although the screen is closed"
+
+    b.tap("logs")
+    b.see("1 before: ", 5)
+    b.tap("log-read")
+    b.see("Found: SIM0001", 8, "log-text")
+    b.see("Recording ended", 1, "log-text")
+    b.shot("lidar-events")
+    b.tap("log-recorder")
+    b.tap("log-read")
+    b.see("State transtion from", 8, "log-text")
+    b.shot("log")
+    b.tap("start-1")
+    b.tap("log-read")
+    b.see("Invalid line: (removed)", 8, "log-text")
+    with b.page.expect_download() as d:
+        b.tap("log-save")
+    text = pathlib.Path(d.value.path()).read_text()
+    assert "Adding lidar SIM0001" in text and "4807" not in text and d.value.suggested_filename.endswith(".txt"), text
+    b.tap("log-kernel")
+    b.tap("log-warnings")
+    b.tap("log-read")
+    b.see("Undervoltage detected!", 8, "log-text")
+    start = time.time()
+    with b.page.expect_download(timeout=60_000) as d:
+        b.tap("log-everything")
+    took = time.time() - start
+    b.see("Saved: ", 5, "logs-message")
+    text = pathlib.Path(d.value.path()).read_text()
+    for part in ("Report about the scanner", "Points: 10", '"state": "', "status0", "Lidar events, the start before", "Log: Recorder, this start", "Found: SIM0001", "listening on"):
+        assert part in text, (part, text[:3000])
+    assert TOKEN not in text and "Not available" not in text, [x for x in text.splitlines() if TOKEN in x or "Not available" in x]
+    s.record(3)
+    b.tap("log-recorder")
+    b.tap("log-read")
+    b.see("only the newest 500 lines", 8)
+    s.command("stop")
+    for fault, words in (("refused", "may not read the scanner's log"), ("hang", "did not come in time")):
+        subprocess.run(["docker", "exec", s.name, "sh", "-c", f"echo {fault} > /tmp/fault-journal"], check=True)
+        b.tap("log-read")
+        b.see(words, 20, "logs-message")
+    left = subprocess.run(["docker", "exec", s.name, "pgrep", "-fc", "journalctl --no-pager"], capture_output=True, text=True).stdout.strip()
+    assert left == "0", f"{left} still run"
+    subprocess.run(["docker", "exec", s.name, "rm", "/tmp/fault-journal"], check=True)
+    b.tap("logs-off")
+    b.see("Logs are switched off", 5)
+    b.shot("logs-off")
+    b.tap("logs-on")
+    b.id("log-read").wait_for(timeout=5000)
+    b.tap("back")
+    b.tap("statistics")
+    b.see("of 1041 packets/s", 8)
+    s.freeze()
+    b.see("No connection to the scanner", 20, "statistics-hint")
+    before = questions()
+    wait(4)
+    assert questions() == before, "asked without a connection"
+    s.freeze(False)
+    b.see("of 1041 packets/s", 20)
+    b.clean(*GONE)
+
+    old = lambda route: route.fulfill(json={k: v for k, v in s.call("GET", "/v1/info").items() if k != "can"})  # noqa: E731
+    b.page.route("**/v1/info", old)
+    b.page.reload()
+    b.tap("tab-Settings")
+    b.see("too old for this", 10, "tools-hint")
+    assert b.id("statistics").is_disabled() and b.id("logs").is_disabled()
+    b.shot("tools-old")
+    return f"first values after {first} s, everything saved in {took:.1f} s, {len(text) // 1000} kB"
 
 
 def picture(b):
@@ -796,7 +916,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, switch_off, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
 
 
 def one(name, ctl):

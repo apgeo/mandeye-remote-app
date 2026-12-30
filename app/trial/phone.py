@@ -770,6 +770,55 @@ def copy_files(s):
     return f"{len(there)} files, {listed['bytes'] / 1e6:.0f} MB, all equal"
 
 
+def maintenance(s):
+    """Statistics are read only while somebody looks at them; logs are shown and kept on the phone."""
+    def reads(seconds=6):
+        """How often the service on the scanner reads a file; statistics need hundreds each time"""
+        count = lambda: int(re.search(r"syscr: (\d+)", subprocess.run(["docker", "exec", s.name, "sh", "-c", "cat /proc/$(pgrep -f 'mandeye_gateway --config' | head -1)/io"],  # noqa: E731
+                                                                      capture_output=True, text=True, check=True).stdout)[1])
+        before = count()
+        time.sleep(seconds)
+        return count() - before
+
+    tap("Settings")
+    tap("statistics")
+    wait("of 1041 packets/s", 10)
+    shot("statistics")
+    looking = reads()
+    adb("shell", "input", "keyevent", "3")
+    time.sleep(3)
+    behind = reads()
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("of 1041 packets/s", 10)
+    assert looking > 5 * behind, (looking, behind)
+    tap("statistics-off")
+    wait("switched off on this scanner, for every phone", 8)
+    assert s.call("GET", "/v1/switches")["statistics"] == "off"
+    tap("statistics-on")
+    wait("of 1041 packets/s", 10)
+    tap("Back to the settings")
+    time.sleep(3)
+    closed = reads()
+    assert looking > 5 * closed, (looking, closed)
+    tap("logs")
+    wait("1 before: ", 8)
+    tap("log-read")
+    wait("Found: SIM0001", 10)
+    shot("lidar-events")
+    before = set(adb("shell", "ls /sdcard/Download/MANDEYE").split("\n"))
+    tap("log-save")
+    wait("Saved: Download/MANDEYE/", 10)
+    tap("log-everything")
+    wait(" report ", 60)
+    new = sorted(set(adb("shell", "ls /sdcard/Download/MANDEYE").split("\n")) - before)
+    assert len(new) == 2 and all(n.strip().endswith(".txt") for n in new), new
+    report = max((adb("shell", f"cat '/sdcard/Download/MANDEYE/{n.strip()}'") for n in new), key=len)
+    for n in new:
+        adb("shell", f"rm '/sdcard/Download/MANDEYE/{n.strip()}'")
+    assert "Report about the scanner" in report and "Found: SIM0001" in report and TOKEN not in report, report[:2000]
+    return f"{len(report) // 1000} kB saved; files read in 6 s: {looking}, behind another app {behind}, closed {closed}"
+
+
 def refused(s):
     adb("shell", "pm", "clear", APP)
     adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
@@ -954,7 +1003,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)

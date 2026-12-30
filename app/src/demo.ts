@@ -1,4 +1,5 @@
 // A scanner that exists only in the app, to try it without hardware.
+import { demoMaintenance } from './demoMaintenance.ts';
 import type { ScannerLink, Snapshot, SurveyList } from './link.ts';
 import type { Command, CommandResult, Details, Info, LinkState, Media, NewMark, State, Status, Survey } from './view.ts';
 
@@ -93,8 +94,10 @@ export class DemoScanner implements ScannerLink {
   private link = (): LinkState => (Date.now() - this.offAt > 2000 && Date.now() - this.offAt < 60_000 ? 'lost' : 'online');
 
   async info(): Promise<Info> {
-    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off'] };
+    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off', 'statistics', 'logs'] };
   }
+
+  maintenance = demoMaintenance(() => this.status());
 
   async wake(): Promise<CommandResult> {
     return { result: 'accepted', state: this.state, reason: null, message: null };

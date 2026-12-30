@@ -44,9 +44,19 @@ object Copier {
   private fun folder(context: Context) = File(context.filesDir, "copies")
   private fun log(context: Context, page: String) =
     CopyLog(File(folder(context), MessageDigest.getInstance("SHA-1").digest(page.toByteArray()).joinToString("") { "%02x".format(it) } + ".log"))
-  private fun place(context: Context, title: String): Place =
-    if (Build.VERSION.SDK_INT >= 29) Downloads(context, "${Environment.DIRECTORY_DOWNLOADS}/MANDEYE/$title")
-    else Folder(File(context.getExternalFilesDir(null) ?: context.filesDir, "MANDEYE/$title"))
+  /** title: folder of the survey; without one, where they all are */
+  private fun place(context: Context, title: String = ""): Place = "MANDEYE/$title".trimEnd('/').let {
+    if (Build.VERSION.SDK_INT >= 29) Downloads(context, "${Environment.DIRECTORY_DOWNLOADS}/$it")
+    else Folder(File(context.getExternalFilesDir(null) ?: context.filesDir, it))
+  }
+  private fun shown(context: Context) = (if (Build.VERSION.SDK_INT >= 29) "Download" else "Android/data/${context.packageName}/files") + "/MANDEYE/"
+
+  /** A text of the app, for example a log, beside the copies. @return where it is, for people */
+  fun saveText(context: Context, name: String, text: String): String {
+    val file = CopyJob.folderName(name) + ".txt"
+    place(context).store(file, text.toByteArray())
+    return shown(context) + file
+  }
   private fun running(n: Now?) = n != null && n.state in listOf("running", "waiting")
 
   @Synchronized fun start(context: Context, page: String, survey: String, title: String, waitMinutes: Int) {
@@ -169,7 +179,7 @@ object Copier {
       .put("message", n?.message ?: if (there == null) JSONObject.NULL else "Some of its files are not on the phone any more.")
       .put("files", log.files).put("filesDone", job?.filesDone ?: done.size).put("bytes", log.total).put("bytesDone", job?.bytesDone ?: done.sumOf { it.bytes })
       .put("bytesPerS", n?.speed ?: 0.0)
-      .put("place", (if (Build.VERSION.SDK_INT >= 29) "Download" else "Android/data/${context.packageName}/files") + "/MANDEYE/" + (log.head.getOrNull(2) ?: ""))
+      .put("place", shown(context) + (log.head.getOrNull(2) ?: ""))
   }
 
   /** What the phone has of this survey, or null. */
@@ -237,13 +247,13 @@ private class Downloads(context: Context, private val folder: String) : Place {
 
   override fun create(path: String): String {
     val name = path.substringAfterLast('/')
-    val relative = "$folder/${path.substringBeforeLast('/')}/"
+    val relative = "$folder/${path.substringBeforeLast('/', "")}".trimEnd('/') + "/"
     // left over from an attempt whose notes were lost; otherwise Android would call the new one "lidar0001 (1).laz"
     resolver.query(table, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME}=?",
       arrayOf(relative, name), null)?.use { c -> while (c.moveToNext()) resolver.delete(ContentUris.withAppendedId(table, c.getLong(0)), null, null) }
     return resolver.insert(table, ContentValues().apply {
       put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-      put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+      put(MediaStore.MediaColumns.MIME_TYPE, if (name.endsWith(".txt")) "text/plain" else "application/octet-stream") // so that a tap opens it
       put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
       put(MediaStore.MediaColumns.IS_PENDING, 1)
     })?.toString() ?: throw IOException("no new file")
