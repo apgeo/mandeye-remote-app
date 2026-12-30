@@ -3,7 +3,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import type { Book } from '../book.ts';
 import type { ScannerLink, Snapshot } from '../link.ts';
 import { Button, Card, color, Row, s, TONE } from '../ui.tsx';
-import { ALERT_TEXT, type Command, type Details, duration, mainView, minutes, offView, rejection } from '../view.ts';
+import { ALERT_TEXT, alertTitle, BUSY, type Command, type Details, duration, mainView, minutes, offView, rejection } from '../view.ts';
 import { checklist, nextName, type Workflow } from '../workflow.ts';
 import type { Drafts } from './DetailsForm.tsx';
 import { Checklist } from './Checklist.tsx';
@@ -85,11 +85,11 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
 
       {!off && !view.stale && status?.alerts.map((a) => {
         const t = TONE[a.severity === 'critical' ? 'bad' : 'warning'];
-        const text = ALERT_TEXT[a.code] ?? { text: a.message, advice: '' };
+        const advice = ALERT_TEXT[a.code]?.advice;
         return (
           <View key={a.code + a.lidar} testID={`alert-${a.code}`} style={[m.alert, { borderColor: t.back }]}>
-            <Text style={s.heading}>{text.text}{a.lidar ? ` (${a.lidar})` : ''}</Text>
-            {!!text.advice && <Text style={s.text}>{text.advice}</Text>}
+            <Text style={s.heading}>{alertTitle(a)}</Text>
+            {!!advice && <Text style={s.text}>{advice}</Text>}
           </View>
         );
       })}
@@ -98,7 +98,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
 
       {message && <Text testID="message" style={[s.text, m.message]}>{message}</Text>}
 
-      {off ? null : view.can.stop || status?.state === 'recording' ? (
+      {off || (status?.state === 'waking' && !view.stale) ? null : view.can.stop || status?.state === 'recording' ? (
         <>
           <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
           {recording && current && (
@@ -132,12 +132,12 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
           <Row name="Recording time left" value={minutes(status.storage.minutes_left)} bad={(status.storage.minutes_left ?? 99) < 15} />
           {lidars.map((l) => (
             <Row key={l.serial} name={lidars.length > 1 ? `${l.model ?? 'Lidar'} ${l.serial}` : l.model ?? 'Lidar'}
-              value={l.points_ok === false || l.imu_ok === false ? 'no data' : l.points_ok ? 'working' : '–'} bad={l.points_ok === false || l.imu_ok === false} />
+              value={l.points_ok === false || l.imu_ok === false ? 'no data' : l.points_ok ? 'working' : status.lidar_rest === 'resting' ? 'rests' : status.lidar_rest ? 'waking up' : '–'} bad={l.points_ok === false || l.imu_ok === false} />
           ))}
           <Row name="Computer" value={status.system.cpu_temp_c == null ? '–' : `${Math.round(status.system.cpu_temp_c)} °C`} />
         </Card>
       )}
-      {p.canOff && link && !off && now.link === 'online' && status && !['recording', 'saving', 'still_countdown', 'still_recording'].includes(status.state) && (
+      {p.canOff && link && !off && now.link === 'online' && status && !BUSY.includes(status.state) && (
         <SwitchOff link={link} onOff={() => p.onOff(Date.now())} />
       )}
     </>

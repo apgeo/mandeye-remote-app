@@ -96,6 +96,10 @@ export class DemoScanner implements ScannerLink {
     return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off'] };
   }
 
+  async wake(): Promise<CommandResult> {
+    return { result: 'accepted', state: this.state, reason: null, message: null };
+  }
+
   async powerOff(): Promise<CommandResult> {
     if (this.state !== 'idle') return { result: 'rejected', state: this.state, reason: 'not_idle', message: 'The scanner is still recording or saving. Stop first.' };
     this.offAt = Date.now();

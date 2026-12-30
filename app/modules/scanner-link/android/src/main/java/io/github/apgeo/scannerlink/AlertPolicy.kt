@@ -19,6 +19,7 @@ sealed class Notice {
  */
 class AlertPolicy(@Volatile var linkLostAfterMs: Long) {
   private val shown = mutableSetOf<String>()
+  private val urgent = mutableSetOf<String>() // of those, the ones that were critical
   private var lostSince: Long? = null
   private var busy = false
 
@@ -46,12 +47,15 @@ class AlertPolicy(@Volatile var linkLostAfterMs: Long) {
       val text = alert.optString("message", code)
       present += key
       if (worst.isEmpty() || critical) worst = text
-      if (code != "limited_status" && shown.add(key)) {
+      val first = code != "limited_status" && shown.add(key)
+      val worse = critical && urgent.add(key)
+      if (first || worse) {
         out += Notice.Show(key, if (critical) "Scanner: check now" else "Scanner: warning", text, critical)
       }
     }
     for (key in shown - present) {
       shown -= key
+      urgent -= key
       out += Notice.Remove(key)
     }
     summary = (LABELS[state] ?: state) + if (worst.isEmpty()) "" else ". $worst"
@@ -71,9 +75,9 @@ class AlertPolicy(@Volatile var linkLostAfterMs: Long) {
 
   companion object {
     const val LINK_LOST = "link_lost"
-    val BUSY = setOf("recording", "saving", "still_countdown", "still_recording")
+    val BUSY = setOf("waking", "recording", "saving", "still_countdown", "still_recording")
     val LABELS = mapOf(
-      "starting" to "Scanner is starting", "idle" to "Ready", "recording" to "Recording", "saving" to "Saving",
+      "starting" to "Scanner is starting", "idle" to "Ready", "waking" to "Waking the lidar", "recording" to "Recording", "saving" to "Saving",
       "still_countdown" to "Still scan: hold still", "still_recording" to "Still scan running",
       "lidar_error" to "Lidar error", "storage_error" to "Disk error", "offline" to "Recording program does not answer",
     )

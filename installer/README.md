@@ -20,6 +20,7 @@ make a backup of the scanner first.
 | `... --ssh-on-wifi` | Allow SSH over the new access point. Useful when WiFi is the only way to reach the scanner |
 | `... --no-wifi` | No access point |
 | `sudo mandeye-remote poweroff off` | The app may no longer switch the scanner off; `on` allows it again |
+| `sudo mandeye-remote rest 10` | The lidar goes to rest after 10 minutes without a recording (5 after the installation); `rest off`: never |
 | `sudo mandeye-remote usb2 off` | A USB 3 stick is no longer changed to USB 2 when the scanner starts; `on` does it again |
 | `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
 

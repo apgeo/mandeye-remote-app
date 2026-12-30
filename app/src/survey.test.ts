@@ -33,6 +33,13 @@ test('checks before the start: fine, wrong and unknown are three different thing
   assert.equal(checkSummary(checklist(base, WORKFLOW, now)).tone, 'good');
   assert.match(checkSummary(checklist({ ...base, lidars: [] }, WORKFLOW, now)).text, /not known: Lidar, Motion data/);
   assert.equal(checkSummary(checklist({ ...base, state: 'offline' }, WORKFLOW, now)).tone, 'bad');
+  const asleep: Partial<Status> = { lidar_rest: 'resting', lidars: [{ serial: 'x', points_ok: null, imu_ok: null }] };
+  const rests = checklist({ ...base, ...asleep }, WORKFLOW, now);
+  assert.equal(checkSummary(rests).tone, 'good');
+  assert.match(rests.find((c) => c.id === 'lidar')!.text, /rests/);
+  const reports = (code: Status['alerts'][0]['code'], more = {}) => states({ ...more, alerts: [{ code, severity: 'critical', message: '', since_s: 1 }] });
+  assert.deepEqual([reports('lidar_no_power', asleep).lidar, reports('lidar_dirty').lidar, reports('lidar_fault').lidar, reports('lidar_fault', asleep).lidar], ['bad', 'look', 'bad', 'bad']);
+  assert.deepEqual([reports('lidar_voltage').power, reports('lidar_hot').heat], ['bad', 'look']);
 });
 
 test('the next name', () => {

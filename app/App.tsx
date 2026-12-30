@@ -191,7 +191,8 @@ export default function App() {
           <OdometryBanner />
           {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
             recording={recording && current ? { page: book.running(current), at: () => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000) } : null}
-            onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} followed={!!followed} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
+            onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} followed={!!followed} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())}
+            rest={now.status?.lidar_rest ?? null} onWake={link && info?.can?.includes('wake') ? () => link.wake() : undefined} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
             {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} book={book} workflow={workflow} remembered={remembered}
               onRemember={(r) => { setRemembered(r); if (mode?.kind === 'scanner') store('remembered', r); }} drafts={drafts} checking={checking} finished={finished} onFinished={setFinished} onDetails={(key) => { setOpen(key); setTab('Surveys'); }}

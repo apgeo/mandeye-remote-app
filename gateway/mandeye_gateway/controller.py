@@ -10,7 +10,7 @@ import zmq.asyncio
 from .sample import Sample, parse_status
 from .states import app_state
 
-PATHS = {"start": "/trig/start_bag", "stop": "/trig/stop_bag", "still": "/trig/stopscan"}
+PATHS = {"start": "/trig/start_bag", "stop": "/trig/stop_bag", "still": "/trig/stopscan", "wake": "/trig/wake_lidar"}
 
 
 class Controller:

@@ -55,24 +55,27 @@ export function checklist(status: Status, w: Workflow, phoneMs: number): Check[]
   const say = (s: Check['state'], ok: string, bad: string) => (s === 'ok' ? ok : s === 'unknown' ? 'not known' : bad);
 
   const points = state === 'lidar_error' || alert('lidar_not_found') || alert('lidar_no_power') ? 'bad' : flow('points_ok', 'lidar_lost');
+  const rest = status.lidar_rest && points !== 'bad' ? (status.lidar_rest === 'waking' ? 'is waking up' : 'rests, a start wakes it') : null;
   const motion = flow('imu_ok', 'imu_lost');
+  const reported = points === 'bad' ? null : alert('lidar_fault') ? 'reports a fault' : alert('lidar_dirty') ? 'window dirty or covered' : null;
+  const serious = status.alerts.some((a) => a.code === 'lidar_fault' && a.severity === 'critical');
   const left = storage.minutes_left;
   const disk: Check['state'] = storage.writable === false || alert('storage_missing') || alert('storage_very_low') ? 'bad'
     : storage.writable == null || left == null ? 'unknown' : left < w.minMinutes || alert('storage_low') ? 'look' : 'ok';
-  const power: Check['state'] = alert('lidar_no_power') ? 'bad' : system.under_voltage || system.throttled ? 'look' : system.under_voltage == null ? 'unknown' : 'ok';
-  const heat: Check['state'] = alert('hot') ? 'look' : system.cpu_temp_c == null ? 'unknown' : 'ok';
+  const power: Check['state'] = alert('lidar_no_power') || alert('lidar_voltage') ? 'bad' : system.under_voltage || system.throttled ? 'look' : system.under_voltage == null ? 'unknown' : 'ok';
+  const heat: Check['state'] = alert('hot') || alert('lidar_hot') ? 'look' : system.cpu_temp_c == null ? 'unknown' : 'ok';
   const off = system.time ? (Date.parse(system.time) - phoneMs) / 1000 : NaN;
   const clock: Check['state'] = Number.isNaN(off) ? 'unknown' : Math.abs(off) > w.maxClockS ? 'look' : 'ok';
   const program: Check['state'] = state === 'offline' ? 'bad' : state === 'starting' ? 'look' : status.limited ? 'unknown' : 'ok';
   return [
     { id: 'program', name: 'Recording program', state: program,
       text: state === 'offline' ? 'does not answer' : state === 'starting' ? 'still starting' : status.limited ? 'original software, few checks' : 'ready' },
-    { id: 'lidar', name: 'Lidar', state: points, text: say(points, 'sends points', alert('lidar_no_power') ? 'has no power' : 'no points: check the cable') },
-    { id: 'motion', name: 'Motion data', state: motion, text: say(motion, 'arrives', 'missing: restart the scanner') },
+    reported ? { id: 'lidar', name: 'Lidar', state: serious ? 'bad' : 'look', text: reported } : rest ? { id: 'lidar', name: 'Lidar', state: 'ok', text: rest } : { id: 'lidar', name: 'Lidar', state: points, text: say(points, 'sends points', alert('lidar_no_power') ? 'has no power' : 'no points: check the cable') },
+    rest ? { id: 'motion', name: 'Motion data', state: 'ok', text: 'comes with the lidar' } : { id: 'motion', name: 'Motion data', state: motion, text: say(motion, 'arrives', 'missing: restart the scanner') },
     { id: 'disk', name: 'USB stick', state: disk,
       text: storage.writable === false || alert('storage_missing') ? 'missing or not writable' : left == null ? 'not known' : `${minutes(left)} left` },
-    { id: 'power', name: 'Power', state: power, text: say(power, 'voltage fine', system.under_voltage || alert('lidar_no_power') ? 'too weak: charge or change the battery' : 'computer slowed down') },
-    { id: 'heat', name: 'Temperature', state: heat, text: system.cpu_temp_c == null ? 'not known' : `${Math.round(system.cpu_temp_c)} °C` },
+    { id: 'power', name: 'Power', state: power, text: say(power, 'voltage fine', system.under_voltage || alert('lidar_no_power') || alert('lidar_voltage') ? 'too weak: charge or change the battery' : 'computer slowed down') },
+    { id: 'heat', name: 'Temperature', state: heat, text: alert('lidar_hot') ? 'the lidar is hot' : system.cpu_temp_c == null ? 'not known' : `${Math.round(system.cpu_temp_c)} °C` },
     { id: 'clock', name: 'Clock', state: clock,
       text: say(clock, 'right', `${away(off)} ${off > 0 ? 'ahead' : 'behind'}. The phone's time is kept with the survey`) },
   ];

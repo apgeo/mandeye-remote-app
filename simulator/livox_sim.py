@@ -2,7 +2,8 @@
 # (branch codex/controller-soak-ci, commit 4837189, tests/livox_sim.py), MIT License,
 # Copyright (c) 2023 JanuszBedkowski and contributors.
 # Changes here: --device-type, so it can announce itself as a Mid-360 (9) or Mid-360L (41); --index for a second
-# lidar; faults read from a file while running (see read_fault); --replay plays a file from make_replay.py.
+# lidar; faults read from a file while running (see read_fault); --replay plays a file from make_replay.py; the idle mode, from
+# which the motor needs WAKE_S; the lidar's temperature and its own fault codes, read from CODES_FILE (see read_codes).
 """Send valid MID-360 control, point and IMU packets on CI loopback.
 
 Packet formats: https://livox-wiki-en.readthedocs.io/en/latest/tutorials/new_product/mid360/livox_eth_protocol_mid360.html
@@ -24,6 +25,7 @@ HOST = "127.0.0.1"
 LIDAR = "127.0.0.2"
 SERIAL = b"SIM0001"
 FAULT_FILE = "/tmp/fault-lidar"
+CODES_FILE = "/tmp/fault-codes"
 DISCOVERY_PORT = 56000
 COMMAND_PORT = 56100
 POINT_PORT = 56300
@@ -33,18 +35,37 @@ CONFIGURE = 0x0100
 QUERY_INFO = 0x0101
 WORK_MODE = 0x001A
 NORMAL = b"\x01"
+IDLE = b"\x02"
+WAKE_S = 8.0  # as measured with a Mid-360L
 COMMAND_HEADER = struct.Struct("<BBHIHBB6xHI")
 DATA_HEADER = struct.Struct("<BHHHHBBB12xI")
 IMU = struct.pack("<6f", 0.01, 0.02, 0.03, 0.1, 0.2, 0.3)
 
 
 def read_fault():
-    """silent: no packets at all; no_points; no_imu; garbage: wrong checksum-free payload; empty or missing: none."""
+    """silent: no packets at all; no_points; no_imu; garbage: wrong checksum-free payload; no_wake: ignores the command that wakes it;
+    empty or missing: none."""
     try:
         with open(FAULT_FILE) as f:
             return f.read().strip()
     except OSError:
         return ""
+
+
+queries = 0
+
+
+def read_codes():
+    """One per line: the code as the lidar sends it (hexadecimal), and optionally in which share of the answers it is (0.5: every second one)"""
+    global queries
+    queries += 1
+    try:
+        with open(CODES_FILE) as f:
+            lines = [line.split() for line in f if line.strip()]
+    except OSError:
+        return bytes(32)
+    codes = [int(code, 16) for code, *share in lines if int(queries * float((share or [1])[0])) > int((queries - 1) * float((share or [1])[0]))]
+    return struct.pack("<8I", *(codes + [0] * 8)[:8])
 
 
 def command_packet(sequence, command, payload):
@@ -93,8 +114,10 @@ def serve_command(sock, mode):
             0x0006: struct.pack("<4sHH", socket.inet_aton(HOST), POINT_PORT + 1, POINT_PORT),
             0x0007: struct.pack("<4sHH", socket.inet_aton(HOST), IMU_PORT + 1, IMU_PORT),
             WORK_MODE: mode,
+            0x8007: struct.pack("<i", 4150),  # Core temperature.
             0x800C: b"\x01",  # PTP synchronization.
             0x8010: b"\x01",  # Application firmware.
+            0x8011: read_codes(),
         }
         returned = [(key, values[key]) for key in keys if key in values]
         reply = struct.pack("<BH", 0, len(returned)) + b"".join(
@@ -105,7 +128,7 @@ def serve_command(sock, mode):
         for _ in range(count):
             key, size = struct.unpack_from("<HH", payload, offset)
             offset += 4
-            if key == WORK_MODE:
+            if key == WORK_MODE and not (mode == IDLE and read_fault() == "no_wake"):
                 mode = payload[offset:offset + size]
             offset += size
         if offset != len(payload):
@@ -179,13 +202,19 @@ def simulate(points_per_second, device_type, replay_file=None):
             deadline = min(next_point, next_imu) if mode == NORMAL else next_discovery
             if records and mode == NORMAL:
                 deadline = origin + record[0]
+            deadline = min(deadline, next_discovery)
             if select.select([control], [], [], max(0, deadline - now))[0]:
                 previous = mode
                 mode = serve_command(control, mode)
                 if mode == NORMAL and previous != NORMAL:
-                    next_point = next_imu = origin = time.monotonic() + 0.05
-                    started = time.time_ns() + 50_000_000
-                    print(f"{SERIAL.decode()} streaming at {points_per_second} points/s", flush=True)
+                    pause = WAKE_S if previous == IDLE else 0.05
+                    next_point = next_imu = time.monotonic() + pause
+                    played = record[0] if records else 0.0
+                    origin = next_point - played
+                    started = time.time_ns() + round((pause - played) * 1e9)
+                    print(f"{SERIAL.decode()} streaming at {points_per_second} points/s in {pause} s", flush=True)
+                elif mode == IDLE and previous != IDLE:
+                    print(f"{SERIAL.decode()} rests", flush=True)
 
             now = time.monotonic()
             if now >= next_discovery and fault != "silent":
@@ -237,6 +266,7 @@ if __name__ == "__main__":
     SERIAL = b"SIM%04d" % (args.index + 1)
     if args.index:
         FAULT_FILE += str(args.index + 1)
+        CODES_FILE += str(args.index + 1)
     if not 1 <= args.points_per_second <= 200_000:
         parser.error("--points-per-second must be between 1 and 200000")
     simulate(args.points_per_second, args.device_type, args.replay)

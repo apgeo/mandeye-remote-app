@@ -30,6 +30,9 @@ controller_silent_s = 5.0
 lidar_link_s = 20.0                         # after a start: so long without a signal on the lidar's cable means that it has no power or no plug
 lidar_link_losses = 3                       # so many losses of that signal within 2 minutes: the lidar starts again and again, for lack of power
 lidar_start_s = 180.0                       # so long until the lidar must be found; with PTP about 100 s are normal
+lidar_wake_s = 25.0                         # so long may a resting lidar take until it sends data again; about 8 s are normal
+lidar_dirty_share = 0.4                     # the lidar reports a dirty window now and then even when it is clean: warn when it does so in this share of the time
+lidar_dirty_window_s = 120.0                # measured over so long
 notice_s = 300.0                            # how long one-time alerts stay, for example after a restart
 default_mb_per_s = 0.5                      # until measured
 

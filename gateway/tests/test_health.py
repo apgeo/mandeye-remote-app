@@ -5,7 +5,7 @@ from unittest import mock
 
 from mandeye_gateway import system
 from mandeye_gateway.config import Limits
-from mandeye_gateway.health import MESSAGES, Monitor
+from mandeye_gateway.health import MESSAGES, Monitor, Rest, _Faults
 from mandeye_gateway.sample import LidarSample, Sample, parse_status
 
 GB = 10**9
@@ -17,6 +17,7 @@ class Run:
     def __init__(self):
         self.m, self.t, self.file, self.packets = Monitor(Limits()), 0.0, 0, 0
         self.seen, self.lidars, self.frozen = set(), 1, set()
+        self.rest, self.faults = Rest(self.m.limits), None  # faults: what every lidar reports at a time
 
     def step(self, seconds, state="recording", files=True, **change):
         for _ in range(seconds):
@@ -29,8 +30,11 @@ class Run:
                        writable=True, free_bytes=50 * GB, total_bytes=64 * GB, cpu_temp_c=40.0, under_voltage=False, throttled=False)
             s.lidars = [LidarSample(f"L{i}", None, None if state == "starting" else
                                     self.frozen_or(f"p{i}"), self.frozen_or(f"i{i}")) for i in range(self.lidars)]
+            for lidar in s.lidars:
+                lidar.faults = self.faults(self.t) if self.faults else None
             for key, value in change.items():
                 setattr(s, key, value)
+            self.rest.look(s, self.t)
             raised, _ = self.m.update(s, self.t)
             self.seen |= {a["code"] for a in raised}
             self.last = s
@@ -100,6 +104,120 @@ class Health(unittest.TestCase):
         self.expect(Run().step(185, "starting", lidar_link=True), "lidar_not_found")
         self.expect(Run().step(185, "starting"), "lidar_not_found")  # an original controller, or no way to see the link
         self.expect(Run().step(185, "starting", writable=False), "storage_missing")  # that is what it waits for
+
+    def test_a_resting_lidar_is_no_fault(self):
+        asleep = {"resting": True, "data_flowing": False}
+        r = Run().step(10, "idle", resting=False)
+        r.frozen = {"p0", "i0"}
+        self.expect(r.step(100, "idle", **asleep))
+        self.assertEqual(r.last.lidar_rest, "resting")
+        self.assertIsNone(r.m.lidar_list(r.last, r.t)[0]["points_ok"])
+        r.step(1, begins=True, **asleep)  # a start: still at rest, then waking, then recording
+        self.assertEqual(r.last.state, "waking")
+        r.step(19, begins=True, files=False, resting=False, data_flowing=False)
+        self.assertEqual((r.last.state, r.now), ("waking", set()))
+        r.frozen = set()
+        self.expect(r.step(5, files=False, resting=False).step(60, resting=False))  # the time without a file counts from the recording
+        self.assertEqual((r.last.state, r.last.lidar_rest, r.seen), ("recording", None, set()))
+
+    def test_a_lidar_that_does_not_wake_up(self):
+        for state in ("idle", "recording"):
+            r = Run().step(10, "idle", resting=True, data_flowing=False)
+            r.frozen = {"p0", "i0"}
+            if state == "recording":
+                r.step(20, begins=True, resting=False, data_flowing=False)
+            else:  # woken without a recording
+                r.step(24, state, resting=False, data_flowing=False)
+            self.expect(r)
+            self.expect(r.step(10, state, files=False, resting=False, data_flowing=False), "lidar_lost", "imu_lost")
+
+    def test_a_silent_lidar_at_the_start_of_a_recording_without_rest(self):
+        r = Run().step(5, "idle")
+        r.step(1, begins=True, data_flowing=False)  # a controller that cannot let it rest
+        self.assertEqual(r.last.state, "recording")
+
+    def test_a_resting_lidar_loses_its_power(self):
+        r = Run().step(10, "idle", lidar_link=True, resting=False).step(10, "idle", lidar_link=True, resting=True, data_flowing=False)
+        self.expect(r.step(15, "idle", lidar_link=False, resting=True, data_flowing=False))
+        self.expect(r.step(10, "idle", lidar_link=False, resting=True, data_flowing=False), "lidar_no_power")
+        self.expect(Run().step(60, "idle", lidar_link=False, resting=True, data_flowing=False))  # it is not at this port
+
+    def test_dirty_window_comes_and_goes_in_the_reports(self):
+        r = Run()
+        r.faults = lambda t: [(0x0104, 2)] if t % 4 == 0 else []  # as with a clean window
+        self.expect(r.step(600))
+        r.faults = lambda t: [(0x0104, 2)] if t % 2 else []
+        self.expect(r.step(150), "lidar_dirty")
+        r.seen.clear()
+        self.expect(r.step(600), "lidar_dirty")
+        self.assertEqual(r.seen, set())  # raised only once
+        r.faults = lambda t: [(0x0104, 2)] if t % 4 == 0 else []
+        self.expect(r.step(150))
+        r.faults = lambda t: [(0x0104, 1)]  # only for information
+        self.expect(r.step(150))
+
+    def test_a_start_after_a_slow_save_and_a_rest(self):
+        r = Run().step(20).step(2, "saving", last_file="last", save_seconds=6.0)
+        r.step(20, "idle", last_file="last", save_seconds=6.0, resting=True, data_flowing=False)
+        self.expect(r.step(8, begins=True, files=False, last_file="last", save_seconds=6.0, resting=False, data_flowing=False))
+
+    def test_service_started_while_the_lidar_wakes(self):
+        r = Run()
+        r.frozen = {"p0", "i0"}
+        self.expect(r.step(8, "idle", resting=False, data_flowing=False))
+        r.frozen = set()
+        self.expect(r.step(10, "idle", resting=False))
+        r.frozen = {"p0", "i0"}
+        self.expect(r.step(5, "idle", resting=False, data_flowing=False), "lidar_lost", "imu_lost")
+
+    def test_a_fault_that_gets_worse_is_told_again(self):
+        r = Run()
+        r.faults = lambda t: [(0x0102, 2)]
+        self.expect(r.step(5), "lidar_hot")
+        r.seen.clear()
+        r.faults = lambda t: [(0x0103, 3)]
+        r.step(3)
+        self.assertEqual((r.seen, r.m.alert_list(r.t)[0]["severity"]), ({"lidar_hot"}, "critical"))
+        r.seen.clear()
+        r.step(20)
+        self.assertEqual(r.seen, set())
+
+    def test_reports_with_gaps(self):
+        r = Run().step(5)
+        r.faults = lambda t: [(0x0118, 3)]
+        r.step(5)
+        r.seen.clear()
+        r.faults = lambda t: None if t % 5 == 0 else [(0x0118, 3)]  # the lidar did not answer in time
+        self.expect(r.step(30), "lidar_fault")
+        self.assertEqual(r.seen, set())
+        one = _Faults()
+        for tick in range(4):  # a command looks at the same report again and again
+            one.add(10 + 0.2 * tick, [(0x0118, 3)], False, Limits())
+        self.assertEqual(one.alerts(), {})
+
+    def test_dirty_window_after_a_short_rest(self):
+        r = Run()
+        r.faults = lambda t: [(0x0104, 2)] if t % 4 == 0 else []
+        r.step(100, "idle", resting=False).step(80, "idle", resting=True, data_flowing=False)
+        r.faults = lambda t: [(0x0104, 2)]
+        self.expect(r.step(5, "idle", resting=False))
+
+    def test_faults_the_lidar_reports(self):
+        for reported, code, severity, detail in (
+                ([(0x0102, 2)], "lidar_hot", "warning", "0102"), ([(0x0114, 3)], "lidar_hot", "critical", "0114"), ([(0x0116, 4)], "lidar_voltage", "critical", "0116"),
+                ([(0x0118, 3), (0x0210, 2)], "lidar_fault", "critical", "0118, 0210"), ([(0x021C, 2)], "lidar_fault", "warning", "021C")):
+            r = Run().step(10)
+            r.faults = lambda t: reported
+            self.expect(r.step(1))  # once is not enough
+            self.expect(r.step(2), code)
+            alert, = r.m.alert_list(r.t)
+            self.assertEqual((alert["severity"], alert["detail"], alert["lidar"]), (severity, detail, None))
+            r.faults = lambda t: []
+            self.expect(r.step(5), code)
+            self.expect(r.step(6))
+        r = Run()
+        r.faults = lambda t: [(0x0201, 2), (0x0402, 2), (0x0118, 1)]
+        self.expect(r.step(60))
 
     def test_original_controller_does_not_tell_its_files(self):
         self.expect(Run().step(5, "idle", limited=True, last_file=None).step(60, limited=True, last_file=None), "limited_status")
@@ -213,6 +331,11 @@ class Parse(unittest.TestCase):
         info = [{"sn": "A", "dev_type": 41, "point_packets": 5, "imu_packets": 6}, {"sn": "B", "dev_type": 9}]
         s = parse_status({"state": "SCANNING", "lidar": {"multi": {"LivoxLidarInfo": info, "lidar": [1, 2], "imu": [3, 4]}}})
         self.assertEqual([(x.serial, x.model, x.points, x.imu) for x in s.lidars], [("A", "Mid-360L", 5, 6), ("B", "Mid-360", None, None)])
+        self.assertEqual((s.resting, s.begins, s.lidars[0].faults), (None, False, None))
+        info = [{"sn": "A", "dev_type": 41, "fault_codes": [0x01040002, "x", None, True, -1], "core_temp_c": 49.95}, {"sn": "B", "fault_codes": "x", "core_temp_c": []}]
+        s = parse_status({"state": "STARTING_SCAN", "lidar": {"resting": True, "multi": {"LivoxLidarInfo": info}}})
+        self.assertEqual((s.resting, s.begins, s.lidars[0].faults, s.lidars[0].temp_c), (True, True, [(0x0104, 2)], 49.95))
+        self.assertEqual((s.lidars[1].faults, s.lidars[1].temp_c), (None, None))
         for odd in ({}, {"state": 5}, {"state": "NEW_STATE"}, {"state": "IDLE", "lidar": None}, {"state": "IDLE", "lidar": [1]},
                     {"state": "IDLE", "lidar": {"multi": {"LivoxLidarInfo": [None]}}, "lastLazStatus": "x"}):
             parse_status(odd)

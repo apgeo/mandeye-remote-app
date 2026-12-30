@@ -32,6 +32,15 @@ class LinkTest {
     assertEquals(listOf("+save_failed"), keys(policy.onStatus(failed)))
   }
 
+  @Test fun `an alert that gets worse is announced again, once`() {
+    assertEquals(listOf("+lidar_hot"), keys(policy.onStatus(status("recording", Triple("lidar_hot", "warning", null)))))
+    val worse = status("recording", Triple("lidar_hot", "critical", null))
+    assertTrue((policy.onStatus(worse).single() as Notice.Show).urgent)
+    assertEquals(emptyList<Notice>(), policy.onStatus(worse))
+    assertEquals(listOf("-lidar_hot"), keys(policy.onStatus(status("recording"))))
+    assertEquals(listOf("+lidar_hot"), keys(policy.onStatus(worse)))
+  }
+
   @Test fun `severity and lidar are kept apart`() {
     val notices = policy.onStatus(status("recording", Triple("lidar_lost", "critical", "A"), Triple("lidar_lost", "critical", "B"),
       Triple("hot", "warning", null), Triple("limited_status", "warning", null)))
@@ -49,6 +58,13 @@ class LinkTest {
     assertEquals(emptyList<Notice>(), policy.onLost(90_000))
     assertEquals(listOf("-link_lost"), keys(policy.onStatus(status("recording"))))
     assertEquals(emptyList<Notice>(), policy.onLost(100_000))
+  }
+
+  @Test fun `waking the lidar belongs to the recording`() {
+    policy.onStatus(status("waking"))
+    assertTrue(policy.isBusy)
+    policy.onLost(0)
+    assertEquals(listOf("+link_lost"), keys(policy.onLost(60_000)))
   }
 
   @Test fun `an error in the middle of a recording is still a recording`() {

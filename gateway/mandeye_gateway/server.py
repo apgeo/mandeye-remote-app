@@ -269,6 +269,9 @@ def build(service, token, page=WEB):
     async def no_media(request):
         return changed(await service.detach(*(request.match_info[k] for k in ("id", "mark", "name"))))
 
+    async def wake(_):
+        return web.json_response(await asyncio.shield(service.wake()))
+
     async def power_off(request):
         body = await _body(request)
         return web.json_response(await asyncio.shield(service.power_off(body.get("anyway") is True)))
@@ -281,6 +284,7 @@ def build(service, token, page=WEB):
     for name in ("start", "stop", "still"):
         app.router.add_post(f"/v1/recording/{name}", command(name))
     app.router.add_post("/v1/power/off", power_off)
+    app.router.add_post("/v1/lidar/wake", wake)
     app.router.add_get("/v1/events", events)
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", describe)

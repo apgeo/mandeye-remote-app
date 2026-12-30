@@ -24,6 +24,8 @@ export interface ScannerLink {
   attach(survey: string, mark: string, name: string): Promise<Survey>;
   detach(survey: string, mark: string, name: string): Promise<Survey>;
   info(): Promise<Info>;
+  /** Wakes a resting lidar without a recording */
+  wake(): Promise<CommandResult>;
   /** anyway: also when it is not certain that everything is saved */
   powerOff(anyway: boolean): Promise<CommandResult>;
   /** Asks Android again for the scanner's WiFi. */

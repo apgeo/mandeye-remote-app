@@ -166,6 +166,7 @@ if [ -n "$replace" ]; then
     mv "/opt/mandeye/$f.new" "/opt/mandeye/$f"
   done
   sha256sum /opt/mandeye/control_program /opt/mandeye/liblivox2_lib.so > "$state/ours"
+  [ -f /etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf ] || /bin/sh "$here/files/mandeye-remote" rest 5 > /dev/null  # what the owner of the scanner set stays
 fi
 
 # --- access point -----------------------------------------------------------------------------------------------------

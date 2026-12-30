@@ -22,11 +22,18 @@ install)
   [ -z "$(find /opt/mandeye-gateway ! -perm -o=r | head -3)" ] || fail "the services cannot read their files"
   grep -q '^mandeye://connect?url=http://10.55.0.1:8080&token=[0-9a-f]\{32\}&ssid=mandeye-....&password=[0-9a-f]\{16\}' /tmp/install || fail "no code printed"
   grep -q '█' /tmp/install || fail "no QR picture"
+  dropin=/etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
+  if [ "$VERSION_CODENAME" = bookworm ]; then
+    grep -q '=300$' $dropin || fail "the lidar does not rest"
+    ! mandeye-remote rest 1h 2>/dev/null || fail "accepted a wrong time"
+    mandeye-remote rest off >/dev/null
+  else [ ! -e $dropin ] || fail "a setting for a controller that does not know it"; fi
   chmod -R go-rwx /opt/mandeye-gateway
   sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install2 2>&1 || fail "second installation"
   [ -z "$(find /opt/mandeye-gateway ! -perm -o=r | head -3)" ] || fail "second installation did not repair the rights"
   [ "$(grep ^mandeye: /tmp/install)" = "$(grep ^mandeye: /tmp/install2)" ] || fail "second installation changed the code"
   if [ "$VERSION_CODENAME" = bookworm ]; then
+    grep -q '=0$' $dropin || fail "second installation changed the setting of the owner"
     ! cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller not replaced"
     ! ldd /opt/mandeye/control_program | grep 'not found' || fail "controller misses libraries"
   else cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller replaced by one that cannot start"; fi

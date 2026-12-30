@@ -9,6 +9,10 @@ MESSAGES = {
     "lidar_lost": ("critical", "The lidar sends no data."),
     "lidar_not_found": ("critical", "The lidar is not found. Does it turn? Check its power supply and plug."),
     "lidar_no_power": ("critical", "The lidar has no power. The battery is probably almost empty: charge or change it. If it is full, check the lidar's plug."),
+    "lidar_dirty": ("warning", "The lidar reports that its window is dirty or covered."),
+    "lidar_hot": ("warning", "The lidar reports that it is too hot."),
+    "lidar_voltage": ("critical", "The lidar reports a wrong supply voltage. The battery is probably almost empty: charge or change it."),
+    "lidar_fault": ("warning", "The lidar reports a fault."),
     "imu_lost": ("critical", "The lidar sends no motion data."),
     "storage_missing": ("critical", "The disk is missing or cannot be written."),
     "storage_low": ("warning", "Less than {storage_low_min:.0f} minutes of recording left."),
@@ -26,6 +30,41 @@ MESSAGES = {
 RATE_WINDOW_S = 5.0
 LINK_WINDOW_S = 120.0
 MB = 1024 * 1024
+# What Livox lidars report themselves ("HMS codes"). Every other one of the level warning or worse is a "lidar_fault".
+DIRTY = 0x0104
+FAULTS = {0x0102: "lidar_hot", 0x0103: "lidar_hot", 0x0111: "lidar_hot", 0x0112: "lidar_hot", 0x0114: "lidar_hot", 0x0115: "lidar_hot", 0x0116: "lidar_voltage"}
+WARNING, ERROR = 2, 3
+FAULT_HOLD_S = 10.0
+
+
+def _of_no_concern(fault):
+    """The scan module warms up; and the network and the clock (04xx), which are not faults of the lidar"""
+    return fault == 0x0201 or fault >> 8 == 0x04
+
+
+class Rest:
+    """Whether the lidar rests, or was woken and does not send data yet. Without a recording that is no fault, and a recording begins only after it."""
+
+    def __init__(self, limits):
+        self.limits = limits
+        self._rested = False
+        self._woken_at = None
+        self._known = False  # whether anything was seen before
+
+    def look(self, s, now):
+        """Completes the sample: lidar_rest, and the state "waking" """
+        if s.resting:
+            self._rested, self._woken_at = True, None
+        elif s.resting is False and (self._rested or not self._known and s.state == "idle" and s.data_flowing is False):  # or woken before this service began
+            self._rested, self._woken_at = False, now
+        elif s.state in ("offline", "starting"):
+            self._rested, self._woken_at = False, None
+        self._known = self._known or s.state != "offline"
+        if self._woken_at is not None and (now - self._woken_at >= self.limits.lidar_wake_s or s.data_flowing and not s.begins):
+            self._woken_at = None
+        s.lidar_rest = "waking" if self._woken_at is not None else "resting" if s.resting else None
+        if s.begins and s.resting is not None and (s.lidar_rest or s.data_flowing is False):
+            s.state = s.lidar_rest = "waking"
 
 
 class _Lidar:
@@ -52,12 +91,54 @@ class _Lidar:
         return round((last - first) / (t1 - t0), 1)
 
 
+class _Faults:
+    """What one lidar reports, made steady: its reports come and go within a second, and only one per second is seen."""
+
+    def __init__(self):
+        self.dirty_seen = deque()  # (time, whether)
+        self.dirty = False
+        self.recent = {}  # id -> [times seen in a row, last seen, level]
+
+    def add(self, now, faults, resting, limits):
+        """faults: None when the lidar was asked and did not answer"""
+        if resting:  # it does not look through its window then
+            self.dirty_seen.clear()
+        elif faults is None:
+            if self.dirty_seen and now - self.dirty_seen[-1][0] > limits.lidar_dirty_window_s:
+                self.dirty = False
+        else:
+            self.dirty_seen.append((now, any(f == DIRTY and level >= WARNING for f, level in faults)))
+            while now - self.dirty_seen[0][0] > limits.lidar_dirty_window_s:
+                self.dirty_seen.popleft()
+            share = sum(yes for _, yes in self.dirty_seen) / len(self.dirty_seen)
+            if now - self.dirty_seen[0][0] >= limits.lidar_dirty_window_s / 2:
+                self.dirty = share >= limits.lidar_dirty_share * (0.75 if self.dirty else 1)
+        for fault, level in faults or []:
+            if fault != DIRTY and level >= WARNING and not _of_no_concern(fault):
+                times, seen, _ = self.recent.get(fault, (0, now - 1, level))
+                new = now - seen >= 0.9  # a command makes this service look more often than the lidar is asked
+                self.recent[fault] = (times + new, now if new else seen, level)
+        self.recent = {f: seen for f, seen in self.recent.items() if now - seen[1] < FAULT_HOLD_S}
+
+    def alerts(self):
+        """@return {code: (severity, ids)}"""
+        found = {"lidar_dirty": (None, [])} if self.dirty else {}
+        for fault, (times, _, level) in sorted(self.recent.items()):
+            if times >= 2:
+                code = FAULTS.get(fault, "lidar_fault")
+                before, ids = found.get(code, (None, []))
+                found[code] = ("critical" if level >= ERROR else before, ids + [f"{fault:04X}"])
+        return found
+
+
 class Monitor:
     def __init__(self, limits):
         self.limits = limits
         self.alerts = {}  # (code, lidar) -> raised at
         self._notices = {}  # code -> (severity, until)
         self._lidars = {}
+        self._faults = {}
+        self._details = {}  # (code, lidar) -> more about the alert
         self._previous = None  # last state that was not offline
         self._busy_since = None
         self._offline_since = None
@@ -89,6 +170,7 @@ class Monitor:
             if s.limited:
                 active["limited_status", None] = None
             self._check_lidars(s, now, active)
+            self._check_faults(s, now, active)
         self._check_lidar_power(s, now, active)
         self._check_files(s, now, active)
         self._check_storage(s, active)
@@ -107,7 +189,7 @@ class Monitor:
             else:
                 active[code, None] = severity
         cleared = [self._describe(key, now) for key in self.alerts if key not in active]
-        raised_keys = [key for key in active if key not in self.alerts]
+        raised_keys = [key for key, severity in active.items() if key not in self.alerts or severity == "critical" and self._severity(key) != "critical"]
         self.alerts = {key: self.alerts.get(key, (now, None))[0:1] + (severity,) for key, severity in active.items()}
         return [self._describe(key, now) for key in raised_keys], cleared
 
@@ -127,7 +209,7 @@ class Monitor:
             self._notice("controller_restarted", now, "critical" if busy else "warning")
         elif self._previous in ("recording",) + STILL and s.state in ("lidar_error", "storage_error"):
             self._notice("stopped_unexpectedly", now)
-        if is_busy(s.state) and (self._busy_since is None):
+        if is_busy(s.state) and s.state != "waking" and self._busy_since is None:
             self._busy_since = now
             self._last_file_at = now
             self._file_in_recording = False
@@ -161,7 +243,7 @@ class Monitor:
         while self._link_losses and now - self._link_losses[0] > LINK_WINDOW_S:
             self._link_losses.popleft()
         silent = [key for key in active if key[0] in ("lidar_lost", "lidar_not_found", "imu_lost")]
-        waiting = s.state in ("starting", "offline")
+        waiting = s.state in ("starting", "offline") or s.lidar_rest is not None and self._linked  # its silence tells nothing
         off = self._no_link_since is not None and (now - self._no_link_since >= self.limits.lidar_link_s if waiting else bool(silent))
         again_and_again = len(self._link_losses) >= self.limits.lidar_link_losses and (waiting or bool(silent))
         if off or again_and_again:  # a lidar that works elsewhere than at this port does not count
@@ -169,8 +251,18 @@ class Monitor:
                 del active[key]
             active["lidar_no_power", None] = None
 
+    def _check_faults(self, s, now, active):
+        self._faults = {lidar.serial: self._faults.get(lidar.serial, _Faults()) for lidar in s.lidars}
+        self._details = {}
+        for serial, faults in self._faults.items():
+            faults.add(now, next(x.faults for x in s.lidars if x.serial == serial), s.lidar_rest is not None, self.limits)
+            for code, (severity, ids) in faults.alerts().items():
+                key = code, serial if len(s.lidars) > 1 else None
+                active[key] = severity
+                self._details[key] = ", ".join(ids) or None
+
     def _check_lidars(self, s, now, active):
-        if s.state == "starting":
+        if s.state == "starting" or s.lidar_rest:
             self._lidars.clear()
             return
         if s.state == "lidar_error":
@@ -208,7 +300,7 @@ class Monitor:
             if now - self._last_file_at >= self.limits.no_new_file_s:
                 active["no_new_file", None] = None
         if is_busy(s.state):
-            slow = (s.save_seconds or 0) >= self.limits.save_slow_s and self._last_file_at > self._busy_since
+            slow = self._busy_since is not None and (s.save_seconds or 0) >= self.limits.save_slow_s and self._last_file_at > self._busy_since
             waiting = s.state == "recording" and s.buffer_points and self._usual_points and \
                 s.buffer_points > self.limits.buffer_factor * self._usual_points
             if slow or waiting:
@@ -229,12 +321,15 @@ class Monitor:
         elif left is not None and left < self.limits.storage_low_min:
             active["storage_low", None] = None
 
+    def _severity(self, key):
+        return self.alerts[key][1] or MESSAGES[key[0]][0]
+
     def _describe(self, key, now):
         code, lidar = key
         raised, severity = self.alerts.get(key, (now, None))
         default, text = MESSAGES[code]
         return {"code": code, "severity": severity or default, "message": text.format(**vars(self.limits)),
-                "since_s": round(now - raised, 1), "lidar": lidar}
+                "since_s": round(now - raised, 1), "lidar": lidar, "detail": self._details.get(key)}
 
     def alert_list(self, now):
         found = [self._describe(key, now) for key in self.alerts]
@@ -257,7 +352,7 @@ class Monitor:
                 "points_ok": None if not track or lidar.points is None else now - track.points_at < silent,
                 "imu_ok": None if not track or lidar.imu is None else now - track.imu_at < silent,
                 "point_packets_per_s": track.rate(0) if track else None,
-                "imu_packets_per_s": track.rate(1) if track else None})
+                "imu_packets_per_s": track.rate(1) if track else None, "temp_c": lidar.temp_c})
         return out
 
     def last_file_age(self, now):

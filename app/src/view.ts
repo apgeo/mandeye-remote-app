@@ -19,6 +19,7 @@ export type Tone = 'good' | 'active' | 'warning' | 'bad' | 'quiet';
 const STATE: Record<State, { title: string; tone: Tone; hint?: string }> = {
   starting: { title: 'Starting', tone: 'quiet', hint: 'The scanner is waiting for the lidar.' },
   idle: { title: 'Ready', tone: 'good' },
+  waking: { title: 'Waking the lidar', tone: 'active', hint: 'The recording begins by itself in about 10 seconds. Please wait.' },
   recording: { title: 'Recording', tone: 'active' },
   saving: { title: 'Saving', tone: 'active', hint: 'Do not switch off yet.' },
   still_countdown: { title: 'Hold still', tone: 'active', hint: 'The still scan is about to begin.' },
@@ -43,6 +44,10 @@ export const ALERT_TEXT: Record<Alert['code'], { text: string; advice: string }>
   lidar_lost: { text: 'Lidar silent', advice: 'Check the lidar cable.' },
   lidar_no_power: { text: 'Lidar without power', advice: 'The battery is probably almost empty: charge or change it. If it is full, check the plug of the lidar.' },
   lidar_not_found: { text: 'Lidar not found', advice: 'Does it turn? Check the power supply first, then the plug of the lidar.' },
+  lidar_dirty: { text: 'Lidar window dirty', advice: 'Clean it with a soft cloth. The lidar also says so when something is right in front of it.' },
+  lidar_hot: { text: 'Lidar hot', advice: 'Let it cool down. It may switch itself off.' },
+  lidar_voltage: { text: 'Lidar: wrong voltage', advice: 'The battery is probably almost empty: charge or change it.' },
+  lidar_fault: { text: 'Lidar reports a fault', advice: 'Restart the scanner. If it comes back, note the number.' },
   imu_lost: { text: 'No motion data', advice: 'The recording cannot be used without it. Restart the scanner.' },
   storage_missing: { text: 'USB stick missing', advice: 'It is missing or cannot be written.' },
   storage_low: { text: 'Disk almost full', advice: 'Less than 15 minutes left.' },
@@ -60,13 +65,22 @@ export const ALERT_TEXT: Record<Alert['code'], { text: string; advice: string }>
 
 export type View = { title: string; tone: Tone; hint: string | null; can: Record<Command, boolean>; stale: boolean };
 
-const BUSY: State[] = ['recording', 'saving', 'still_countdown', 'still_recording'];
+/** Nothing may be switched off or copied in these. */
+export const BUSY: State[] = ['waking', 'recording', 'saving', 'still_countdown', 'still_recording'];
 
 const has = (status: Status, ...codes: Alert['code'][]) => status.alerts.some((a) => codes.includes(a.code));
 
 /** The lidar goes off with a weak battery before the computer does. Without the voltage it could also be its plug. */
 const powerTitle = (status: Status) =>
-  has(status, 'under_voltage') && has(status, 'lidar_no_power', 'lidar_lost', 'lidar_not_found') ? 'Battery too low' : has(status, 'lidar_no_power') ? 'Lidar without power' : null;
+  has(status, 'lidar_voltage') || (has(status, 'under_voltage') && has(status, 'lidar_no_power', 'lidar_lost', 'lidar_not_found')) ? 'Battery too low' : has(status, 'lidar_no_power') ? 'Lidar without power' : null;
+
+const REST = { resting: 'The lidar rests. A start wakes it, which takes about 10 seconds.', waking: 'The lidar is waking up.' };
+
+/** With the numbers of the faults, or the lidar if there are several */
+export function alertTitle(a: Alert): string {
+  const more = [a.detail, a.lidar].filter(Boolean).join(', ');
+  return (ALERT_TEXT[a.code]?.text ?? a.message) + (more ? ` (${more})` : '');
+}
 
 export function mainView(link: LinkState, status: Status | null, browser = false): View {
   const none = { start: false, stop: false, still: false };
@@ -75,7 +89,7 @@ export function mainView(link: LinkState, status: Status | null, browser = false
     const tone = status.health === 'critical' ? 'bad' : status.health === 'warning' ? 'warning' : s.tone;
     const idle = status.state === 'idle';
     const power = BUSY.includes(status.state) ? null : powerTitle(status);
-    return { title: power ?? s.title, tone, hint: power ? 'Charge or change the battery.' : s.hint ?? null, can: { start: idle, still: idle, stop: status.state === 'recording' }, stale: false };
+    return { title: power ?? s.title, tone, hint: power ? 'Charge or change the battery.' : s.hint ?? (idle && status.lidar_rest ? REST[status.lidar_rest] : null), can: { start: idle, still: idle, stop: status.state === 'recording' }, stale: false };
   }
   if (link === 'lost' || (link !== 'off' && status)) {
     const busy = !!status && BUSY.includes(status.state);
@@ -140,7 +154,8 @@ export type LiveInfo = {
   loading?: number; // share of the map so far that has arrived; absent when it is complete
 };
 
-export function liveHint(info: LiveInfo, online: boolean): string {
+export function liveHint(info: LiveInfo, online: boolean, rest: Status['lidar_rest'] = null): string {
+  if (online && rest && info.state !== 'live') return rest === 'waking' ? 'The lidar is waking up. This takes about 10 seconds.' : 'The lidar rests.';
   if (info.state === 'live') return `Live, ${info.pictures} pictures per second${info.missed ? ', with gaps' : ''}`;
   if (info.state === 'silent') return 'The lidar sends no points.';
   if (info.state === 'unavailable' && online) return 'This scanner does not offer the live view.';
@@ -148,8 +163,9 @@ export function liveHint(info: LiveInfo, online: boolean): string {
 }
 
 /** The map is only a preview, so the text must not promise more. */
-export function mapHint(info: LiveInfo, online: boolean): { text: string; tone: Tone } {
+export function mapHint(info: LiveInfo, online: boolean, rest: Status['lidar_rest'] = null): { text: string; tone: Tone } {
   if (info.state === 'failed') return { text: 'This phone has stopped calculating the map. The recording is not affected. "New map" begins again.', tone: 'bad' };
+  if (online && rest && (info.state !== 'live' || info.tracking === 0)) return { text: liveHint({ ...info, state: 'silent' }, online, rest), tone: 'quiet' };
   if (info.state !== 'live') {
     const text = info.state === 'silent' ? 'No data from the scanner.' : info.state === 'unavailable' && online ? 'This scanner does not offer the map.' : 'Connecting';
     return { text, tone: 'quiet' };

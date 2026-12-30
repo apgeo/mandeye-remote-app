@@ -9,7 +9,7 @@ export MANDEYE_GPIO_SIM=1 MANDEYE_DISABLE_BUZZER=1 MANDEYE_REPO=/data
 if [ "${LIDAR:-livox}" = butter ]; then
   export MANDEYE_LIDAR_SDK=BUTTER_LIDAR
 else
-  export MANDEYE_LIDAR_SDK=LIVOX_SDK2 MANDEYE_LIVOX_LISTEN_IP=127.0.0.1
+  export MANDEYE_LIDAR_SDK=LIVOX_SDK2 MANDEYE_LIVOX_LISTEN_IP=127.0.0.1 MANDEYE_LIDAR_REST_AFTER_S="${REST_AFTER_S:-0}"
   i=0
   while [ $i -lt "${LIDARS:-1}" ]; do
     python3 -I /sim/livox_sim.py --points-per-second "${POINTS_PER_SECOND:-100000}" --device-type "${DEVICE_TYPE:-41}" --index $i ${REPLAY:+--replay /replay} &
@@ -26,6 +26,8 @@ throttled_file = "/tmp/fault-throttled"
 temperature_file = "/tmp/fault-temp"
 lidar_link_file = "/tmp/fault-link"
 power_off_file = "/tmp/power/power-off"
+[limits]
+lidar_dirty_window_s = ${DIRTY_WINDOW_S:-120.0}
 [copies]
 most_mb_per_s = ${COPY_MB_PER_S:-0.0}
 EOF

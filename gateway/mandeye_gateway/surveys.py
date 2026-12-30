@@ -119,8 +119,8 @@ class Tracker:
         store.load()
         self._close_left_over = True
 
-    def expect(self, details, phone_time, now):
-        self.expected = (details, phone_time, now + 15)
+    def expect(self, details, phone_time, now, seconds=15):
+        self.expected = (details, phone_time, now + seconds)
 
     def forget(self):
         self.expected = None
@@ -254,6 +254,9 @@ class Tracker:
             for problem in survey["problems"]:
                 if problem["lasted_s"] is None and (problem["code"], problem["lidar"]) not in present:
                     problem["lasted_s"] = round(max(0.0, at - problem["at_s"]), 1)
+                    changed = True
+                elif problem["lasted_s"] is None and problem["severity"] != "critical" and present[problem["code"], problem["lidar"]]["severity"] == "critical":
+                    problem["severity"] = "critical"  # it got worse
                     changed = True
         known = {(p["code"], p["lidar"]) for p in survey["problems"] if p["lasted_s"] is None}
         for key, a in present.items():

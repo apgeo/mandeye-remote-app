@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 
 from . import API_VERSION, __version__, media, system
-from .health import Monitor
+from .health import Monitor, Rest
 from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
 from .surveys import Store, Tracker, inside
@@ -23,7 +23,7 @@ REJECTED = {
     "offline": ("offline", "The recording program does not answer."),
 }
 # states that prove that a command was carried out; short ones may be missed, so the following ones count too
-PROOF = {"start": ("recording",), "stop": ("saving", "idle"), "still": STILL + ("saving",)}
+PROOF = {"start": ("waking", "recording"), "stop": ("saving", "idle"), "still": ("waking",) + STILL + ("saving",)}
 
 
 class Service:
@@ -31,6 +31,7 @@ class Service:
         self.config = config
         self.controller = controller
         self.monitor = Monitor(config.limits)
+        self.rest = Rest(config.limits)
         self.tracker = None
         self.sample = Sample()
         self.listeners = set()
@@ -90,12 +91,13 @@ class Service:
         sample.cpu_temp_c = system.temperature(self.config.temperature_file)
         sample.lidar_link = system.link(self.config.lidar_link_file)
         now = time.monotonic()
+        self.rest.look(sample, now)
         disk = await self._on_disk(self._look_at_disk, sample, now)
         if disk is not None:
             self._disk = disk
         sample.writable, sample.free_bytes, sample.total_bytes = self._disk
         self._count_files(sample)
-        was = self.sample.state
+        was = self.sample.state, self.sample.lidar_rest
         self.sample = sample
         raised, cleared = self.monitor.update(sample, now)
         self._alerts = self.monitor.alert_list(now)
@@ -106,7 +108,7 @@ class Service:
         for alert in cleared:
             log.info("cleared %s", alert["code"])
             self._send("cleared", alert)
-        if raised or cleared or was != sample.state or now - self._sent[1] >= 1.9:
+        if raised or cleared or was != (sample.state, sample.lidar_rest) or now - self._sent[1] >= 1.9:
             self._sent = (None, now)
             self._send("status", self.status())
 
@@ -144,8 +146,8 @@ class Service:
         return {"api": API_VERSION, "gateway_version": __version__, "name": self.config.scanner_name, "demo": False,
                 "controller": {"version": c.get("version"), "hash": c.get("hash"), "hardware": c.get("hardware"),
                                "lidar_sdk": None},
-                "features": self.controller.features,
-                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("way", True)) if yes]}
+                "features": self.controller.features, "lidar_rest_after_s": c.get("lidar_rest_after_s"),
+                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True)) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -156,7 +158,7 @@ class Service:
             "state": s.state, "health": self.monitor.health(s, now), "alerts": alerts, "recording": self._recording(now),
             "storage": {"writable": s.writable, "free_bytes": s.free_bytes, "total_bytes": s.total_bytes,
                         "minutes_left": self.monitor.minutes_left(s)},
-            "lidars": self.monitor.lidar_list(s, now),
+            "lidars": self.monitor.lidar_list(s, now), "lidar_rest": s.lidar_rest,
             "system": {"cpu_temp_c": s.cpu_temp_c, "mem_available_mb": s.mem_available_mb, "mem_total_mb": s.mem_total_mb,
                        "under_voltage": s.under_voltage, "throttled": s.throttled,
                        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")},
@@ -186,12 +188,14 @@ class Service:
                 return self._result("switching_off", "The scanner is being switched off.")
             if state in REJECTED:
                 return self._result(*REJECTED[state])
+            if name == "stop" and state == "waking":
+                return self._result("not_recording", "The lidar is just waking up. Stop works as soon as the recording has begun.")
             if name == "stop" and state != "recording":
                 return self._result("not_recording", "No continuous recording is running.")
             if name != "stop" and state != "idle":
                 return self._result("not_idle", "A recording is already running.")
             if name != "stop":
-                self.tracker.expect(details or {}, phone_time, time.monotonic())
+                self.tracker.expect(details or {}, phone_time, time.monotonic(), 15 + self.config.limits.lidar_wake_s)
             try:
                 accepted = await self.controller.command(name)
                 deadline = time.monotonic() + 5
@@ -207,7 +211,35 @@ class Service:
             except Exception as e:  # any failure here means: not known to be carried out
                 log.warning("command %s failed: %r", name, e)
             self.tracker.forget()
-            await self.tick()
+            try:
+                await self.tick()
+            except Exception:  # the answer matters more
+                log.exception("tick failed")
+            return self._result("no_reaction", "The scanner did not react to the command.")
+
+    def _can_wake(self):
+        return "lidar-rest" in self.controller.features
+
+    async def wake(self):
+        """Wakes a resting lidar without a recording, for example to look at its view. It rests again after the usual time."""
+        async with self._command_lock:
+            state = self.sample.state
+            if not self._can_wake():
+                return self._result("not_possible", "This scanner does not let its lidar rest.")
+            if state in REJECTED:
+                return self._result(*REJECTED[state])
+            if state != "idle":  # it is awake
+                return self._result()
+            try:
+                if await self.controller.command("wake"):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        await self.tick()
+                        if self.sample.lidar_rest != "resting":
+                            return self._result()
+                        await asyncio.sleep(0.2)
+            except Exception as e:
+                log.warning("waking the lidar failed: %r", e)
             return self._result("no_reaction", "The scanner did not react to the command.")
 
     def _can_power_off(self):

@@ -561,7 +561,8 @@ def locked(s):
 
 
 ALERTS = {"silent": ("Lidar silent", "No motion data"), "no_imu": ("No motion data",), "no_power": ("Lidar without power",), "full_disk": ("Saving failed",), "slow_disk": ("USB stick too slow",),
-          "under_voltage": ("Low voltage",), "throttled": ("Scanner slowed down",), "hot": ("Scanner hot",), "hang": ("Recording program silent",)}
+          "under_voltage": ("Low voltage",), "throttled": ("Scanner slowed down",), "hot": ("Scanner hot",), "hang": ("Recording program silent",),
+          "dirty": ("Lidar window dirty",), "lidar_hot": ("Lidar hot (0114)",), "lidar_voltage": ("Lidar: wrong voltage (0116)",), "lidar_damaged": ("Lidar reports a fault (0118)",)}
 
 
 def alerts(s):
@@ -583,6 +584,34 @@ def alerts(s):
     s.fault("crash")
     times["crash"] = wait("Scanner restarted itself", 30)
     return str(times)
+
+
+def rest(s):
+    """The lidar rests without a recording; a start wakes it, and so does the button of the view"""
+    wait("The lidar rests. A start wakes it, which takes about 10 seconds.", 30)
+    wait("All checks fine", 5)
+    shot("resting")
+    tap("View")
+    tap("Wake the lidar")
+    wait("The lidar is waking up. This takes about 10 seconds.", 5)
+    shot("view-waking")
+    wait("Live,", 20)
+    tap("Scanner")
+    wait("The lidar rests.", 40)
+    tap("name")
+    adb("shell", "input", "text", "Rested")
+    adb("shell", "input", "keyevent", "111")
+    tap("Start")
+    woken = wait("Waking the lidar", 5)
+    shot("waking")
+    notice("Waking the lidar", 5)
+    begun = wait("Stop", 15)
+    wait("Rested", 5)
+    time.sleep(8)
+    assert not s.codes() and s.status()["recording"]["elapsed_s"] < 14, s.status()
+    tap("Stop")
+    wait("Ready", 15)
+    return f"waking shown after {woken} s, recording {begun} s later"
 
 
 def other_tabs(s):
@@ -842,7 +871,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, other_tabs, refused, scanner_wifi, lost_wifi, switch_off, two_scanners, copy_files)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, switch_off, two_scanners, copy_files)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -854,6 +883,10 @@ if __name__ == "__main__":
         port, start, more = two_ports(), time.time(), {}
         if name in ("follow", "stopped", "measuring", "survey_steps", "pictures"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
+        if name == "rest":
+            more = {"LIVE_PORT": port + 1, "REST_AFTER_S": 12}
+        if name == "alerts":
+            more = {"DIRTY_WINDOW_S": 20.0}
         if name == "laps":  # make_replay.py ring
             more = {"LIVE_PORT": port + 1, "REPLAY": str(pathlib.Path(os.environ["REPLAY"]).with_name("ring.replay"))}
         if name == "copy_files":

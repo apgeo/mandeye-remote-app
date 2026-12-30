@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseCode } from './connect.ts';
 import { DemoScanner } from './demo.ts';
-import { ALERT_TEXT, type Alert, criticalLine, duration, liveHint, type LiveInfo, type LinkState, mainView, mapHint, minutes, size, type State, type Status } from './view.ts';
+import { ALERT_TEXT, type Alert, alertTitle, criticalLine, duration, liveHint, type LiveInfo, type LinkState, mainView, mapHint, minutes, size, type State, type Status } from './view.ts';
 
-const states: State[] = ['starting', 'idle', 'recording', 'saving', 'still_countdown', 'still_recording', 'lidar_error', 'storage_error', 'offline'];
+const states: State[] = ['starting', 'idle', 'waking', 'recording', 'saving', 'still_countdown', 'still_recording', 'lidar_error', 'storage_error', 'offline'];
 const base = new DemoScanner().status();
 const status = (state: State, more: Partial<Status> = {}): Status => ({ ...base, state, ...more });
 
@@ -64,7 +64,7 @@ test('a lost link is never shown as stopped and offers no buttons', () => {
     assert.equal(v.title, 'Link lost');
     assert.ok(v.stale && !v.can.start && !v.can.stop && !v.can.still);
     assert.doesNotMatch(v.hint!, /stopp|ended/i);
-    assert.equal(/continues/.test(v.hint!), ['recording', 'saving', 'still_countdown', 'still_recording'].includes(state), state);
+    assert.equal(/continues/.test(v.hint!), ['waking', 'recording', 'saving', 'still_countdown', 'still_recording'].includes(state), state);
   }
 });
 
@@ -143,4 +143,27 @@ test('the map says clearly when it cannot be trusted', () => {
   assert.equal(mapHint(info({ state: 'failed' }), true).tone, 'bad');
   assert.match(liveHint(info({ state: 'unavailable' }), true), /does not offer/);
   assert.match(liveHint(info({ missed: 3, pictures: 19 }), true), /19 .* gaps/);
+});
+
+test('a resting lidar is told, not alarming', () => {
+  const info = (more: Partial<LiveInfo>): LiveInfo => ({ state: 'live', pictures: 0, points: 0, missed: 0, tracking: 1, breaks: 0, walked: 12.4, ...more });
+  const v = mainView('online', status('idle', { lidar_rest: 'resting' }));
+  assert.deepEqual([v.title, v.can.start], ['Ready', true]);
+  assert.match(v.hint!, /rests.*start wakes it/i);
+  assert.match(mainView('online', status('idle', { lidar_rest: 'waking' })).hint!, /waking up/);
+  const w = mainView('online', status('waking', { lidar_rest: 'waking' }));
+  assert.deepEqual([w.title, w.tone, w.can], ['Waking the lidar', 'active', { start: false, stop: false, still: false }]);
+  assert.match(mainView('lost', status('waking')).hint!, /continues/);
+  assert.match(liveHint(info({ state: 'silent' }), true, 'resting'), /rests/);
+  assert.match(liveHint(info({ state: 'live' }), true, 'waking'), /^Live/);
+  assert.match(mapHint(info({ state: 'live', tracking: 0 }), true, 'waking').text, /waking up/);
+  assert.match(mapHint(info({ state: 'connecting' }), false, 'resting').text, /Connecting/);
+});
+
+test('what the lidar reports itself', () => {
+  const alert = (code: Alert['code'], more: Partial<Alert> = {}): Alert => ({ code, severity: 'critical', message: 'x', since_s: 1, ...more });
+  assert.equal(alertTitle(alert('lidar_fault', { detail: '0118' })), 'Lidar reports a fault (0118)');
+  assert.equal(alertTitle(alert('lidar_dirty', { detail: null, lidar: 'L1' })), 'Lidar window dirty (L1)');
+  assert.equal(alertTitle(alert('from_the_future' as Alert['code'])), 'x');
+  assert.equal(mainView('online', status('idle', { alerts: [alert('lidar_voltage')] })).title, 'Battery too low');
 });

@@ -15,6 +15,7 @@ STATES = {
     "LIDAR_ERROR": "lidar_error",
     "USB_IO_ERROR": "storage_error",
 }
+WAKING = ("STARTING_SCAN", "STARTING_STOP_SCAN")  # the controller stays in these while it wakes a resting lidar, see health.Rest
 STILL = ("still_countdown", "still_recording")
 STILL_TOTAL_S = 35.0
 
@@ -25,4 +26,4 @@ def app_state(raw):
 
 
 def is_busy(state):
-    return state in ("recording", "saving") + STILL
+    return state in ("waking", "recording", "saving") + STILL

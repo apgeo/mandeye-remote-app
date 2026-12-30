@@ -20,6 +20,9 @@ class Limits:
     lidar_link_s: float = 20.0
     lidar_link_losses: int = 3
     lidar_start_s: float = 180.0
+    lidar_wake_s: float = 25.0
+    lidar_dirty_share: float = 0.4
+    lidar_dirty_window_s: float = 120.0
     notice_s: float = 300.0
     default_mb_per_s: float = 0.5
 

@@ -9,7 +9,7 @@ import { ProblemList, useProblems } from '../OdometryMessages.tsx';
 import type { Drawn } from '../live/measuring.ts';
 import { mapBegan } from '../odometryTypes.ts';
 import { Button, color, s, TONE } from '../ui.tsx';
-import { liveHint, type LiveInfo, mapHint, marksWithoutPlace } from '../view.ts';
+import { type CommandResult, liveHint, type LiveInfo, mapHint, marksWithoutPlace, rejection, type Status } from '../view.ts';
 import { Attachments } from './Attachments.tsx';
 import { DistancePanel, useDistances } from './Distances.tsx';
 import { placeAt } from '../way'; // without extension: way.web.ts takes its place in a browser
@@ -20,7 +20,7 @@ const NOTHING: LiveInfo = { state: 'connecting', pictures: 0, points: 0, missed:
 
 /** What the lidar sees now, or the map that grows while walking. */
 export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; kinds: string[]; recording: { page: string; at: () => number } | null; followed: boolean; mapSince: number; onNewMap: () => void;
-  onMark: (id: string, mark: ReturnType<typeof newMark>['mark']) => void }) {
+  onMark: (id: string, mark: ReturnType<typeof newMark>['mark']) => void; rest: Status['lidar_rest']; onWake?: () => Promise<CommandResult> }) {
   const [info, setInfo] = useState(NOTHING);
   const [source, setSource] = useState<'now' | 'map'>('now');
   const [from, setFrom] = useState<'behind' | 'top'>('behind');
@@ -42,7 +42,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   const places = useMoved([...marks, ...found]).map((place, i) => (i < marks.length ? place : [...place, 1]));
   const distances = useDistances(`${since} ${useLoop()?.changes ?? 0}`, info.map, source === 'map');
   if (!p.possible) return <View style={v.empty}><Text style={s.text}>The view of the lidar needs a real scanner.</Text></View>;
-  const hint = source === 'map' ? mapHint(info, p.online) : { text: liveHint(info, p.online), tone: 'quiet' as const };
+  const hint = source === 'map' ? mapHint(info, p.online, p.rest) : { text: liveHint(info, p.online, p.rest), tone: 'quiet' as const };
   const show = (next: 'now' | 'map') => { setInfo(NOTHING); setSource(next); setSaid(''); setMarked(null); };
   // The picture may be behind the way, and while a map is loading it shows where the scanner was at the beginning of that.
   const placeNow = () => {
@@ -56,6 +56,17 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
     setMarked({ id: made.id, kind });
     setMarking(false);
   };
+  const [asked, setAsked] = useState(false);
+  const wake = async () => {
+    setAsked(true);
+    try {
+      setSaid(rejection(await p.onWake!()) ?? '');
+    } catch {
+      setSaid('No answer from the scanner.');
+    } finally {
+      setAsked(false);
+    }
+  };
   const keep = async (data: string) => {
     setPictureNumber(0); // or a view that is made again would take another one
     setMarked(null);
@@ -64,6 +75,7 @@ export function LiveScreen(p: { possible: boolean; online: boolean; book: Book; 
   return (
     <View style={v.all}>
       <Text testID="live" accessibilityLiveRegion="polite" style={[s.text, v.hint, source === 'map' && { backgroundColor: TONE[hint.tone].back, color: TONE[hint.tone].text }]}>{hint.text}</Text>
+      {p.online && p.rest === 'resting' && p.onWake && <View style={v.buttons}><Button testID="wake" tone="active" label="Wake the lidar" disabled={asked} onPress={wake} /></View>}
       <View style={v.all}>
         <LiveView source={source} mapNumber={mapNumber} pointsPerSecond={40000} seconds={1} from={from} onInfo={setInfo}
           marks={places} pictureNumber={pictureNumber} onPicture={keep}

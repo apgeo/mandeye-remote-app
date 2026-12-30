@@ -19,7 +19,7 @@ class Api(unittest.TestCase):
 
     def test_every_state_and_alert_is_known_on_both_sides(self):
         schemas = SPEC["components"]["schemas"]
-        self.assertEqual(set(states.STATES.values()) | {"offline"}, set(schemas["State"]["enum"]))
+        self.assertEqual(set(states.STATES.values()) | {"offline", "waking"}, set(schemas["State"]["enum"]))
         self.assertEqual(set(health.MESSAGES), set(schemas["AlertCode"]["enum"]))
         shown = {e["value"]["state"] for n, e in SPEC["components"]["examples"].items() if n not in ("info", "surveys")}
         self.assertEqual(shown, set(schemas["State"]["enum"]))

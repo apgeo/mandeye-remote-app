@@ -186,6 +186,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/lidar/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Wake a resting lidar without a recording, for example to look at its view. It takes about 8 s; without a recording the lidar rests again after the usual time (since 1.5.0) */
+        post: operations["wakeLidar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/power/off": {
         parameters: {
             query?: never;
@@ -265,6 +282,7 @@ export interface components {
          *     |---|---|
          *     | starting | WAIT_FOR_RESOURCES |
          *     | idle | IDLE, STOPPED |
+         *     | waking | STARTING_SCAN and STARTING_STOP_SCAN, while the controller wakes a resting lidar for the recording (since 1.5.0) |
          *     | recording | STARTING_SCAN, SCANNING, STOPPING_STAGE_1, STOPPING_STAGE_2 |
          *     | saving | STOPPING, STOPING_STOP_SCAN |
          *     | still_countdown | STARTING_STOP_SCAN, STOP_SCAN_IN_INITIAL_PROGRESS |
@@ -274,9 +292,9 @@ export interface components {
          *     | offline | the controller does not answer |
          * @enum {string}
          */
-        State: "starting" | "idle" | "recording" | "saving" | "still_countdown" | "still_recording" | "lidar_error" | "storage_error" | "offline";
+        State: "starting" | "idle" | "waking" | "recording" | "saving" | "still_countdown" | "still_recording" | "lidar_error" | "storage_error" | "offline";
         /** @enum {string} */
-        AlertCode: "save_failed" | "no_new_file" | "lidar_lost" | "lidar_not_found" | "lidar_no_power" | "imu_lost" | "storage_missing" | "storage_low" | "storage_very_low" | "storage_slow" | "points_thinned" | "under_voltage" | "throttled" | "hot" | "stopped_unexpectedly" | "controller_restarted" | "controller_offline" | "limited_status";
+        AlertCode: "save_failed" | "no_new_file" | "lidar_lost" | "lidar_not_found" | "lidar_no_power" | "lidar_dirty" | "lidar_hot" | "lidar_voltage" | "lidar_fault" | "imu_lost" | "storage_missing" | "storage_low" | "storage_very_low" | "storage_slow" | "points_thinned" | "under_voltage" | "throttled" | "hot" | "stopped_unexpectedly" | "controller_restarted" | "controller_offline" | "limited_status";
         Alert: {
             code: components["schemas"]["AlertCode"];
             /** @enum {string} */
@@ -287,6 +305,8 @@ export interface components {
             since_s: number;
             /** @description Serial number when the alert concerns one lidar */
             lidar?: string | null;
+            /** @description More about it, for example the numbers of the faults that the lidar reports */
+            detail?: string | null;
         };
         Lidar: {
             serial: string;
@@ -295,6 +315,8 @@ export interface components {
             imu_ok?: boolean | null;
             point_packets_per_s?: number | null;
             imu_packets_per_s?: number | null;
+            /** @description Measured by the lidar itself */
+            temp_c?: number | null;
         };
         Recording: {
             /** @enum {string} */
@@ -339,6 +361,11 @@ export interface components {
             recording: null | components["schemas"]["Recording"];
             storage: components["schemas"]["Storage"];
             lidars: components["schemas"]["Lidar"][];
+            /**
+             * @description The lidar rests without a recording (no data, motor off), or it was woken and sends no data yet. A start wakes it, see the state waking
+             * @enum {string|null}
+             */
+            lidar_rest?: "resting" | "waking" | null;
             system: components["schemas"]["System"];
             /** @description Idle, the last save succeeded and the disk is flushed */
             safe_to_power_off: boolean;
@@ -359,9 +386,11 @@ export interface components {
                 lidar_sdk?: string | null;
             };
             /** @description Fixes found in the controller */
-            features: ("status-locking" | "save-errors" | "command-result" | "stop-holds")[];
+            features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "media" | "power-off" | "way")[];
+            can?: ("copy" | "media" | "power-off" | "wake" | "way")[];
+            /** @description So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that */
+            lidar_rest_after_s?: number | null;
         };
         CommandResult: {
             /** @enum {string} */
@@ -744,6 +773,19 @@ export interface operations {
             409: components["responses"]["Error"];
             416: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    wakeLidar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["CommandResult"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     powerOff: {

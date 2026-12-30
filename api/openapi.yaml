@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.4.0
+  version: 1.5.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -45,6 +45,8 @@ paths:
               examples:
                 starting: { $ref: '#/components/examples/starting' }
                 idle: { $ref: '#/components/examples/idle' }
+                resting: { $ref: '#/components/examples/resting' }
+                waking: { $ref: '#/components/examples/waking' }
                 recording: { $ref: '#/components/examples/recording' }
                 saving: { $ref: '#/components/examples/saving' }
                 still_countdown: { $ref: '#/components/examples/still_countdown' }
@@ -164,6 +166,13 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '416': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /v1/lidar/wake:
+    post:
+      operationId: wakeLidar
+      summary: Wake a resting lidar without a recording, for example to look at its view. It takes about 8 s; without a recording the lidar rests again after the usual time (since 1.5.0)
+      responses:
+        '200': { $ref: '#/components/responses/CommandResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /v1/power/off:
     post:
       operationId: powerOff
@@ -312,6 +321,7 @@ components:
         |---|---|
         | starting | WAIT_FOR_RESOURCES |
         | idle | IDLE, STOPPED |
+        | waking | STARTING_SCAN and STARTING_STOP_SCAN, while the controller wakes a resting lidar for the recording (since 1.5.0) |
         | recording | STARTING_SCAN, SCANNING, STOPPING_STAGE_1, STOPPING_STAGE_2 |
         | saving | STOPPING, STOPING_STOP_SCAN |
         | still_countdown | STARTING_STOP_SCAN, STOP_SCAN_IN_INITIAL_PROGRESS |
@@ -319,7 +329,7 @@ components:
         | lidar_error | LIDAR_ERROR |
         | storage_error | USB_IO_ERROR |
         | offline | the controller does not answer |
-      enum: [starting, idle, recording, saving, still_countdown, still_recording, lidar_error, storage_error, offline]
+      enum: [starting, idle, waking, recording, saving, still_countdown, still_recording, lidar_error, storage_error, offline]
     AlertCode:
       type: string
       enum:
@@ -328,6 +338,10 @@ components:
         - lidar_lost         # critical: a lidar sends no points
         - lidar_not_found    # critical: after the start no lidar for 3 minutes
         - lidar_no_power     # critical: no signal on the lidar's cable, or lost again and again: battery almost empty, or plug (since 1.4.0)
+        - lidar_dirty        # warning: the lidar reports a dirty or covered window (this and the next three since 1.5.0)
+        - lidar_hot          # warning or critical: the lidar reports that it is too hot
+        - lidar_voltage      # critical: the lidar reports a wrong supply voltage
+        - lidar_fault        # warning or critical: any other fault that the lidar reports, see detail
         - imu_lost           # critical: a lidar sends no motion data
         - storage_missing    # critical: the disk is not there or cannot be written
         - storage_low        # warning: less than 15 minutes left
@@ -350,6 +364,7 @@ components:
         message: { type: string, description: English text. The app translates by code and falls back to this }
         since_s: { type: number, description: Seconds since the alert was raised }
         lidar: { type: [string, 'null'], description: Serial number when the alert concerns one lidar }
+        detail: { type: [string, 'null'], description: 'More about it, for example the numbers of the faults that the lidar reports' }
     Lidar:
       type: object
       required: [serial]
@@ -360,6 +375,7 @@ components:
         imu_ok: { type: [boolean, 'null'] }
         point_packets_per_s: { type: [number, 'null'] }
         imu_packets_per_s: { type: [number, 'null'] }
+        temp_c: { type: [number, 'null'], description: Measured by the lidar itself }
     Recording:
       type: object
       required: [kind, elapsed_s, survey_id]
@@ -403,6 +419,10 @@ components:
           oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/Recording' }]
         storage: { $ref: '#/components/schemas/Storage' }
         lidars: { type: array, items: { $ref: '#/components/schemas/Lidar' } }
+        lidar_rest:
+          type: [string, 'null']
+          enum: [resting, waking, null]
+          description: The lidar rests without a recording (no data, motor off), or it was woken and sends no data yet. A start wakes it, see the state waking
         system: { $ref: '#/components/schemas/System' }
         safe_to_power_off:
           type: boolean
@@ -428,11 +448,12 @@ components:
         features:
           type: array
           description: Fixes found in the controller
-          items: { type: string, enum: [status-locking, save-errors, command-result, stop-holds] }
+          items: { type: string, enum: [status-locking, save-errors, command-result, stop-holds, fault-codes, lidar-rest] }
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, media, power-off, way] }
+          items: { type: string, enum: [copy, media, power-off, wake, way] }
+        lidar_rest_after_s: { type: [number, 'null'], description: 'So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that' }
     CommandResult:
       type: object
       required: [result, state, reason, message]
@@ -584,6 +605,30 @@ components:
           - { serial: SIM0001, model: Mid-360L, points_ok: true, imu_ok: true, point_packets_per_s: 1041, imu_packets_per_s: 200 }
         system: *system
         safe_to_power_off: true
+        limited: false
+    resting:
+      value:
+        state: idle
+        health: ok
+        alerts: []
+        recording: null
+        storage: *storage
+        lidars: [{ serial: SIM0001, model: Mid-360L, points_ok: null, imu_ok: null, point_packets_per_s: null, imu_packets_per_s: null, temp_c: 41.5 }]
+        lidar_rest: resting
+        system: *system
+        safe_to_power_off: true
+        limited: false
+    waking:
+      value:
+        state: waking
+        health: ok
+        alerts: []
+        recording: null
+        storage: *storage
+        lidars: *lidars
+        lidar_rest: waking
+        system: *system
+        safe_to_power_off: false
         limited: false
     recording:
       value:

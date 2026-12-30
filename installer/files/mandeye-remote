@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | rest MINUTES | rest off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
@@ -25,6 +25,16 @@ case ${1:-} in
       *) echo "usb2 on or usb2 off?" >&2; exit 2;;
     esac
     echo "This counts from the next start of the scanner.";;
+  rest)  # stop the lidar's motor after so many minutes without a recording. "lidar_rest_after_s" in mandeye_config.json on the stick comes before it
+    case ${2:-} in
+      off) seconds=0;;
+      ''|*[!0-9]*|0*|?????*) echo "rest 5 (minutes, 1 to 9999) or rest off?" >&2; exit 2;;
+      *) seconds=$(($2 * 60));;
+    esac
+    mkdir -p /etc/systemd/system/mandeye_controller.service.d
+    printf '[Service]\nEnvironment=MANDEYE_LIDAR_REST_AFTER_S=%s\n' "$seconds" > /etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
+    systemctl daemon-reload
+    echo "This counts from the next start of the scanner.";;
   uninstall)
     trap '' HUP PIPE  # go on when the terminal is gone, because it came over the WiFi that is switched off here
     if [ -f "$state/old/services" ] && [ ! -f "$state/kept" ]; then
@@ -49,7 +59,8 @@ case ${1:-} in
         if [ -f "$state/original/$f" ]; then cp -p "$state/original/$f" "/opt/mandeye/$f.new"; mv "/opt/mandeye/$f.new" "/opt/mandeye/$f"; restart=1; fi
       done
     fi
-    rm -f /etc/NetworkManager/conf.d/mandeye-remote.conf /etc/mandeye-gateway.toml
+    rm -f /etc/NetworkManager/conf.d/mandeye-remote.conf /etc/mandeye-gateway.toml /etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
+    rmdir /etc/systemd/system/mandeye_controller.service.d 2>/dev/null || true
     rm -f /etc/mandeye-remote/hostapd.conf /etc/mandeye-remote/dnsmasq.conf /etc/mandeye-remote/nftables.conf /etc/mandeye-remote/network.sh /etc/mandeye-remote/wifi-switch
     rmdir /etc/mandeye-remote 2>/dev/null || true
     rm -rf /opt/mandeye-gateway /var/lib/mandeye-remote

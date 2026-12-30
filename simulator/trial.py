@@ -238,6 +238,120 @@ def weak_battery(s):
     return f"raised after {t} s"
 
 
+def rests(s, limit=12):
+    return s.until("the lidar rests", lambda x: x["lidar_rest"] == "resting", limit)
+
+
+def no_alert_ever(s):
+    log = subprocess.run(["docker", "logs", s.name], capture_output=True, text=True)
+    assert " alert " not in log.stdout + log.stderr, log.stderr[-800:]
+
+
+def rest(s):
+    """The lidar rests without a recording. A start wakes it, and the recording begins with its data"""
+    assert s.call("GET", "/v1/info")["lidar_rest_after_s"] == 5
+    rests(s)
+    time.sleep(6)
+    assert s.codes() == set() and s.status()["safe_to_power_off"], s.status()
+    began = time.time()
+    assert s.command("start", name="After a rest")["state"] == "waking"
+    s.command("stop", "rejected")
+    assert s.status()["recording"] is None
+    s.state("recording", 14)
+    took = time.time() - began
+    assert 7 < took < 12, took
+    time.sleep(11)
+    r = s.status()["recording"]
+    assert r["survey_name"] == "After a rest" and r["files"] >= 2 and 10 < r["elapsed_s"] < 14 and r["points"] > 7e5, r
+    s.command("stop")
+    s.state("idle", 15)
+    rests(s)
+    no_alert_ever(s)
+    return f"woke in {took:.0f} s"
+
+
+def rest_still(s):
+    rests(s)
+    assert s.command("still")["state"] == "waking"
+    s.state("still_countdown", 14)
+    s.state("still_recording", 8)
+    s.state("idle", 45)
+    rests(s)
+    no_alert_ever(s)
+
+
+def rest_wake(s):
+    """Woken without a recording, it rests again later. A silent lidar does not count as a resting one"""
+    rests(s)
+    time.sleep(1)
+    assert s.call("POST", "/v1/lidar/wake")["result"] == "accepted"
+    s.until("waking", lambda x: x["lidar_rest"] == "waking" and x["state"] == "idle", 2)
+    s.until("awake", lambda x: x["lidar_rest"] is None and x["lidars"][0]["points_ok"], 12)
+    rests(s)
+    no_alert_ever(s)
+    s.call("POST", "/v1/lidar/wake")
+    s.until("awake", lambda x: x["lidar_rest"] is None and x["lidars"][0]["points_ok"], 14)
+    rests(s)
+    s.call("POST", "/v1/lidar/wake")
+    s.until("waking", lambda x: x["lidar_rest"] == "waking", 2)
+    assert s.command("start")["state"] == "waking"  # and not a recording without data
+    s.state("recording", 12)
+    time.sleep(6)
+    r = s.status()
+    assert r["recording"]["points"] > 3e5 and not r["alerts"], r
+    s.fault("silent")
+    s.alert("lidar_lost", 8)
+    s.command("stop")
+    s.state("idle", 15)
+    time.sleep(9)
+    assert s.status()["lidar_rest"] is None and "lidar_lost" in s.codes(), s.status()
+
+
+def no_wake(s):
+    """The recording begins anyway, and the alert tells"""
+    rests(s)
+    s.fault("no_wake")
+    began = time.time()
+    s.command("start")
+    s.state("recording", 25)
+    took = time.time() - began
+    assert 18 < took < 24 and s.codes() <= {"lidar_lost", "imu_lost"}, (took, s.codes())
+    s.alert("lidar_lost", 8)
+    s.fault("no_wake", "off")
+    s.alert("lidar_lost", 15, on=False)  # the recorder goes on trying
+    return f"recording after {took:.0f} s"
+
+
+def rest_no_power(s):
+    rests(s)
+    s.fault("no_link")
+    return f"raised after {s.alert('lidar_no_power', 30)} s"
+
+
+def reports(s):
+    """What the lidar reports itself. A clean window is reported as dirty now and then"""
+    s.record()
+    assert s.status()["lidars"][0]["temp_c"] == 41.5 and s.status()["lidar_rest"] is None
+    for fault, code, severity, detail in (("lidar_hot", "lidar_hot", "critical", "0114"), ("lidar_voltage", "lidar_voltage", "critical", "0116"), ("lidar_damaged", "lidar_fault", "critical", "0118")):
+        s.fault(fault)
+        s.alert(code, 8)
+        alert, = s.status()["alerts"]
+        assert (alert["code"], alert["severity"], alert["detail"]) == (code, severity, detail), alert
+        s.fault(fault, "off")
+        s.alert(code, 15, on=False)
+
+
+def dirty(s):
+    s.fault("dirty_little")
+    time.sleep(25)
+    assert s.codes() == set(), s.codes()
+    s.fault("dirty")
+    t = s.alert("lidar_dirty", 45)
+    s.fault("dirty_little")
+    s.alert("lidar_dirty", 45, on=False)
+    return f"dirty after {t} s"
+
+
 # name: (what to do, controller, settings, state to wait for)
 RPI5, CM5 = "mandeye-standard-rpi5", "mandeye-direct-cm5"
 TRIALS = {
@@ -255,6 +369,13 @@ TRIALS = {
     "power": (power, RPI5, {}, "idle"),
     "stop_holds": (stop_holds, CM5, {}, "recording"),
     "cm5_crash": (cm5_crash, CM5, {}, "recording"),
+    "rest": (rest, RPI5, {"REST_AFTER_S": 5}, "idle"),
+    "rest_still": (rest_still, RPI5, {"REST_AFTER_S": 5}, "idle"),
+    "rest_wake": (rest_wake, RPI5, {"REST_AFTER_S": 5}, "idle"),
+    "no_wake": (no_wake, RPI5, {"REST_AFTER_S": 5}, "idle"),
+    "rest_no_power": (rest_no_power, RPI5, {"REST_AFTER_S": 5}, "idle"),
+    "reports": (reports, RPI5, {}, "idle"),
+    "dirty": (dirty, RPI5, {"DIRTY_WINDOW_S": 20.0}, "idle"),
     "original": (original, "main-" + RPI5, {}, "idle"),
 }
 
