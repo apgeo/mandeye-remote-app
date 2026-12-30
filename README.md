@@ -1,7 +1,7 @@
-# mandeye-app
+# MANDEYE remote
 
 Phone control for the MANDEYE lidar scanner (`mandeye_controller`): start, stop, still scan, and an alert when a
-recording is at risk, and a live view of what the lidar sees, with a growing map as a preview. Works against a simulated scanner; not yet tried on a real one. See [docs/plan.md](docs/plan.md).
+recording is at risk, and a live view of what the lidar sees, with a growing map as a preview. Tried with a simulated scanner and with one real scanner (Compute Module 5, Livox Mid-360L).
 
 ```
 Android app ──WiFi──> gateway (on the scanner) ──localhost──> mandeye_controller ──> USB stick
@@ -71,3 +71,9 @@ with the code, so on a computer that others use, open it in a private window.
 
     cd app && npm ci && npx expo prebuild --platform android
     cd android && ./gradlew :scanner-link:testReleaseUnitTest assembleRelease -PreactNativeArchitectures=arm64-v8a    # x86_64 for the emulator
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Work of others: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Known limits of the protection: [SECURITY.md](SECURITY.md).
+
+This is an unofficial project. It is not made or endorsed by the authors of MANDEYE.
