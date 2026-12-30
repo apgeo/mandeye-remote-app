@@ -1,0 +1,16 @@
+[Unit]
+Description=MANDEYE: USB stick as USB 2, so that it does not disturb the WiFi beside it
+DefaultDependencies=no
+RequiresMountsFor=/usr/local/sbin
+# before anything looks for disks
+Before=systemd-udevd-kernel.socket systemd-udevd-control.socket systemd-udevd.service systemd-udev-trigger.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/mandeye-usb-wifi stick
+TimeoutStartSec=30
+
+[Install]
+WantedBy=sysinit.target

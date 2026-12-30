@@ -1,0 +1,48 @@
+#!/bin/sh
+# Keeps the scanner's WiFi visible. usage: mandeye-usb-wifi stick | adapter | status
+#   stick    at start: USB 3 disturbs WiFi at 2.4 GHz beside it, so a stick that runs as USB 3 is changed to USB 2,
+#            which is still far faster than a recording. If the stick does not come back that way, USB 3 is switched on again.
+#   adapter  the WiFi adapter was plugged in again: hostapd does not notice that and would stay silent
+sys=${SYS:-/sys/bus/usb/devices} mounts=${MOUNTS:-/proc/mounts} wait=${WAIT:-8}
+say() { echo "$*"; }
+
+# prints the USB devices that are disks and sit directly in the scanner. $1: 3 or 2, their USB mode
+disks() {
+  for d in "$sys"/[0-9]*-[0-9]*; do
+    case ${d##*/} in *:* | *.*) continue;; esac
+    [ -e "$d/speed" ] && cat "$d"/*:*/bInterfaceClass 2>/dev/null | grep -qx 08 || continue
+    speed=$(cat "$d/speed"); mode=2; [ "${speed%%.*}" -lt 5000 ] || mode=3
+    [ "$mode" != "$1" ] || echo "$d"
+  done
+}
+blocks() { find "$(readlink -f "$1")/" -type d -path '*/block/sd*' -prune 2>/dev/null | sed 's,.*/,,'; }
+count() { disks "$1" | wc -l; }
+until_more() { # $1: mode, $2: how many there were
+  i=0
+  while [ "$(count "$1")" -le "$2" ]; do i=$((i + 1)); [ $i -le $((wait * 5)) ] || return 1; sleep 0.2; done
+}
+
+case $1 in
+stick)
+  for d in $(disks 3); do
+    port=$(readlink -f "$d/port") used=
+    [ -w "$port/disable" ] || { say "${d##*/}: this port cannot be changed"; continue; }
+    for b in $(blocks "$d"); do ! grep -q "^/dev/$b" "$mounts" || used=$b; done
+    [ -z "$used" ] || { say "${d##*/}: in use, left as it is"; continue; }
+    before=$(count 2)
+    echo 1 > "$port/disable"
+    if until_more 2 "$before"; then say "${d##*/}: the stick now runs as USB 2"
+    else
+      echo 0 > "$port/disable"
+      if until_more 3 0; then say "${d##*/}: the stick did not come back as USB 2, it runs as USB 3 again"; else say "WARNING ${d##*/}: the stick does not come back"; fi
+    fi
+  done
+  exit 0;;
+adapter)
+  sleep 2
+  if systemctl is-active --quiet hostapd.service; then systemctl restart hostapd.service && say "WiFi adapter plugged in again: hostapd restarted"; fi;;
+status)
+  for m in 2 3; do for d in $(disks $m); do say "stick at ${d##*/}: USB $m"; done; done
+  journalctl -b -u mandeye-usb-stick -u mandeye-wifi-again --no-pager -o short-monotonic;;
+*) sed -n '2,5s/^# //p' "$0"; exit 2;;
+esac

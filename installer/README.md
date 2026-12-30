@@ -1,6 +1,6 @@
 # Installation on the scanner
 
-Everything the scanner needs, for installation without internet. **Not yet tried on a real scanner** (plan, Part D);
+Everything the scanner needs, for installation without internet. Tried on one real scanner so far (with `--keep-wifi`);
 make a backup of the scanner first.
 
 1. On a PC: `installer/bundle.sh CONTROLLER_BUILD_DIR` writes `dist/mandeye-remote-<version>/`. Copy that folder to a USB stick.
@@ -20,6 +20,7 @@ make a backup of the scanner first.
 | `... --ssh-on-wifi` | Allow SSH over the new access point. Useful when WiFi is the only way to reach the scanner |
 | `... --no-wifi` | No access point |
 | `sudo mandeye-remote poweroff off` | The app may no longer switch the scanner off; `on` allows it again |
+| `sudo mandeye-remote usb2 off` | A USB 3 stick is no longer changed to USB 2 when the scanner starts; `on` does it again |
 | `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
 
 What it changes:
@@ -37,6 +38,11 @@ What it changes:
 - **WiFi:** `hostapd` and `dnsmasq` with their own settings, for the USB adapter only: 5 GHz, WPA2, a random password,
   addresses 10.55.0.x. NetworkManager is told to leave the adapter alone. If 5 GHz does not start, 2.4 GHz is used. It starts whenever
   the adapter is plugged in.
+- **USB stick:** when the scanner starts, a stick that runs as USB 3 is changed to USB 2. USB 3 disturbs WiFi at 2.4 GHz beside it: on a real
+  scanner the network was invisible in 4 of 4 starts with the adapter next to such a stick. USB 2 is still far faster than a recording. If the
+  stick does not come back that way, USB 3 is switched on again. `mandeye-usb-wifi status` shows what happened.
+- **Adapter plugged in again:** Debian's `hostapd` does not notice that and stays silent, therefore it is started again. If the adapter's driver
+  crashes when it is pulled out (seen with kernel 6.6.31), only a restart of the scanner helps: do not unplug it while the scanner runs.
 - **An access point that was there before** (Debian's `hostapd` and `dnsmasq`, address from `dhcpcd`): with `--replace-wifi` its services
   are switched off and one marked entry in `/etc/dhcpcd.conf` keeps the adapter free. Its settings stay. It comes back with
   `uninstall`, and by itself when the new access point does not start. The switch is the last step and goes on when the

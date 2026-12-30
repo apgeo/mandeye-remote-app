@@ -1,0 +1,6 @@
+[Unit]
+Description=MANDEYE: WiFi on again after its adapter was plugged in again
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mandeye-usb-wifi adapter

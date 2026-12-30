@@ -146,6 +146,13 @@ for s in mandeye-gateway mandeye-live; do sed "s/@USER@/$user/" "$here/files/$s.
 cp "$here/files/mandeye-poweroff.path" "$here/files/mandeye-poweroff.service" /etc/systemd/system/
 install -m 755 "$here/files/mandeye-remote" /usr/local/sbin/mandeye-remote
 cp "$here/files/qr.py" /opt/mandeye-gateway/qr.py
+if [ -n "$wifi" ]; then  # USB 3 beside the adapter disturbs its 2.4 GHz, and Debian's hostapd does not notice an adapter that comes back
+  [ -f /etc/systemd/system/mandeye-usb-stick.service ] || new_stick=1  # switched off by the owner of the scanner: stays off
+  install -m 755 "$here/files/mandeye-usb-wifi" /usr/local/sbin/mandeye-usb-wifi
+  cp "$here/files/mandeye-usb-stick.service" "$here/files/mandeye-wifi-again.service" /etc/systemd/system/
+  mkdir -p /etc/udev/rules.d
+  sed "s/@IFACE@/$iface/" "$here/files/90-mandeye-wifi.rules" > /etc/udev/rules.d/90-mandeye-wifi.rules
+fi
 
 # --- controller -------------------------------------------------------------------------------------------------------
 if [ -n "$replace" ]; then
@@ -198,6 +205,8 @@ systemctl daemon-reload
 [ -z "$replace" ] || systemctl restart --no-block mandeye_controller.service
 systemctl enable mandeye-gateway.service mandeye-live.service
 [ -z "${new_poweroff:-}" ] || systemctl enable --now mandeye-poweroff.path
+[ -z "${new_stick:-}" ] || systemctl enable mandeye-usb-stick.service  # counts from the next start: the stick may be in use now
+[ -z "$wifi" ] || udevadm control --reload 2>/dev/null || true
 systemctl restart mandeye-gateway.service mandeye-live.service
 if [ -z "$own_wifi" ]; then
   say "Done. Scan this code with the app:"

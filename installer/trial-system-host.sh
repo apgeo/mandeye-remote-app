@@ -56,7 +56,7 @@ start() {  # every scenario on its own virtual scanner, all at the same time
 start "new access point" reboot old_works refuses replace own_works reboot own_works replug own_works again own_works uninstall old_works reboot old_works same
 start "5 GHz does not work, switched off from the app" reboot no_5ghz replace own_works app_switches_off gone
 start "new access point does not work" reboot broken replace_fails kept_works uninstall old_works same
-start "keep the old access point" reboot keep kept_works uninstall old_works same
+start "keep the old access point" reboot keep kept_works kept_replug kept_works usb2_choice uninstall old_works same
 code=0; for j in $jobs; do wait $j || code=1; done
 cat [0-9].log
 [ $code = 0 ] && say "PASS whole system" || say "FAIL whole system"

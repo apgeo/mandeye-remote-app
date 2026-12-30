@@ -121,6 +121,16 @@ app_switches_off)
   mandeye-remote poweroff on; systemctl restart mandeye-gateway; gateway || fail "gateway does not answer" # its folder in /run is made anew
   ask '{"anyway": true}' | grep -q '"result": "accepted"' || fail "not switched off"
   ok "refused while the state is not known, then accepted";;
+kept_replug)  # Debian's hostapd keeps the interface that is gone
+  phone_stop; ip netns delete phone 2>/dev/null || true; sleep 1
+  modprobe -r mac80211_hwsim; sleep 12; modprobe mac80211_hwsim; sleep 8
+  journalctl -b -u mandeye-wifi-again --no-pager -o cat | grep -E 'hostapd' | sed 's/^/    /' || true
+  ok "adapter pulled out for 12 s and plugged in again";;
+usb2_choice)
+  systemctl is-enabled --quiet mandeye-usb-stick || fail "stick service not enabled"
+  mandeye-remote usb2 off >/dev/null 2>&1; sh $setup --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail "another installation"; }
+  ! systemctl is-enabled --quiet mandeye-usb-stick || fail "another installation switched it on again"
+  ok "usb2 off stays off";;
 uninstall) mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }; sed 's/^/    /' /tmp/un;;
 same)
   sums > /root/after; ! diff /root/before /root/after | grep '^<' || fail "changed or removed something that was there before"

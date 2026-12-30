@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="@IFACE@", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mandeye-wifi-again.service"

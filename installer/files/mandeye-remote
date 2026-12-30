@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
@@ -18,6 +18,13 @@ case ${1:-} in
       off) systemctl disable --now mandeye-poweroff.path;;
       *) echo "poweroff on or poweroff off?" >&2; exit 2;;
     esac;;
+  usb2)  # change a USB 3 stick to USB 2 at start, because USB 3 disturbs WiFi at 2.4 GHz beside it?
+    case ${2:-} in
+      on) systemctl enable mandeye-usb-stick.service;;
+      off) systemctl disable mandeye-usb-stick.service;;
+      *) echo "usb2 on or usb2 off?" >&2; exit 2;;
+    esac
+    echo "This counts from the next start of the scanner.";;
   uninstall)
     trap '' HUP PIPE  # go on when the terminal is gone, because it came over the WiFi that is switched off here
     if [ -f "$state/old/services" ] && [ ! -f "$state/kept" ]; then
@@ -26,6 +33,9 @@ case ${1:-} in
     fi
     systemctl disable --now mandeye-poweroff.path 2>/dev/null || true
     rm -f /etc/systemd/system/mandeye-poweroff.path /etc/systemd/system/mandeye-poweroff.service
+    systemctl disable mandeye-usb-stick.service 2>/dev/null || true
+    rm -f /etc/systemd/system/mandeye-usb-stick.service /etc/systemd/system/mandeye-wifi-again.service /etc/udev/rules.d/90-mandeye-wifi.rules /usr/local/sbin/mandeye-usb-wifi
+    udevadm control --reload 2>/dev/null || true
     for s in mandeye-live mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do
       systemctl disable --now $s.service 2>/dev/null || true
       rm -f "/etc/systemd/system/$s.service"
