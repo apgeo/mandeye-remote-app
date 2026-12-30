@@ -51,13 +51,13 @@ def vpn_app():
     with tempfile.TemporaryDirectory() as out:
         for c in (["javac", "--release", "11", "-cp", api, "-d", out, here / "TrialVpn.java"],
                   [tools / "aapt2", "link", "-I", api, "--manifest", here / "TrialVpn.xml", "-o", f"{out}/vpn.apk"],
-                  ["sh", "-c", f"cd {out} && {tools}/d8 --lib {api} --output . trialvpn/*.class && zip -q vpn.apk classes.dex"],
+                  ["sh", "-c", f"cd {out} && {tools}/d8 --lib {api} --output . trial/vpn/*.class && zip -q vpn.apk classes.dex"],
                   ["keytool", "-genkeypair", "-keystore", f"{out}/key", "-storepass", "trial1", "-alias", "trial", "-keyalg", "RSA", "-dname", "CN=trial"],
                   [tools / "apksigner", "sign", "--min-sdk-version", "30", "--ks", f"{out}/key", "--ks-pass", "pass:trial1", f"{out}/vpn.apk"]):
             subprocess.run(c, check=True, capture_output=True)
-        adb("uninstall", "trialvpn")
+        adb("uninstall", "trial.vpn")
         assert "Success" in adb("install", f"{out}/vpn.apk", timeout=60)
-    adb("shell", "appops", "set", "trialvpn", "ACTIVATE_VPN", "allow")
+    adb("shell", "appops", "set", "trial.vpn", "ACTIVATE_VPN", "allow")
 
 
 def screen(fingers=""):
@@ -832,25 +832,27 @@ def scanner_wifi(s):
     return f"connected {by_itself} s after WiFi was on, back after {back} s"
 
 
+def join(limit):
+    """Android's window: choose the WiFi if it does not do so itself."""
+    start = time.time()
+    while "Ready" not in (seen := texts()):
+        assert time.time() - start < limit, f"not joined; screen: {seen}"
+        for label in ("AndroidWifi", "Connect"):
+            if label in seen and "Cancel" in seen:
+                tap(label)
+        time.sleep(1)
+    return round(time.time() - start)
+
+
+def forget():
+    for line in adb("shell", "cmd", "wifi", "list-networks").splitlines():
+        if "AndroidWifi" in line:
+            adb("shell", "cmd", "wifi", "forget-network", line.split()[0])
+
+
 def lost_wifi(s):
     """The scanner's WiFi goes while the phone's stays on: Android is asked again, first for a WiFi that the phone knew, then for one that it joined for the app."""
     port = s.url.rsplit(":", 1)[1]
-
-    def join(limit):
-        """Android's window: choose the WiFi if it does not do so itself."""
-        start = time.time()
-        while "Ready" not in (seen := texts()):
-            assert time.time() - start < limit, f"not joined; screen: {seen}"
-            for label in ("AndroidWifi", "Connect"):
-                if label in seen and "Cancel" in seen:
-                    tap(label)
-            time.sleep(1)
-        return round(time.time() - start)
-
-    def forget():
-        for line in adb("shell", "cmd", "wifi", "list-networks").splitlines():
-            if "AndroidWifi" in line:
-                adb("shell", "cmd", "wifi", "forget-network", line.split()[0])
 
     try:
         adb("shell", "pm", "clear", APP)
@@ -881,14 +883,34 @@ def lost_wifi(s):
 def vpn(s):
     """A VPN that apps may not go around. For its own addresses only: connect all the same. For everything: say so, also while recording, and go on by itself afterwards."""
     def switch(what):
-        adb("shell", "am", "force-stop", "trialvpn")
+        adb("shell", "am", "force-stop", "trial.vpn")
         if what:
-            adb("shell", "am", "start", "-W", "-n", "trialvpn/.TrialVpn", "--es", "routes", what)
+            adb("shell", "am", "start", "-W", "-n", "trial.vpn/.TrialVpn", "--es", "routes", what)
         for _ in range(40):
             if ("type: VPN" in (seen := adb("shell", "dumpsys connectivity | grep NetworkAgentInfo | sed 's/ni{VPN CONNECTED/type: VPN/'"))) == bool(what):
                 return
             time.sleep(0.5)
         raise AssertionError(f"VPN not switched: {seen}")
+
+    def no_window():
+        assert "NetworkRequestDialogActivity" not in adb("shell", "dumpsys activity activities | grep -i resumed")
+
+    def recorded():
+        """A VPN for everything comes and goes during a recording."""
+        s.command("start")
+        wait("Recording", 30)
+        switch("0.0.0.0/0")
+        wait("A VPN on this phone may be in the way", 40)
+        shot("vpn-recording")
+        time.sleep(20)  # longer than the app waits for a lost WiFi
+        no_window()
+        switch(None)
+        back = wait("Link lost", 30, gone=True)
+        no_window()
+        time.sleep(3)
+        s.command("stop")
+        wait("Ready", 40)
+        return back
 
     def code():
         adb("shell", "pm", "clear", APP)
@@ -901,34 +923,25 @@ def vpn(s):
         switch("100.64.0.0/10")
         code()
         some = wait("Ready", 40)
-        assert "NetworkRequestDialogActivity" not in adb("shell", "dumpsys activity activities | grep -i resumed")
-        s.command("start")
-        wait("Recording", 30)
-        switch("0.0.0.0/0")
-        wait("A VPN on this phone blocks", 40)
-        shot("vpn-recording")
-        switch(None)
-        wait("Recording", 40)
-        time.sleep(3)
-        s.command("stop")
-        wait("Ready", 40)
+        no_window()
+        known = recorded()
         switch("0.0.0.0/0")
         code()
-        start = time.time()
-        while "Blocked by a VPN" not in (seen := texts()):
-            assert time.time() - start < 150, f"not named; screen: {seen}"
-            for label in ("AndroidWifi", "Connect"):  # Android's window
-                if label in seen and "Cancel" in seen:
-                    tap(label)
-            time.sleep(1)
-        named = round(time.time() - start)
+        named = wait("Blocked by a VPN", 40)
         notice("Blocked by a VPN", 10)
         shot("vpn-blocked")
+        no_window()
         switch(None)
         back = wait("Ready", 60)
+        notice("Ready", 10)
+        forget()
+        code()
+        join(60)
+        joined = recorded()  # in a WiFi that Android joined for the app
     finally:
-        adb("uninstall", "trialvpn")
-    return f"connected {some} s with a VPN for other addresses; one for all addresses named after {named} s, connected {back} s after it was off"
+        adb("uninstall", "trial.vpn")
+        adb("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open")
+    return f"connected {some} s with a VPN for other addresses; one for all addresses named after {named} s, connected {back} s after it was off, in a recording {known} s, in a WiFi joined for the app {joined} s"
 
 
 def diagnose(s):

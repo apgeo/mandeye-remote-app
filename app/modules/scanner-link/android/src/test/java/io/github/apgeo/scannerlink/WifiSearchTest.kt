@@ -17,6 +17,8 @@ class WifiSearchTest {
     override fun wifis() = here
     override fun isAlive(network: String) = network in here || network == joined
     override fun answers(network: String) = network != "home"
+    var vpn = false
+    override fun isForbidden() = vpn
     override fun ask() { asked += now }
   }
 
@@ -142,40 +144,50 @@ class WifiSearchTest {
     assertFalse(search.isOther(null))
   }
 
-  @Test fun `a WiFi joined for the app and blocked by a VPN is left once, so that the phone can join it by itself`() {
+  @Test fun `with a VPN in the way Android is not asked, until it is gone`() {
+    phone.here = listOf("home")
+    phone.vpn = true
+    pass(600)
+    assertTrue(search.isBlocked && phone.asked.isEmpty())
+    phone.vpn = false
     pass(0)
-    phone.joined = "A"
-    search.joined("A")
-    pass(0)
-    assertTrue(search.isBlocked("A"))
-    phone.joined = null
-    current = null
-    phone.here = listOf("A2")
-    pass(5)
-    assertEquals("A2", current)
+    assertFalse(search.isBlocked)
     assertEquals(1, phone.asked.size)
-    assertFalse(search.isBlocked("A2")) // the phone is in it by itself, so leaving would not help
   }
 
-  @Test fun `a WiFi blocked by a VPN that the phone does not know is asked for once more and then kept`() {
+  @Test fun `with a VPN the scanner's WiFi the phone is in is used, and a joined one is kept`() {
+    phone.here = listOf("A")
+    phone.vpn = true
     pass(0)
-    phone.joined = "A"
-    search.joined("A")
-    pass(0)
-    assertTrue(search.isBlocked("A"))
-    phone.joined = null
-    current = null
-    pass(10)
-    assertEquals(1, phone.asked.size)
-    pass(5)
-    assertEquals(2, phone.asked.size)
+    assertEquals("A", current)
+    assertFalse(search.isBlocked)
+    phone.here = emptyList()
+    phone.vpn = false
+    pass(65)
     phone.joined = "B"
     search.joined("B")
-    pass(0)
-    assertFalse(search.isBlocked("B"))
-    pass(600)
+    phone.vpn = true
+    pass(600, true)
     assertEquals("B", current)
-    assertEquals(2, phone.asked.size)
+    assertEquals(1, phone.asked.size)
+  }
+
+  @Test fun `a lost known WiFi is waited for before a VPN is blamed`() {
+    phone.here = listOf("A")
+    phone.vpn = true
+    pass(0)
+    phone.here = emptyList()
+    pass(40, true)
+    assertFalse(search.isBlocked)
+    pass(30, true)
+    assertTrue(search.isBlocked)
+  }
+
+  @Test fun `the way to an address is known without sending anything`() {
+    val here = java.net.InetAddress.getByName("127.0.0.1")
+    assertTrue(Link.leadsThrough(java.net.URL("http://127.0.0.1:9/"), listOf(here)))
+    assertFalse(Link.leadsThrough(java.net.URL("http://127.0.0.1:9/"), listOf(java.net.InetAddress.getByName("10.0.0.1"))))
+    assertFalse(Link.leadsThrough(java.net.URL("http://127.0.0.1:9/"), emptyList()))
   }
 
   @Test fun `a dead network is not used any more`() {

@@ -1,4 +1,4 @@
-package trialvpn;
+package trial.vpn;
 
 import android.app.Activity;
 import android.content.Intent;

@@ -78,7 +78,7 @@ test('a VPN in the way is named, also during a recording', () => {
   assert.match(mainView('vpn', null).title + mainView('vpn', null).hint, /VPN.*Switch the VPN off, or exclude this app/);
   const v = mainView('vpn', status('recording'));
   assert.ok(v.stale && !v.can.stop);
-  assert.match(v.hint!, /continues.*A VPN on this phone blocks/);
+  assert.match(v.hint!, /continues.*A VPN on this phone may be in the way/);
 });
 
 test('every link state has a title and a hint', () => {

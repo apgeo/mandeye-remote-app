@@ -35,7 +35,7 @@ const LINK: Record<Exclude<LinkState, 'online' | 'lost'>, { title: string; tone:
   waiting_wifi: { title: 'Joining WiFi', tone: 'quiet', hint: 'Allow the connection when Android asks.' },
   wifi_off: { title: 'WiFi is off', tone: 'bad', hint: 'Switch on the WiFi of this phone. The app then connects by itself.' },
   wifi_refused: { title: 'No scanner WiFi', tone: 'bad', hint: 'The WiFi was not found or not allowed. Go closer to the scanner and try again, or join it in the settings of this phone.' },
-  vpn: { title: 'Blocked by a VPN', tone: 'bad', hint: 'A VPN on this phone, for example Tailscale, keeps this app from the WiFi of the scanner. Switch the VPN off, or exclude this app in its settings. The app then connects by itself.' },
+  vpn: { title: 'Blocked by a VPN', tone: 'bad', hint: 'A VPN on this phone, for example Tailscale, keeps this app from the WiFi of the scanner. Switch the VPN off, or exclude this app in its settings. The app then connects by itself. It may also help to join the WiFi of the scanner in the settings of this phone.' },
   unauthorized: { title: 'Access refused', tone: 'bad', hint: 'The access code has changed. Scan the QR code of the scanner again.' },
 };
 
@@ -96,7 +96,7 @@ export function mainView(link: LinkState, status: Status | null, browser = false
     const busy = !!status && BUSY.includes(status.state);
     return { title: 'Link lost', tone: 'warning', can: none, stale: true,
       hint: (busy ? 'The recording continues on the scanner.' : 'Trying to reach the scanner again.')
-        + (status && has(status, 'lidar_no_power', 'under_voltage') ? ' Its battery was low, so it may have gone off.' : '') + (link === 'wifi_off' ? ' The WiFi of this phone is off.' : link === 'vpn' ? ' A VPN on this phone blocks the connection: switch it off, or exclude this app in its settings.' : '') };
+        + (status && has(status, 'lidar_no_power', 'under_voltage') ? ' Its battery was low, so it may have gone off.' : '') + (link === 'wifi_off' ? ' The WiFi of this phone is off.' : link === 'vpn' ? ' A VPN on this phone may be in the way: switch it off, or exclude this app in its settings.' : '') };
   }
   const l = LINK[link === 'online' ? 'connecting' : (link as keyof typeof LINK)] ?? LINK.connecting;
   const hint = browser && link === 'unauthorized' ? 'The access code is wrong or has changed. Open the link of the scanner again, or enter the code in Settings.' : l.hint;

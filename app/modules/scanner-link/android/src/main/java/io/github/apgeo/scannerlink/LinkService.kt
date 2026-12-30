@@ -46,7 +46,7 @@ class LinkService : Service() {
   private lateinit var wake: PowerManager.WakeLock
   private lateinit var radio: WifiManager.WifiLock
   private lateinit var policy: AlertPolicy
-  private var lastSummary = ""
+  @Volatile private var lastSummary = ""
   private val main = Handler(Looper.getMainLooper())
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -115,7 +115,6 @@ class LinkService : Service() {
       worker = null
       leaveWifi()
       Link.network = null
-      Link.reachedAnyway = null
     }
     search = null
     old?.interrupt()
@@ -184,10 +183,9 @@ class LinkService : Service() {
       can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
     }
 
-    /** Asked without the access code: any WiFi may be the current one. If a VPN forbids to choose it, on the way that Android chooses. */
+    /** Asked without the access code: any WiFi may be the current one. */
     override fun answers(network: Network): Boolean = try {
-      val url = URL(target.url + "/v1/info")
-      val c = (if (Link.isForbidden(network)) url.openConnection() else network.openConnection(url)) as HttpURLConnection
+      val c = Link.through(network, addresses(network), URL(target.url + "/v1/info"))
       try {
         c.connectTimeout = ANSWER_MS
         c.readTimeout = ANSWER_MS
@@ -199,6 +197,13 @@ class LinkService : Service() {
     } catch (e: Exception) {
       Log.i(TAG, "no scanner found in this WiFi: $e")
       false
+    }
+
+    fun addresses(network: Network) = networks.getLinkProperties(network)?.linkAddresses?.map { it.address } ?: emptyList()
+
+    @Suppress("DEPRECATION")
+    override fun isForbidden() = networks.allNetworks.any {
+      networks.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true && Link.isForbidden(it)
     }
 
     override fun ask() {
@@ -221,7 +226,7 @@ class LinkService : Service() {
     synchronized(lock) { if (worker === me) this.search = search }
     while (worker === me) {
       try {
-        if (search == null || (find(search, me) && isOpen(search, phone, me))) follow(target, me, search) {
+        if (search == null || (find(search, me) && isOpen(target, phone, me))) follow(target, me, search) {
           pause = 1000L
           heard = SystemClock.elapsedRealtime()
         }
@@ -232,6 +237,7 @@ class LinkService : Service() {
       if (worker !== me) return
       if (Link.state == "online") Link.setState("lost")
       if (Link.status != null) apply(policy.onLost(SystemClock.elapsedRealtime()))
+      else summarize(if (Link.state == "vpn") "Blocked by a VPN on this phone" else "Connecting")
       try {
         Thread.sleep(pause)
         val most = if (Link.state == "unauthorized") 30_000L else if (SystemClock.elapsedRealtime() - heard > 600_000) 15_000L else 5000L
@@ -251,31 +257,23 @@ class LinkService : Service() {
       if (Link.network == current) Link.network = found // otherwise Android has just joined it
       if (Link.network != null) return true
     }
-    if (search.isOff) Link.setState("wifi_off") else if (Link.state == "wifi_off") Link.setState(if (Link.status != null) "lost" else "waiting_wifi")
+    if (search.isOff) Link.setState("wifi_off")
+    else if (search.isBlocked) Link.setState("vpn")
+    else if (Link.state == "wifi_off" || Link.state == "vpn") Link.setState(if (Link.status != null) "lost" else "waiting_wifi")
     return false
   }
 
   /** @return whether the scanner can be asked in its WiFi: always, unless a VPN on this phone is in the way */
-  private fun isOpen(search: WifiSearch<Network>, phone: ThisPhone, me: Thread): Boolean {
+  private fun isOpen(target: Target, phone: ThisPhone, me: Thread): Boolean {
     val network = Link.network ?: return false
-    val forbidden = Link.isForbidden(network)
-    val open = !forbidden || phone.answers(network)
+    val addresses = phone.addresses(network)
+    val open = !Link.isForbidden(network) || Link.leadsThrough(URL(target.url), addresses)
     synchronized(lock) {
       if (worker !== me || Link.network != network) return false
-      Link.reachedAnyway = if (forbidden && open) network else null
-      if (open) {
-        if (Link.state == "vpn") Link.setState(if (Link.status != null) "lost" else "connecting")
-        return true
-      }
-      Log.i(TAG, "link: a VPN on this phone blocks the way to the scanner")
-      Link.setState("vpn")
-      if (search.isBlocked(network)) {
-        leaveWifi()
-        Link.network = null
-      }
+      Link.addresses = addresses
+      if (!open) Link.setState("vpn") else if (Link.state == "vpn") Link.setState(if (Link.status != null) "lost" else "connecting")
     }
-    if (Link.status == null) summarize("Blocked by a VPN on this phone")
-    return false
+    return open
   }
 
   private fun follow(target: Target, me: Thread, search: WifiSearch<Network>?, connected: () -> Unit) {

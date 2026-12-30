@@ -7,7 +7,11 @@ import android.system.OsConstants
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.net.URL
 
@@ -41,8 +45,8 @@ object Link {
 
   @Volatile var network: Network? = null
 
-  /** A VPN keeps this app from choosing this network, but the scanner answers there on the way that Android chooses. */
-  @Volatile var reachedAnyway: Network? = null
+  /** The addresses of this phone in [network]. */
+  @Volatile var addresses: List<InetAddress> = emptyList()
 
   @Volatile var target: Target? = null
 
@@ -76,14 +80,29 @@ object Link {
     (e.cause as? ErrnoException)?.errno == OsConstants.EPERM // a network that is gone gives another one
   }
 
+  /** Whether the way that Android chooses to this address begins at one of these addresses of the phone. Nothing is sent. */
+  fun leadsThrough(url: URL, addresses: List<InetAddress>): Boolean = try {
+    DatagramSocket().use {
+      it.connect(InetSocketAddress(url.host, if (url.port > 0) url.port else url.defaultPort))
+      it.localAddress in addresses
+    }
+  } catch (e: Exception) { // there is no way at all
+    false
+  }
+
+  /** Through this network, also if a VPN forbids to choose it but Android's own way is the same. Never on another way: the access code is sent along. */
+  fun through(network: Network, addresses: List<InetAddress>, url: URL): HttpURLConnection {
+    if (!isForbidden(network)) return network.openConnection(url) as HttpURLConnection
+    if (!leadsThrough(url, addresses)) throw IOException("A VPN on this phone blocks the way to the scanner")
+    return url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+  }
+
   fun open(target: Target, method: String, path: String, readTimeoutMs: Int): HttpURLConnection {
     val url = URL(target.url + path)
     // Bound to the scanner's WiFi. Otherwise Android would send this over mobile data, as that WiFi has no internet.
     val network = network
     if (target.ssid != null && network == null) throw IOException("Not connected to the scanner's WiFi")
-    val forbidden = network != null && isForbidden(network)
-    if (forbidden && network != reachedAnyway) throw IOException("A VPN on this phone blocks the way to the scanner")
-    val c = (if (network != null && !forbidden) network.openConnection(url) else url.openConnection()) as HttpURLConnection
+    val c = if (network != null) through(network, addresses, url) else url.openConnection() as HttpURLConnection
     c.requestMethod = method
     c.connectTimeout = 5000
     c.readTimeout = readTimeoutMs

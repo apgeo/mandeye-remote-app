@@ -9,6 +9,8 @@ internal interface Phone<N> {
   fun isAlive(network: N): Boolean
   /** Whether a scanner is there. */
   fun answers(network: N): Boolean
+  /** Whether a VPN on this phone forbids this app to choose a network. */
+  fun isForbidden(): Boolean
   /** Ask Android to join the scanner's WiFi. It opens a window for that, except perhaps when it was allowed before. */
   fun ask()
 }
@@ -25,10 +27,13 @@ internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
   private var askAt: Long? = 0
   @Volatile private var joined: N? = null // through Android; can be found here a moment before Android tells
   @Volatile private var wish = false
-  private var left = false // because of a VPN
 
   /** The WiFi of this phone is switched off. */
   var isOff = false
+    private set
+
+  /** Android would have to join the scanner's WiFi for this app, but a VPN keeps the app out of it. */
+  var isBlocked = false
     private set
 
   /** The phone is in the WiFi of a scanner that refuses the access code: another one, or the code has changed. */
@@ -48,6 +53,7 @@ internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
    * @return the network to use now. If null, call again a little later
    */
   fun find(current: N?, recording: Boolean): N? {
+    isBlocked = false
     if (current != null && phone.isAlive(current)) {
       last = current
       return current
@@ -73,6 +79,8 @@ internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
     }
     val now = phone.now
     if (wish || askAt?.let { now >= it } == true) {
+      isBlocked = phone.isForbidden()
+      if (isBlocked) return null // Android's window would lead nowhere. It comes once the VPN is gone
       wish = false
       askAt = if (recording) now + AGAIN_MS else null
       phone.ask()
@@ -82,22 +90,7 @@ internal class WifiSearch<N : Any>(private val phone: Phone<N>) {
 
   /** The scanner has sent its status through this network. */
   fun connected(network: N?) {
-    left = false
     if (isKnown(network)) proven = network
-  }
-
-  /**
-   * A VPN on this phone keeps this app out of this network. A WiFi that Android joined only for the app cannot be reached in another way,
-   * but one that the phone knows and joins by itself perhaps can.
-   * @return whether to leave it, to give the phone that chance; only once, because Android may open its window again afterwards
-   */
-  fun isBlocked(network: N): Boolean {
-    if (isKnown(network) || left) return false
-    left = true
-    last = null
-    used = null
-    askAt = phone.now + JOINED_MS
-    return true
   }
 
   /** The access code was refused in this network. @return whether to go on, because the phone only happened to be in it */
