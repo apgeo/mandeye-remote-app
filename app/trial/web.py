@@ -149,7 +149,7 @@ def main_functions(b, s):
     b.shot("settings")
     info = s.call("GET", "/v1/info")
     said = b.id("versions").inner_text()
-    assert info["features"] and all(x in said for x in (APP, info["gateway_version"], f"{info['controller']['version']}, build {info['controller']['hash']}", info["controller"]["hardware"].removesuffix(".h"))), (said, info)
+    assert info["features"] and all(x in said for x in (APP, info["gateway_version"], f"{info['controller']['version']} modified, build {info['controller']['hash']}", info["controller"]["hardware"].removesuffix(".h"))), (said, info)
     b.tap("versions-help")
     b.see(f"modified version of mandeye_controller, based on {info['controller']['version']}. It is not made or endorsed by the original project", 3, "versions-about")
     b.id("versions").scroll_into_view_if_needed()

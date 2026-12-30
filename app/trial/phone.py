@@ -175,7 +175,7 @@ def main_functions(s):
     swipe()
     time.sleep(1)
     shot("versions")
-    for said in (json.loads((pathlib.Path(__file__).parents[1] / "app.json").read_text())["expo"]["version"], info["gateway_version"], f"{info['controller']['version']}, build {info['controller']['hash']}"):
+    for said in (json.loads((pathlib.Path(__file__).parents[1] / "app.json").read_text())["expo"]["version"], info["gateway_version"], f"{info['controller']['version']} modified, build {info['controller']['hash']}"):
         assert any(said in x for x in texts()), (said, texts())
 
 

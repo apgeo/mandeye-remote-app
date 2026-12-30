@@ -17,6 +17,7 @@ import { type Mode, SettingsScreen } from './src/screens/SettingsScreen.tsx';
 import { SurveysScreen } from './src/screens/SurveysScreen.tsx';
 import { color, TONE } from './src/ui.tsx';
 import { useBook } from './src/useBook.ts';
+import { silent } from './src/versions.ts';
 import { readScanners, renamed, sameScanner, withScanner } from './src/scanners.ts';
 import { criticalLine, isBusy, type Info } from './src/view.ts';
 import { readWorkflow } from './src/workflow.ts';
@@ -43,6 +44,7 @@ export default function App() {
   const known = useRef<Connection[]>([]);
   const unread = useRef(false); // the list on this phone could not be read, so it must not be written over
   const [info, setInfo] = useState<Info | null>(null);
+  const [infoCurrent, setInfoCurrent] = useState(false); // asked for since the recording program answers
   const [offAt, setOffAt] = useState<number | null>(null);
   const [asked, setAsked] = useState<Mode | null>(null);
   const used = useRef(link);
@@ -148,17 +150,18 @@ export default function App() {
     running.current = current;
   }, [now.link, now.status, current]);
   useEffect(() => { running.current = null; setFinished(null); setOpen(null); setTyped({}); setOffAt(null); setInfo(null); setAsked(null); }, [mode]);
-  const silent = !now.status || now.status.state === 'offline' || now.status.state === 'starting'; // the recording program tells its version only when it answers
+  const quiet = silent(now.status);
   useEffect(() => {
+    setInfoCurrent(false);
     if (!link || now.link !== 'online') return;
     let open = true;
     let again: ReturnType<typeof setTimeout>;
-    const ask = () => link.info().then((i) => { if (open) setInfo(i); }).catch((e) => { // older software: what it cannot do is not offered
+    const ask = () => link.info().then((i) => { if (open) { setInfo(i); setInfoCurrent(!quiet); } }).catch((e) => { // older software: what it cannot do is not offered
       if (open && !(e instanceof Refused)) again = setTimeout(ask, 5000);
     });
     ask();
     return () => { open = false; clearTimeout(again); };
-  }, [link, now.link, silent]);
+  }, [link, now.link, quiet]);
 
   const store = (key: string, value: unknown) => { AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {}); };
   const onRename = (c: Connection, name: string) => {
@@ -200,7 +203,7 @@ export default function App() {
               canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={(at) => { if (link === used.current) setOffAt(at); }} />}
             {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
             {tab === 'Settings' && mode && (
-              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} status={now.status} busy={isBusy(now.status)} asked={asked} onAsk={setAsked} onRename={onRename}
+              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} infoCurrent={infoCurrent} status={now.status} busy={isBusy(now.status)} asked={asked} onAsk={setAsked} onRename={onRename}
                 onRemove={(c) => keepScanners(known.current.filter((x) => !sameScanner(x, c)))} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
                 workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />
