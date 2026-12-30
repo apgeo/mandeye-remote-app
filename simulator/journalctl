@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Stand-in for journalctl in the simulated scanner, which has no systemd. It knows only what gateway/mandeye_gateway/journal.py asks for.
+
+`journalctl --write UNIT NAME` takes the lines of a program and keeps them, as the journal does; they are also passed on.
+`echo hang > /tmp/fault-journal`: it does not answer. `refused`: the service may not read it.
+"""
+import json
+import os
+import sys
+import time
+
+FILE, FAULT = "/tmp/journal", "/tmp/fault-journal"
+DAY = 86400
+
+
+def line(at, text, unit=None, who="kernel", priority=6):
+    return json.dumps({"__REALTIME_TIMESTAMP": str(int(at * 1e6)), "MESSAGE": text, "PRIORITY": str(priority), "SYSLOG_IDENTIFIER": who,
+                       **({"_SYSTEMD_UNIT": unit} if unit else {"_TRANSPORT": "kernel"})})
+
+
+def write(unit, who):
+    with open(FILE, "a") as out:
+        for raw in sys.stdin.buffer:
+            text = raw.decode(errors="replace").rstrip("\n")
+            print(text, flush=True)
+            out.write(line(time.time(), text, unit, who) + "\n")
+            out.flush()
+
+
+def earlier(begin):
+    """An invented start"""
+    recorder = "mandeye_controller.service"
+    return [line(begin + 1, "macb 1f00100000.ethernet eth0: Link is Up - 100Mbps/Full - flow control off"), line(begin + 35, "program: /opt/mandeye/control_program 0.82 mandeye-direct-cm5.h", recorder, "control_program"),
+            line(begin + 38, " **** Adding lidar SIM0001 handle 1", recorder, "control_program"), line(begin + 40, "Invalid line: $GNGGA,123519,4807.038,N,01131.000,E,1", recorder, "control_program"),
+            line(begin + 300, "macb 1f00100000.ethernet eth0: Link is Down"), line(begin + 301, "hwmon hwmon1: Undervoltage detected!", priority=2)]
+
+
+def main(args):
+    if args[:1] == ["--write"]:
+        return write(*args[1:])
+    fault = open(FAULT).read().strip() if os.path.exists(FAULT) else ""
+    if fault == "hang":
+        time.sleep(600)
+    if fault == "refused":
+        sys.exit("No journal files were opened due to insufficient permissions.")
+    kept = open(FILE).read().splitlines()
+    begin = int(json.loads(kept[0])["__REALTIME_TIMESTAMP"]) / 1e6
+    if "--list-boots" in args:
+        show = lambda t: time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(t))  # noqa: E731
+        for start in (-2, -1, 0):
+            print(f"{start:3} {start + 3:032x} {show(begin + start * DAY)}\u2014{show(time.time() if start == 0 else begin + start * DAY + 301)}")
+        return None
+    start = next(int(a[7:]) for a in args if a.startswith("--boot="))
+    if start < -2:
+        sys.exit(f"Data from the specified boot ({start}) is not available: No such boot ID in journal")
+    wanted, groups = [a for a in args if "=" in a and not a.startswith("-") or a == "+"], [{}]
+    for word in wanted:
+        if word == "+":
+            groups.append({})
+        else:
+            groups[-1].update([word.split("=", 1)])
+    lines = kept if start == 0 else earlier(begin + start * DAY)
+    lines = [x for x in lines if any(g.items() <= json.loads(x).items() for g in groups)]
+    if "-n" in args:
+        lines = lines[-int(args[args.index("-n") + 1]):]
+    if "cat" in args:
+        return print(*(json.loads(x)["MESSAGE"] for x in lines), sep="\n")
+    return print(*(reversed(lines) if "--reverse" in args else lines), sep="\n")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
