@@ -462,8 +462,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
   private var buffer = 0
   private var aspect = 1f
 
-  /** The scanner itself: a short line forward and one upward, in cm. */
-  private val marker = direct(floatArrayOf(0f, 0f, 0f, 0f, 60f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 25f, 0f))
+  private var heading: FloatArray? = null // of the scanner, see there
 
   fun add(message: LiveMessage) {
     waiting += message
@@ -483,6 +482,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
         way.clear()
         if (m.map == null || m.map != mapNumber) { // the place in the middle was one of another map
           pose = still
+          heading = null
           follow()
         }
         mapNumber = m.map ?: mapNumber
@@ -560,6 +560,30 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     for ((index, size, first) in listOf(Triple(0, 3, 0), Triple(1, 1, 3)))
       GLES20.glVertexAttribPointer(index, size, GLES20.GL_FLOAT, false, Way.PLACE_BYTES, from.duplicate().apply { position(first) })
+  }
+
+  /** The scanner itself, on the screen. Changes "camera" and "level" */
+  private fun drawScanner(camera: Camera, fade: Int, level: Int) {
+    val now = if (map) pose else this.level
+    val pointed = heading(now, heading)
+    heading = pointed
+    val at = FloatArray(4)
+    if (map) camera.project(100 * now[12], 100 * now[13], 100 * now[14], at) else camera.project(0f, 0f, 0f, at)
+    if (at[3] < 0.1f || surfaceWidth == 0 || surfaceHeight == 0) return // behind the viewer
+    val flat = arrowhead(pointed, turn, height, SCANNER_DP * density)
+    GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "camera"), 1, false, still, 0)
+    GLES20.glUniformMatrix4fv(level, 1, false, still, 0)
+    GLES20.glUniform1f(fade, -1f)
+    pointers(direct(FloatArray(2 * flat.size) { i -> // the shader divides by 100
+      val v = i / 4 * 2
+      when (i % 4) {
+        0 -> 100 * (at[0] / at[3] + 2 * flat[v] / surfaceWidth)
+        1 -> 100 * (at[1] / at[3] + 2 * flat[v + 1] / surfaceHeight)
+        2 -> 0f
+        else -> if (v < flat.size / 2) 4f else 3f // dark edge, orange
+      }
+    }))
+    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, flat.size / 2)
   }
 
   /** The map itself. @return how many points were drawn */
@@ -688,19 +712,16 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
         pointers(places)
         GLES20.glDrawArrays(GLES20.GL_POINTS, 0, places.capacity() / 4)
       }
-      GLES20.glUniformMatrix4fv(level, 1, false, pose, 0)
     } else {
       GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
       pointers()
+      for (p in parts) {
+        GLES20.glUniform1f(fade, 1f - 0.7f * (now - p.time) / keepMs)
+        GLES20.glDrawArrays(GLES20.GL_POINTS, p.first, p.count)
+      }
     }
-    if (!map) for (p in parts) {
-      GLES20.glUniform1f(fade, 1f - 0.7f * (now - p.time) / keepMs)
-      GLES20.glDrawArrays(GLES20.GL_POINTS, p.first, p.count)
-    }
-    GLES20.glUniform1f(fade, -1f) // white
-    pointers(marker)
-    GLES20.glLineWidth(6f)
-    GLES20.glDrawArrays(GLES20.GL_LINES, 0, 4)
+    GLES20.glDisable(GLES20.GL_DEPTH_TEST) // also in the live view the scanner is always seen
+    drawScanner(camera, fade, level)
     GLES20.glEnable(GLES20.GL_DEPTH_TEST)
     pictures++
     if (picture && surfaceWidth > 0 && surfaceHeight > 0) {
@@ -713,6 +734,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
   private companion object {
     const val CAPACITY = 300_000
     const val MARK_DP = 16
+    const val SCANNER_DP = 24 // from its middle to the tip
     const val VERTEX = """
       uniform mat4 camera, level;
       uniform vec3 corner; // of the cube, in cm
@@ -726,7 +748,7 @@ private class PointRenderer(private val density: Float, private val taken: (Byte
         gl_PointSize = fade < -1.5 ? -fade : clamp(22.0 / gl_Position.w, 2.0, 9.0) * larger; // below -1: a mark of that size
         float h = clamp(((p.z - middle) / stretch + 2.0) / 5.0, 0.0, 1.0); // 2 m below to 3 m above the scanner, more from far away
         vec3 c = h < 0.5 ? mix(vec3(0.15, 0.45, 1.0), vec3(0.2, 0.9, 0.55), h * 2.0) : mix(vec3(0.2, 0.9, 0.55), vec3(1.0, 0.8, 0.2), h * 2.0 - 1.0);
-        color = fade < 0.0 && bright > 1.5 ? vec3(1.0, 0.35, 0.95) : fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : old > 0.5 && bright < 0.5 ? vec3(0.62, 0.56, 0.68) * (0.6 + 0.4 * h) * fade : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
+        color = fade < 0.0 && bright > 2.5 ? bright > 3.5 ? vec3(0.04, 0.03, 0.02) : vec3(1.0, 0.48, 0.0) : fade < 0.0 && bright > 1.5 ? vec3(1.0, 0.35, 0.95) : fade < -1.5 ? mix(vec3(1.0, 0.95, 0.0), vec3(1.0, 0.25, 0.2), bright) : fade < 0.0 ? vec3(1.0) : old > 0.5 && bright < 0.5 ? vec3(0.62, 0.56, 0.68) * (0.6 + 0.4 * h) * fade : c * (0.6 + 0.4 * min(1.0, bright * 3.0)) * fade;
       }"""
     const val FRAGMENT = """
       precision mediump float;

@@ -1,4 +1,5 @@
 // Draws the live points, or the map with the way walked. The same picture as LiveView.kt draws on Android.
+import { arrowhead, heading } from './arrowhead.ts';
 import { type Drawn, type Picked, VIEW_LIMITS, type ViewLimits } from './measuring.ts';
 import { level, type LiveMessage, type MapMessage, type Matrix, POINT_BYTES, STILL } from './messages.ts';
 import { choose, nextBudget, pick, project, type Tile, Tiles, Way } from './tiles.ts';
@@ -11,6 +12,7 @@ const FINER = 4; // so many more points once nothing moves
 const BEGIN = 500_000; // points in the first picture
 const LOOK_MS = 4;
 const MARK_SIZE = 16; // CSS pixels
+const SCANNER_SIZE = 24; // from its middle to the tip
 const PICTURE_SIDE = 800;
 const PLACE = 0, BRIGHT = 1; // of points
 const FROM = 0, TO = 1, CORNER = 2; // of lines
@@ -60,9 +62,13 @@ const LINE_FRAGMENT = `
   uniform vec3 color;
   void main() { gl_FragColor = vec4(color, 1.0); }`;
 
+const FLAT_VERTEX = `
+  attribute vec2 place; // on the screen, from -1 to 1
+  void main() { gl_Position = vec4(place, 0.0, 1.0); }`;
+
 type Program = { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null };
 type Things = {
-  points: Program; lines: Program; live: WebGLBuffer; way: WebGLBuffer; marks: WebGLBuffer; measured: WebGLBuffer;
+  points: Program; lines: Program; flat: Program; live: WebGLBuffer; way: WebGLBuffer; marks: WebGLBuffer; measured: WebGLBuffer; scanner: WebGLBuffer;
   livePoints: WebGLVertexArrayObject; markPoints: WebGLVertexArrayObject; wayLine: WebGLVertexArrayObject; marker: WebGLVertexArrayObject;
   measuredPoints: WebGLVertexArrayObject; measuredLine: WebGLVertexArrayObject;
   tiles: Map<Tile, { buffer: WebGLBuffer; points: WebGLVertexArrayObject; bytes: number }>;
@@ -138,6 +144,7 @@ export class Renderer {
   private limits = VIEW_LIMITS;
   private tiles = new Tiles(VIEW_LIMITS.millions * 1e6);
   private pose = STILL;
+  private heading: number[] | null = null;
   private way = new Way(WAY);
   private marks = new Float32Array(0);
   private measured = new Float32Array(0);
@@ -288,6 +295,7 @@ export class Renderer {
     this.tiles = new Tiles(this.limits.millions * 1e6);
     this.way.clear();
     this.pose = STILL;
+    this.heading = null;
     this.freeTiles();
   }
 
@@ -414,13 +422,16 @@ export class Renderer {
     this.size(way, WAY * PLACE_BYTES);
     this.fill(marks, this.marks);
     this.fill(measured, this.measured);
-    // the scanner itself: a short line forward and one upward, in cm
-    this.fill(scanner, new Float32Array([0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0]));
     this.way.sent = 0;
     this.things = {
       points: this.program(VERTEX, FRAGMENT, { place: PLACE, bright: BRIGHT }),
       lines: this.program(LINE_VERTEX, LINE_FRAGMENT, { from: FROM, to: TO, corner: CORNER }),
-      live, way, marks, measured, livePoints: this.pointsFrom(live), markPoints: placesFrom(marks), wayLine: linesFrom(way, PLACE_BYTES), marker: linesFrom(scanner, 2 * PLACE_BYTES),
+      flat: this.program(FLAT_VERTEX, LINE_FRAGMENT, { place: PLACE }),
+      live, way, marks, measured, scanner, livePoints: this.pointsFrom(live), markPoints: placesFrom(marks), wayLine: linesFrom(way, PLACE_BYTES), marker: array(() => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, scanner);
+        gl.enableVertexAttribArray(PLACE);
+        gl.vertexAttribPointer(PLACE, 2, gl.FLOAT, false, 0, 0);
+      }),
       measuredPoints: placesFrom(measured), measuredLine: linesFrom(measured, PLACE_BYTES), tiles: new Map(),
     };
     gl.clearColor(0.063, 0.078, 0.094, 1);
@@ -450,6 +461,23 @@ export class Renderer {
     }
     this.waiting = [];
     this.parts = this.parts.filter((p) => now - p.time <= this.keepMs);
+  }
+
+  /** The scanner itself */
+  private drawScanner(t: Things, camera: Matrix) {
+    const { gl, canvas, showMap } = this;
+    const pose = showMap ? this.pose : this.level;
+    this.heading = heading(pose, this.heading);
+    const [x, y, , w] = project(camera, ...(showMap ? this.scanner().map((v) => 100 * v) : [0, 0, 0]) as [number, number, number]);
+    if (w < 0.1) return; // behind the viewer
+    const flat = arrowhead(this.heading, this.turn, this.height, SCANNER_SIZE * devicePixelRatio);
+    this.fill(t.scanner, flat.map((v, i) => (i % 2 ? y / w + 2 * v / canvas.height : x / w + 2 * v / canvas.width)));
+    gl.useProgram(t.flat.program);
+    gl.bindVertexArray(t.marker);
+    gl.uniform3f(t.flat.at('color'), 0.04, 0.03, 0.02);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.uniform3f(t.flat.at('color'), 1, 0.48, 0);
+    gl.drawArrays(gl.TRIANGLES, 6, 6);
   }
 
   /** @param finer so many points instead of what the time for a picture allows */
@@ -499,11 +527,11 @@ export class Renderer {
       }
     }
 
-    gl.useProgram(t.lines.program);
-    gl.uniformMatrix4fv(t.lines.at('camera'), false, camera);
-    gl.uniform2f(t.lines.at('screen'), canvas.width, canvas.height);
+    gl.disable(gl.DEPTH_TEST); // way and scanner are always seen
     if (showMap) {
-      gl.disable(gl.DEPTH_TEST); // way and scanner are always seen
+      gl.useProgram(t.lines.program);
+      gl.uniformMatrix4fv(t.lines.at('camera'), false, camera);
+      gl.uniform2f(t.lines.at('screen'), canvas.width, canvas.height);
       gl.uniformMatrix4fv(t.lines.at('level'), false, STILL);
       gl.uniform1f(t.lines.at('width'), 5);
       gl.uniform3f(t.lines.at('color'), 1, 1, 1);
@@ -522,13 +550,8 @@ export class Renderer {
         gl.bindVertexArray(array);
         if (count) gl.drawArrays(gl.POINTS, 0, count);
       }
-      gl.useProgram(t.lines.program);
     }
-    gl.uniformMatrix4fv(t.lines.at('level'), false, showMap ? this.pose : this.level);
-    gl.uniform1f(t.lines.at('width'), 6);
-    gl.uniform3f(t.lines.at('color'), 1, 1, 1);
-    gl.bindVertexArray(t.marker);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 2);
+    this.drawScanner(t, camera);
     gl.enable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
     this.pictures++;
