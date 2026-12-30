@@ -507,6 +507,8 @@ export interface components {
             text: string;
         };
         LogStarts: {
+            /** @description Something is being recorded, so earlier starts were not looked for */
+            limited: boolean;
             starts: {
                 start: number;
                 /** Format: date-time */

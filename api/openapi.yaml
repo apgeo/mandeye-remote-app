@@ -577,8 +577,9 @@ components:
         text: { type: string, description: 'Oldest line first, with the time of the scanner''s clock' }
     LogStarts:
       type: object
-      required: [starts]
+      required: [starts, limited]
       properties:
+        limited: { type: boolean, description: 'Something is being recorded, so earlier starts were not looked for' }
         starts:
           type: array
           items:

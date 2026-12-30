@@ -299,7 +299,9 @@ def build(service, token, page=WEB):
         if off is not None:  # an answer without text counts as false
             return off
         try:
-            return web.json_response(await service.statistics(request.remote))
+            found = await service.statistics(request.remote)
+            off = switched_off("statistics")  # perhaps meanwhile
+            return web.json_response(found) if off is None else off
         except (TimeoutError, asyncio.TimeoutError):
             return error(503, "busy", "The scanner's computer does not answer in time.")
 
@@ -321,7 +323,7 @@ def build(service, token, page=WEB):
         return handler
 
     async def log_starts(_, __, gone):
-        return {"starts": await service.journal.starts(gone)}
+        return await service.log_starts(gone)
 
     async def log_part(request, start, gone):
         part, level = request.query.get("part", ""), request.query.get("level", "all")
