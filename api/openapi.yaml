@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.5.0
+  version: 1.6.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -99,6 +99,107 @@ paths:
             text/event-stream:
               schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/switches:
+    get:
+      operationId: getSwitches
+      summary: Whether statistics and logs may be read on this scanner (since 1.6.0)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Switches' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: putSwitches
+      summary: Allow or forbid them, for every phone. What is left out stays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                statistics: { type: boolean }
+                logs: { type: boolean }
+      responses:
+        '200':
+          description: As it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Switches' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }  # not_allowed: forbidden in the settings of the scanner itself
+        '503': { $ref: '#/components/responses/Error' }  # not_saved: it counts only until the next start
+  /v1/statistics:
+    get:
+      operationId: getStatistics
+      summary: What the scanner's computer is doing right now (since 1.6.0)
+      description: |
+        Every request reads once and compares with the one before; the first one takes a second longer. Without requests nothing is
+        read, and nothing is ever stored. `null` means that it cannot be read.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Statistics' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }  # switched_off or not_allowed
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/logs:
+    get:
+      operationId: getLog
+      summary: One part of the scanner's system log (since 1.6.0)
+      description: |
+        Access codes, passwords and places are taken out. When there is too much, the newest lines are sent. While something is being
+        recorded, only the newest lines are looked at. Only one log is read at a time.
+      parameters:
+        - { name: part, in: query, required: true, schema: { $ref: '#/components/schemas/LogPart' } }
+        - { name: start, in: query, schema: { type: integer, minimum: -999, maximum: 0, default: 0 }, description: '0: since the scanner was switched on. -1: the time before, and so on' }
+        - { name: level, in: query, schema: { type: string, enum: [all, warnings], default: all } }
+      responses:
+        '200':
+          description: OK, also when there are no lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Log' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }  # no_start: not in the log any more
+        '409': { $ref: '#/components/responses/Error' }  # switched_off, not_allowed, or recording: one has just begun, ask again
+        '503': { $ref: '#/components/responses/Error' }  # busy, no_access, no_log or log_silent
+  /v1/logs/starts:
+    get:
+      operationId: listStarts
+      summary: The starts of the scanner that are in its log, newest first (since 1.6.0)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogStarts' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/logs/lidar:
+    get:
+      operationId: getLidarEvents
+      summary: What happened to the lidar since a start, made from the log (since 1.6.0)
+      parameters:
+        - { name: start, in: query, schema: { type: integer, minimum: -999, maximum: 0, default: 0 }, description: '0: since the scanner was switched on. -1: the time before, and so on' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LidarEvents' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /v1/surveys:
     get:
       operationId: listSurveys
@@ -459,8 +560,165 @@ components:
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, media, power-off, wake, way] }
+          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs] }
         lidar_rest_after_s: { type: [number, 'null'], description: 'So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that' }
+    Switches:
+      type: object
+      description: 'on; off: switched off in the app; never: forbidden in the settings of the scanner itself'
+      required: [statistics, logs]
+      properties:
+        statistics: { type: string, enum: ['on', 'off', never] }
+        logs: { type: string, enum: ['on', 'off', never] }
+    LogPart:
+      type: string
+      enum: [recorder, phone, live, wifi, time, kernel]
+    Log:
+      type: object
+      required: [part, start, lines, cut, limited, text]
+      properties:
+        part: { $ref: '#/components/schemas/LogPart' }
+        start: { type: integer }
+        lines: { type: integer }
+        cut: { type: boolean, description: There are older lines that are not in the text }
+        limited: { type: boolean, description: 'Something is being recorded, so only the newest lines were looked at' }
+        text: { type: string, description: 'Oldest line first, with the time of the scanner''s clock' }
+    LogStarts:
+      type: object
+      required: [starts]
+      properties:
+        starts:
+          type: array
+          items:
+            type: object
+            required: [start, first_at, last_at]
+            properties:
+              start: { type: integer }
+              first_at: { type: string, format: date-time }
+              last_at: { type: string, format: date-time }
+    LidarEvent:
+      type: object
+      required: [at, until, times, kind, level, text]
+      properties:
+        at: { type: string, format: date-time }
+        until: { type: [string, 'null'], format: date-time, description: The last time when it went on }
+        times: { type: integer }
+        kind: { type: string, enum: [link, found, recording, rest, fault, silence, clock, restart, alert] }
+        level: { type: string, enum: [info, warning, critical] }
+        text: { type: string }
+    LidarEvents:
+      type: object
+      required: [start, cut, limited, events]
+      properties:
+        start: { type: integer }
+        cut: { type: boolean, description: There are older events that are not listed }
+        limited: { type: boolean, description: 'Something is being recorded, so only the newest lines were looked at' }
+        events: { type: array, items: { $ref: '#/components/schemas/LidarEvent' }, description: Oldest first }
+    Statistics:
+      type: object
+      required: [seconds, cpu, memory, stick, internal, services, processes, wifi, lidars, clock]
+      properties:
+        seconds: { type: number, description: Time over which was measured }
+        cpu:
+          type: object
+          required: [load, cores, mhz, most_mhz, temp_c, fan_rpm]
+          properties:
+            load: { type: [number, 'null'], description: Percent of all cores together }
+            cores: { type: array, items: { type: [number, 'null'] }, description: Percent }
+            mhz: { type: [integer, 'null'] }
+            most_mhz: { type: [integer, 'null'] }
+            temp_c: { type: [number, 'null'] }
+            fan_rpm: { type: [integer, 'null'] }
+        memory:
+          type: object
+          required: [total_mb, available_mb, swap_used_mb]
+          properties:
+            total_mb: { type: [integer, 'null'] }
+            available_mb: { type: [integer, 'null'] }
+            swap_used_mb: { type: [integer, 'null'] }
+        stick:
+          type: object
+          description: The disk with the recordings
+          required: [read_mb_per_s, write_mb_per_s, busy, free_bytes, total_bytes]
+          properties:
+            read_mb_per_s: { type: [number, 'null'] }
+            write_mb_per_s: { type: [number, 'null'] }
+            busy: { type: [number, 'null'], description: Percent of the time }
+            free_bytes: { type: [integer, 'null'] }
+            total_bytes: { type: [integer, 'null'] }
+        internal:
+          type: object
+          description: The disk with the scanner's own programs
+          required: [free_bytes, total_bytes]
+          properties:
+            free_bytes: { type: [integer, 'null'] }
+            total_bytes: { type: [integer, 'null'] }
+        services:
+          type: array
+          description: The scanner's own programs, as far as they are installed
+          items:
+            type: object
+            required: [name, running, cpu, memory_mb, running_s, restarts]
+            properties:
+              name: { type: string, enum: [recorder, phone, live, time] }
+              running: { type: [boolean, 'null'] }
+              cpu: { type: [number, 'null'], description: Percent of one core }
+              memory_mb: { type: [number, 'null'] }
+              running_s: { type: [number, 'null'] }
+              restarts: { type: [integer, 'null'], description: By itself, since the scanner was switched on }
+        processes:
+          type: array
+          description: The other processes that use most. Only their names
+          items:
+            type: object
+            required: [name, cpu, memory_mb]
+            properties:
+              name: { type: string }
+              cpu: { type: [number, 'null'], description: Percent of one core }
+              memory_mb: { type: number }
+        wifi:
+          description: 'How the scanner hears the phone that asks. Null: not over WiFi, or not known'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [signal_dbm, send_mbit, receive_mbit, failed]
+              properties:
+                signal_dbm: { type: [integer, 'null'] }
+                send_mbit: { type: [number, 'null'], description: To the phone }
+                receive_mbit: { type: [number, 'null'] }
+                failed: { type: [integer, 'null'], description: Packets that never reached the phone since it joined }
+        lidars:
+          type: array
+          items:
+            type: object
+            required: [serial, model, points_per_s, points_normal, imu_per_s, imu_normal, temp_c, faults]
+            properties:
+              serial: { type: string }
+              model: { type: [string, 'null'] }
+              points_per_s: { type: [number, 'null'], description: Packets }
+              points_normal: { type: [integer, 'null'], description: 'Null: not known for this model' }
+              imu_per_s: { type: [number, 'null'] }
+              imu_normal: { type: [integer, 'null'] }
+              temp_c: { type: [number, 'null'] }
+              faults:
+                description: 'Everything it reports right now, also what is no reason for an alert. Null: the recorder does not tell'
+                oneOf:
+                  - type: 'null'
+                  - type: array
+                    items:
+                      type: object
+                      required: [id, level, text]
+                      properties:
+                        id: { type: string }
+                        level: { type: string, enum: [info, warning, error, fatal, unknown] }
+                        text: { type: [string, 'null'] }
+        clock:
+          type: object
+          required: [lidar_ms, network_ns, network_ppb, network_steady]
+          properties:
+            lidar_ms: { type: [number, 'null'], description: 'Between the clocks of lidar and scanner, without a sign, as the recorder sees it; includes the way through the network' }
+            network_ns: { type: [integer, 'null'], description: 'The clock of the network port, by which the lidar sets its own, against the scanner''s; from the log of the time service' }
+            network_ppb: { type: [integer, 'null'], description: How much faster it must run for that }
+            network_steady: { type: [boolean, 'null'] }
     CommandResult:
       type: object
       required: [result, state, reason, message]

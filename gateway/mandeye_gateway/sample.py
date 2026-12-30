@@ -26,6 +26,7 @@ class Sample:
     data_flowing: Optional[bool] = None
     resting: Optional[bool] = None  # None: this controller never lets it rest
     begins: bool = False  # the controller is preparing a recording
+    clock_off_s: Optional[float] = None  # between the clocks of lidar and scanner, without a sign; including the way through the network
     lidar_rest: Optional[str] = None  # "resting" or "waking", from health.Rest
     last_file: Optional[str] = None
     last_file_points: Optional[int] = None
@@ -79,6 +80,9 @@ def parse_status(status) -> Sample:
         s.data_flowing = lidar["data_flowing"]
     if isinstance(lidar.get("resting"), bool):
         s.resting = lidar["resting"]
+    clock_off = _number(_dict(lidar.get("LivoxLidarInfo")).get("m_time_diff"))
+    if s.data_flowing:  # otherwise it is that of the last packet
+        s.clock_off_s = clock_off
     infos, points, imu = _list(multi.get("LivoxLidarInfo")), _list(multi.get("lidar")), _list(multi.get("imu"))
     for i, info in enumerate(infos):
         info = _dict(info)

@@ -52,6 +52,20 @@ install)
   grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
   python3 -c 'import urllib.request as u; assert b"MANDEYE" in u.urlopen("http://10.55.0.1:8080/").read()' || fail "no web page"
   grep -q '^http://10.55.0.1:8080/#token=[0-9a-f]\{32\}$' /tmp/install || fail "no link for the browser"
+  grep -q '^SupplementaryGroups=systemd-journal$' /etc/systemd/system/mandeye-gateway.service || fail "the service may not read the log"
+  allowed() { PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -c 'import mandeye_gateway.config as c; x = c.load("/etc/mandeye-gateway.toml"); print(x.statistics.allowed, x.logs.allowed)'; }
+  cp -p /etc/mandeye-gateway.toml /tmp/settings; mkdir -p /var/lib/mandeye-gateway; touch /var/lib/mandeye-gateway/statistics-off  # as the app leaves it
+  mandeye-remote statistics off >/dev/null; mandeye-remote logs off >/dev/null; [ "$(allowed)" = "False False" ] || fail "statistics and logs not forbidden: $(allowed)"
+  mandeye-remote logs on >/dev/null; [ "$(allowed)" = "False True" ] || fail "wrong one allowed"
+  [ -e /var/lib/mandeye-gateway/statistics-off ] || fail "the choice of the app is lost"
+  mandeye-remote statistics on >/dev/null; [ "$(allowed)" = "True True" ] && [ ! -e /var/lib/mandeye-gateway/statistics-off ] || fail "not allowed again"
+  ! mandeye-remote statistics maybe 2>/dev/null || fail "accepted a wrong word"
+  cmp /tmp/settings /etc/mandeye-gateway.toml || fail "other settings changed"
+  sed -i '/^\[statistics\]/,/^\[/{/^allowed/d}' /etc/mandeye-gateway.toml; mandeye-remote statistics off >/dev/null; [ "$(allowed)" = "False True" ] || fail "a missing line is not added"
+  sed -i '/^\[statistics\]/,$d' /etc/mandeye-gateway.toml; mandeye-remote statistics off >/dev/null; [ "$(allowed)" = "False True" ] || fail "settings of an older version"
+  cp -p /tmp/settings /etc/mandeye-gateway.toml
+  [ "$(stat -c '%a %U' /tmp/settings)" = "$(stat -c '%a %U' /etc/mandeye-gateway.toml)" ] || fail "other rights on the settings"
+  touch /var/lib/mandeye-gateway/logs-off
   echo "  installed twice without internet, settings valid, gateway runs";;
 uninstall)
   mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }
@@ -62,5 +76,6 @@ uninstall)
   ! grep -iE 'mandeye|policy-rc|NetworkManager' /tmp/left || fail "left files behind"
   [ ! -s /tmp/left ] || echo "  written by Debian packages:" $(cat /tmp/left)
   cmp -s /ctl/control_program /opt/mandeye/control_program || fail "original controller not restored"
+  [ ! -e /var/lib/mandeye-gateway ] || fail "left what the app switched off"
   echo "  removed, the original controller is back";;
 esac

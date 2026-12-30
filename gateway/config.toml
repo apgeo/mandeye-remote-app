@@ -17,6 +17,7 @@ throttled_file = ""                         # default: ask vcgencmd
 temperature_file = "/sys/class/thermal/thermal_zone0/temp"
 lidar_link_file = "/sys/class/net/eth0/carrier"  # the network port of the lidar
 power_off_file = "/run/mandeye-gateway/power-off"  # asks the service mandeye-poweroff to switch the scanner off; "": not from the app
+switches = "/var/lib/mandeye-gateway"       # here it remembers that somebody switched statistics or logs off in the app; "": until it starts again
 
 [limits]                                    # first guesses, to be adjusted with the real scanner
 no_new_file_s = 15.0                        # the controller saves a file every 5 s
@@ -58,6 +59,14 @@ allowed = true
 while_recording = false                     # it takes time from the stick and from the WiFi
 most_mb_per_s = 0.0                         # 0: as fast as it goes
 at_once = 2                                 # files sent at the same time, to all phones together
+
+[statistics]                                # what the computer is doing, for the app
+allowed = true                              # false: nobody can switch it on. It reads only while somebody looks at it, and never writes
+
+[logs]                                      # the scanner's system log, for the app
+allowed = true
+most_kb = 1000                              # in one answer; the newest lines count
+lines_while_recording = 500                 # then only so many are looked at
 
 [map]                                       # the map calculated on the scanner
 points_most = 4000000                       # with more, every second point is given up, evenly; 8 bytes each

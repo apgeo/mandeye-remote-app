@@ -115,6 +115,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/switches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether statistics and logs may be read on this scanner (since 1.6.0) */
+        get: operations["getSwitches"];
+        /** Allow or forbid them, for every phone. What is left out stays */
+        put: operations["putSwitches"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/statistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the scanner's computer is doing right now (since 1.6.0)
+         * @description Every request reads once and compares with the one before; the first one takes a second longer. Without requests nothing is
+         *     read, and nothing is ever stored. `null` means that it cannot be read.
+         */
+        get: operations["getStatistics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One part of the scanner's system log (since 1.6.0)
+         * @description Access codes, passwords and places are taken out. When there is too much, the newest lines are sent. While something is being
+         *     recorded, only the newest lines are looked at. Only one log is read at a time.
+         */
+        get: operations["getLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/logs/starts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The starts of the scanner that are in its log, newest first (since 1.6.0) */
+        get: operations["listStarts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/logs/lidar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What happened to the lidar since a start, made from the log (since 1.6.0) */
+        get: operations["getLidarEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/surveys": {
         parameters: {
             query?: never;
@@ -388,9 +482,150 @@ export interface components {
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "media" | "power-off" | "wake" | "way")[];
+            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs")[];
             /** @description So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that */
             lidar_rest_after_s?: number | null;
+        };
+        /** @description on; off: switched off in the app; never: forbidden in the settings of the scanner itself */
+        Switches: {
+            /** @enum {string} */
+            statistics: "on" | "off" | "never";
+            /** @enum {string} */
+            logs: "on" | "off" | "never";
+        };
+        /** @enum {string} */
+        LogPart: "recorder" | "phone" | "live" | "wifi" | "time" | "kernel";
+        Log: {
+            part: components["schemas"]["LogPart"];
+            start: number;
+            lines: number;
+            /** @description There are older lines that are not in the text */
+            cut: boolean;
+            /** @description Something is being recorded, so only the newest lines were looked at */
+            limited: boolean;
+            /** @description Oldest line first, with the time of the scanner's clock */
+            text: string;
+        };
+        LogStarts: {
+            starts: {
+                start: number;
+                /** Format: date-time */
+                first_at: string;
+                /** Format: date-time */
+                last_at: string;
+            }[];
+        };
+        LidarEvent: {
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: date-time
+             * @description The last time when it went on
+             */
+            until: string | null;
+            times: number;
+            /** @enum {string} */
+            kind: "link" | "found" | "recording" | "rest" | "fault" | "silence" | "clock" | "restart" | "alert";
+            /** @enum {string} */
+            level: "info" | "warning" | "critical";
+            text: string;
+        };
+        LidarEvents: {
+            start: number;
+            /** @description There are older events that are not listed */
+            cut: boolean;
+            /** @description Something is being recorded, so only the newest lines were looked at */
+            limited: boolean;
+            /** @description Oldest first */
+            events: components["schemas"]["LidarEvent"][];
+        };
+        Statistics: {
+            /** @description Time over which was measured */
+            seconds: number;
+            cpu: {
+                /** @description Percent of all cores together */
+                load: number | null;
+                /** @description Percent */
+                cores: (number | null)[];
+                mhz: number | null;
+                most_mhz: number | null;
+                temp_c: number | null;
+                fan_rpm: number | null;
+            };
+            memory: {
+                total_mb: number | null;
+                available_mb: number | null;
+                swap_used_mb: number | null;
+            };
+            /** @description The disk with the recordings */
+            stick: {
+                read_mb_per_s: number | null;
+                write_mb_per_s: number | null;
+                /** @description Percent of the time */
+                busy: number | null;
+                free_bytes: number | null;
+                total_bytes: number | null;
+            };
+            /** @description The disk with the scanner's own programs */
+            internal: {
+                free_bytes: number | null;
+                total_bytes: number | null;
+            };
+            /** @description The scanner's own programs, as far as they are installed */
+            services: {
+                /** @enum {string} */
+                name: "recorder" | "phone" | "live" | "time";
+                running: boolean | null;
+                /** @description Percent of one core */
+                cpu: number | null;
+                memory_mb: number | null;
+                running_s: number | null;
+                /** @description By itself */
+                restarts: number | null;
+            }[];
+            /** @description The other processes that use most. Only their names */
+            processes: {
+                name: string;
+                /** @description Percent of one core */
+                cpu: number | null;
+                memory_mb: number;
+            }[];
+            /** @description How the scanner hears the phone that asks. Null: not over WiFi, or not known */
+            wifi: null | {
+                signal_dbm: number | null;
+                /** @description To the phone */
+                send_mbit: number | null;
+                receive_mbit: number | null;
+                /** @description Packets that never reached the phone since it joined */
+                failed: number | null;
+            };
+            lidars: {
+                serial: string;
+                model: string | null;
+                /** @description Packets */
+                points_per_s: number | null;
+                /** @description Null: not known for this model */
+                points_normal: number | null;
+                imu_per_s: number | null;
+                imu_normal: number | null;
+                temp_c: number | null;
+                /** @description Everything it reports right now, also what is no reason for an alert. Null: the recorder does not tell */
+                faults: null | {
+                    id: string;
+                    /** @enum {string} */
+                    level: "info" | "warning" | "error" | "fatal" | "unknown";
+                    text: string | null;
+                }[];
+            }[];
+            clock: {
+                /** @description Between the clocks of lidar and scanner, without a sign, as the recorder sees it; includes the way through the network */
+                lidar_ms: number | null;
+                /** @description The clock of the network port, by which the lidar sets its own, against the scanner's; from the log of the time service */
+                network_ns: number | null;
+                /** @description How much faster it must run for that */
+                network_ppb: number | null;
+                network_steady: boolean | null;
+            };
         };
         CommandResult: {
             /** @enum {string} */
@@ -663,6 +898,162 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getSwitches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Switches"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putSwitches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    statistics?: boolean;
+                    logs?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Switches"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getStatistics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Statistics"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getLog: {
+        parameters: {
+            query: {
+                part: components["schemas"]["LogPart"];
+                /** @description 0: since the scanner was switched on. -1: the time before, and so on */
+                start?: number;
+                level?: "all" | "warnings";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, also when there are no lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Log"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listStarts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogStarts"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getLidarEvents: {
+        parameters: {
+            query?: {
+                /** @description 0: since the scanner was switched on. -1: the time before, and so on */
+                start?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LidarEvents"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listSurveys: {

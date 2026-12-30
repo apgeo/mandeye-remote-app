@@ -93,6 +93,23 @@ own_works)
   ! ip -4 address show dev wlan0 | grep -q 192.168.4.1 || fail "old address still there"
   for s in hostapd dnsmasq; do ! systemctl is-active --quiet $s || fail "$s still runs"; done
   ok "phone joins the new access point ($(iw dev wlan0 info | sed -n 's/.*channel \([0-9]*\).*/channel \1/p')), gateway answers, SSH and controller closed";;
+logs_and_statistics)  # with systemd, its journal and a radio, and only the rights of the service
+  get() { phone curl -s -m 25 -H "X-Mandeye-Token: $(part token)" "$(part url)/v1/$1"; }
+  put() { phone curl -s -m 9 -X PUT -H "X-Mandeye-Token: $(part token)" -H 'Content-Type: application/json' -d "$1" "$(part url)/v1/switches"; }
+  get 'logs?part=phone&start=0&level=all' > /run/answer; grep -q 'listening on' /run/answer || { head -c 600 /run/answer; fail "no log of the service"; }
+  get 'logs?part=kernel&start=0&level=all' | grep -q . || fail "no log of the kernel"
+  get 'logs?part=wifi&start=0&level=all' > /run/answer; ! grep -qF "$(part password)" /run/answer && ! grep -qF "$(part token)" /run/answer || fail "a secret in the log"
+  get statistics > /run/statistics; python3 -c '
+import json; x = json.load(open("/run/statistics")); w = x["wifi"]; print("    signal", w and w["signal_dbm"], "dBm; services", [(s["name"], s["cpu"], s["memory_mb"], s["restarts"]) for s in x["services"]])
+assert w and w["signal_dbm"] < 0, w
+assert all(s["running"] and s["memory_mb"] and s["cpu"] is not None and s["restarts"] is not None for s in x["services"] if s["name"] in ("recorder", "phone")), x["services"]' || fail "statistics"
+  put '{"statistics": false}' | grep -q '"statistics": *"off"' || fail "not switched off"
+  [ "$(find /var/lib/mandeye-gateway -printf '%m %U %f\n' | sort | tr '\n' ,)" = "$(printf '644 %s statistics-off,700 %s mandeye-gateway,' "$(id -u pi)" "$(id -u pi)")" ] || { ls -laR /var/lib/mandeye-gateway; fail "kept in another way"; }
+  systemctl restart mandeye-gateway; gateway || fail "gateway does not answer"
+  get statistics | grep -q 'switched off' || fail "on again after a restart"
+  mandeye-remote statistics off >/dev/null; gateway || fail "gateway does not answer"; put '{"statistics": true}' >/dev/null; get statistics | grep -q '"error"\|orbidden\|settings' || fail "the app may allow what the settings forbid"
+  mandeye-remote statistics on >/dev/null; gateway || fail "gateway does not answer"; get statistics | grep -q '"services"' || fail "not on again"
+  ok "logs, statistics and their switches with the rights of the service";;
 replug)
   phone_stop; ip netns delete phone 2>/dev/null || true; sleep 1
   modprobe -r mac80211_hwsim; sleep 2; ! systemctl is-active --quiet mandeye-ap || fail "access point runs without adapter"
@@ -105,7 +122,9 @@ broken) mkdir -p /etc/systemd/system/mandeye-ap.service.d; printf '[Service]\nEx
 replace_fails)
   ! sh $setup --interface wlan0 --country RO --replace-wifi > /tmp/out 2>&1 || fail "reported success"
   tail -1 /tmp/out | grep -q 'ssid=TEST-AP' || { tail -3 /tmp/out; fail "no code for the old access point"; }; ok "gives up and brings the old one back";;
-keep) sh $setup --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail install; }; ok installed;;
+keep)
+  i=0; until ip -4 address show dev wlan0 | grep -q inet || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done  # dhcpcd sets it some seconds after the start
+  sh $setup --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail install; }; ok installed;;
 kept_works)
   printf '%s' "$(code)" | grep -q 'url=http://192.168.4.1:8080&.*ssid=TEST-AP&password=old%20pass%26word%3D1&' || fail "wrong code"
   phone_joins TEST-AP 'old pass&word=1' || fail "phone cannot join"

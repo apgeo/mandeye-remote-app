@@ -22,6 +22,8 @@ make a backup of the scanner first.
 | `sudo mandeye-remote poweroff off` | The app may no longer switch the scanner off; `on` allows it again |
 | `sudo mandeye-remote rest 10` | The lidar goes to rest after 10 minutes without a recording (5 after the installation); `rest off`: never |
 | `sudo mandeye-remote usb2 off` | A USB 3 stick is no longer changed to USB 2 when the scanner starts; `on` does it again |
+| `sudo mandeye-remote statistics off` | No phone may read statistics, whatever is chosen in the app; `on` allows it again |
+| `sudo mandeye-remote logs off` | The same for the logs of the scanner |
 | `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
 
 What it changes:
@@ -30,7 +32,9 @@ What it changes:
   version 0.82 is installed. Version and hardware profile are read from the program itself, so it does not matter whether it came
   from a Debian package or was built on the scanner. The originals are kept in `/var/lib/mandeye-remote/original/`. A program that
   somebody puts in later is not touched by `uninstall`.
-- **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller.
+- **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller. It is in the
+  group `systemd-journal`, to read the scanner's log when the app asks for it. `/var/lib/mandeye-gateway` remembers what was switched off in the app, as
+  empty files. Logs and statistics themselves are never stored.
 - **Live view and map:** a second service from the same folder, which receives copies of the lidar's network packets. It works only while
   a phone shows the view. The map also goes on while the app follows a recording (setting "Map from the start of the recording"), and after the
   phone has gone for at most two hours, or about 15 minutes if nothing is recorded. At most 60 % of one processor core. `mandeye-remote live off` switches it off for good.

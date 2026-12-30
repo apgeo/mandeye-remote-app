@@ -26,18 +26,21 @@ throttled_file = "/tmp/fault-throttled"
 temperature_file = "/tmp/fault-temp"
 lidar_link_file = "/tmp/fault-link"
 power_off_file = "/tmp/power/power-off"
+switches = "/tmp/switches"
 [limits]
 lidar_dirty_window_s = ${DIRTY_WINDOW_S:-120.0}
 [copies]
 most_mb_per_s = ${COPY_MB_PER_S:-0.0}
 EOF
-  mkdir -p power
+  mkdir -p power switches
+  printf '{"__REALTIME_TIMESTAMP": "%s000000", "MESSAGE": "macb 1f00100000.ethernet eth0: Link is Up - 100Mbps/Full - flow control off", "SYSLOG_IDENTIFIER": "kernel", "_TRANSPORT": "kernel"}\n' "$(date +%s)" > journal
   # what the unit mandeye-poweroff does on a scanner; here the whole container ends
   while :; do if [ -e power/power-off ]; then rm power/power-off; sleep 2; kill 1; fi; sleep 0.2; done &
   echo 41000 > fault-temp; echo "${LIDAR_LINK:-1}" > fault-link
-  while :; do PYTHONPATH=/gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway --config gateway.toml || true; sleep 1; done &
+  while :; do PYTHONPATH=/gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway --config gateway.toml 2>&1 || true; sleep 1; done | journalctl --write mandeye-gateway.service python3 &
 fi
+# what it says goes to the stand-in for the journal, which passes it on
 while :; do
-  tail -f /dev/null | $CONTROLLER_PREFIX "${CONTROLLER:-/build/control_program}" || echo "controller ended"
+  tail -f /dev/null | $CONTROLLER_PREFIX "${CONTROLLER:-/build/control_program}" 2>&1 || echo "controller ended"
   sleep "${RESTART_DELAY:-2}"
-done
+done | journalctl --write mandeye_controller.service control_program
