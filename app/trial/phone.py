@@ -878,6 +878,7 @@ def maintenance(s):
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
     wait("of 1041 packets/s", 10)
     assert looking > 5 * behind, (looking, behind)
+    down_to("statistics-off")
     tap("statistics-off")
     wait("switched off on this scanner, for every phone", 8)
     assert s.call("GET", "/v1/switches")["statistics"] == "off"
