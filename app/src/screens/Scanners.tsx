@@ -3,11 +3,10 @@ import { Text, TextInput, View } from 'react-native';
 import type { Connection } from '../connect.ts';
 import { sameScanner } from '../scanners.ts';
 import { Button, Card, color, Row, s } from '../ui.tsx';
-import type { Info } from '../view.ts';
 
 /** The scanners this phone knows. Tap one to use it. */
 export function Scanners(p: {
-  list: Connection[]; used: Connection | null; info: Info | null;
+  list: Connection[]; used: Connection | null;
   onUse: (c: Connection | null) => void; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void;
 }) {
   const [change, setChange] = useState<{ c: Connection; name: string } | null>(null);
@@ -15,7 +14,6 @@ export function Scanners(p: {
   const known = p.used && !p.list.some((c) => sameScanner(c, p.used!)) ? [...p.list, p.used] : p.list; // a browser keeps no list
   return known.map((c) => {
     const used = !!p.used && sameScanner(c, p.used);
-    const version = used && p.info?.controller.version;
     return (
       <Card key={`${c.ssid} ${c.url} ${c.token}`}>
         {change?.c === c ? (
@@ -30,7 +28,6 @@ export function Scanners(p: {
           <>
             <Text testID={used ? 'used' : undefined} style={s.heading}>{c.name}{used ? ', in use' : ''}</Text>
             <Row name={c.ssid ? 'WiFi' : 'Address'} value={c.ssid ?? c.url.replace(/^https?:\/\//, '')} />
-            {used && p.info && <Row name="Software" value={`${p.info.gateway_version}${version ? `, recording ${version}` : ''}`} />}
             {used ? (
               <View style={s.buttons}>
                 <Button label="Rename" onPress={() => setChange({ c, name: c.name })} />

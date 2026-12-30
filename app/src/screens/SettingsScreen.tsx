@@ -3,11 +3,12 @@ import { Linking, Platform, Text, View } from 'react-native';
 import { Connect } from '../Connect'; // without extension: Connect.web.tsx takes its place in a browser
 import type { Connection } from '../connect.ts';
 import { Button, Card, s } from '../ui.tsx';
-import type { Info } from '../view.ts';
+import type { Info, Status } from '../view.ts';
 import type { Workflow } from '../workflow.ts';
 import { MapSettings } from './MapSettings.tsx';
 import { OdometrySettings } from './OdometrySettings.tsx';
 import { Scanners } from './Scanners.tsx';
+import { Versions } from './Versions.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
 
 export type Mode = { kind: 'none' } | { kind: 'demo' } | { kind: 'scanner'; connection: Connection };
@@ -16,7 +17,7 @@ const WAITS = [30, 60, 180];
 export function SettingsScreen(p: {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
   workflow: Workflow; onWorkflow: (w: Workflow) => void;
-  scanners: Connection[]; info: Info | null; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
+  scanners: Connection[]; info: Info | null; status: Status | null; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
   asked: Mode | null; onAsk: (m: Mode | null) => void; // a change that waits for a second press
 }) {
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
@@ -35,7 +36,7 @@ export function SettingsScreen(p: {
           </View>
         </Card>
       )}
-      <Scanners list={p.scanners} used={scanner} info={p.info} onRename={p.onRename} onRemove={p.onRemove}
+      <Scanners list={p.scanners} used={scanner} onRename={p.onRename} onRemove={p.onRemove}
         onUse={(connection) => change(connection ? { kind: 'scanner', connection } : { kind: 'none' })} />
       {p.mode.kind === 'demo' && (
         <Card>
@@ -56,6 +57,8 @@ export function SettingsScreen(p: {
       {Platform.OS === 'web'
         ? <Text testID="no-alerts" style={s.text}>Alerts need the Android app. This page shows problems only while it is open in front of you, and is silent when the phone is locked.</Text>
         : <Alerts {...p} />}
+
+      <Versions info={p.info} status={p.status} />
     </>
   );
 }

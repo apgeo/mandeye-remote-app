@@ -148,6 +148,7 @@ export default function App() {
     running.current = current;
   }, [now.link, now.status, current]);
   useEffect(() => { running.current = null; setFinished(null); setOpen(null); setTyped({}); setOffAt(null); setInfo(null); setAsked(null); }, [mode]);
+  const silent = !now.status || now.status.state === 'offline' || now.status.state === 'starting'; // the recording program tells its version only when it answers
   useEffect(() => {
     if (!link || now.link !== 'online') return;
     let open = true;
@@ -157,7 +158,7 @@ export default function App() {
     });
     ask();
     return () => { open = false; clearTimeout(again); };
-  }, [link, now.link]);
+  }, [link, now.link, silent]);
 
   const store = (key: string, value: unknown) => { AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {}); };
   const onRename = (c: Connection, name: string) => {
@@ -199,7 +200,7 @@ export default function App() {
               canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={(at) => { if (link === used.current) setOffAt(at); }} />}
             {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
             {tab === 'Settings' && mode && (
-              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} busy={isBusy(now.status)} asked={asked} onAsk={setAsked} onRename={onRename}
+              <SettingsScreen mode={mode} onMode={onMode} scanners={scanners} info={info} status={now.status} busy={isBusy(now.status)} asked={asked} onAsk={setAsked} onRename={onRename}
                 onRemove={(c) => keepScanners(known.current.filter((x) => !sameScanner(x, c)))} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
                 workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />
