@@ -11,6 +11,7 @@ import time
 
 from aiohttp import ClientPayloadError, web
 
+from .journal import PARTS, Left, Refused
 from .media import NAME, Incoming, looks_right
 
 IP_FREEBIND = 15  # allows listening before the access point has its address
@@ -272,6 +273,65 @@ def build(service, token, page=WEB):
     async def wake(_):
         return web.json_response(await asyncio.shield(service.wake()))
 
+    async def switches(request):
+        """Which of these may run on this scanner, for every phone"""
+        if request.method == "PUT":
+            wanted = {k: v for k, v in (await _body(request)).items() if k in service.switches.allowed}
+            if not wanted or not all(isinstance(v, bool) for v in wanted.values()):
+                return error(400, "bad_switch", "Expected: true or false for " + " or ".join(service.switches.allowed))
+            for name, on in wanted.items():
+                try:
+                    refused = service.switch(name, on)
+                except OSError:
+                    return error(503, "not_saved", "It counts now, but could not be stored: after the next start of the scanner it is as before.")
+                if refused:
+                    return error(409, *refused)
+        return web.json_response(service.switches.all())
+
+    def switched_off(name):
+        state = service.switches.state(name)
+        if state == "on":
+            return None
+        return error(409, "not_allowed" if state == "never" else "switched_off", "This is forbidden in the settings of the scanner itself." if state == "never" else "This is switched off on the scanner.")
+
+    async def statistics(request):
+        off = switched_off("statistics")
+        if off is not None:  # an answer without text counts as false
+            return off
+        try:
+            return web.json_response(await service.statistics(request.remote))
+        except (TimeoutError, asyncio.TimeoutError):
+            return error(503, "busy", "The scanner's computer does not answer in time.")
+
+    def log(read):
+        async def handler(request):
+            off = switched_off("logs")
+            if off is not None:
+                return off
+            start = request.query.get("start", "0")
+            if not re.fullmatch(r"0|-[1-9][0-9]{0,2}", start):
+                return error(400, "bad_start", "start must be 0 for this start of the scanner, -1 for the one before, and so on.")
+            gone = lambda: request.transport is None or request.transport.is_closing()  # noqa: E731
+            try:
+                return web.json_response(await read(request, int(start), gone))
+            except Refused as e:
+                return error(e.status, e.code, e.message)
+            except Left:
+                return error(503, "left", "Nobody waits for this any more.")
+        return handler
+
+    async def log_starts(_, __, gone):
+        return {"starts": await service.journal.starts(gone)}
+
+    async def log_part(request, start, gone):
+        part, level = request.query.get("part", ""), request.query.get("level", "all")
+        if part not in PARTS or level not in ("all", "warnings"):
+            raise Refused(400, "bad_part", f"part must be one of {', '.join(PARTS)}, and level all or warnings.")
+        return await service.logs(part, start, level == "warnings", gone)
+
+    async def log_lidar(_, start, gone):
+        return await service.lidar_events(start, gone)
+
     async def power_off(request):
         body = await _body(request)
         return web.json_response(await asyncio.shield(service.power_off(body.get("anyway") is True)))
@@ -286,6 +346,12 @@ def build(service, token, page=WEB):
     app.router.add_post("/v1/power/off", power_off)
     app.router.add_post("/v1/lidar/wake", wake)
     app.router.add_get("/v1/events", events)
+    app.router.add_get("/v1/switches", switches)
+    app.router.add_put("/v1/switches", switches)
+    app.router.add_get("/v1/statistics", statistics)
+    app.router.add_get("/v1/logs", log(log_part))
+    app.router.add_get("/v1/logs/starts", log(log_starts))
+    app.router.add_get("/v1/logs/lidar", log(log_lidar))
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", describe)
     app.router.add_get("/v1/surveys/{id}/files", files)

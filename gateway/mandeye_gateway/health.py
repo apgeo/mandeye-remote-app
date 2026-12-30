@@ -33,6 +33,16 @@ MB = 1024 * 1024
 # What Livox lidars report themselves ("HMS codes"). Every other one of the level warning or worse is a "lidar_fault".
 DIRTY = 0x0104
 FAULTS = {0x0102: "lidar_hot", 0x0103: "lidar_hot", 0x0111: "lidar_hot", 0x0112: "lidar_hot", 0x0114: "lidar_hot", 0x0115: "lidar_hot", 0x0116: "lidar_voltage"}
+# what the numbers mean, by Livox's description of the Mid-360
+FAULT_TEXT = {
+    0x0102: "Its surroundings are rather hot", 0x0103: "Its surroundings are hot", 0x0104: "Its window is dirty or covered", 0x0105: "Its firmware update failed",
+    0x0111: "It is hot inside", 0x0112: "It is very hot inside", 0x0113: "Its motion sensor does not work", 0x0114: "Its surroundings are very hot",
+    0x0115: "It is too hot and has stopped", 0x0116: "Its supply voltage is wrong", 0x0117: "Its settings are damaged", 0x0201: "Its mirror is warming up",
+    **dict.fromkeys(range(0x0210, 0x021A), "Its mirror does not turn as it should"),
+    0x0401: "Its network connection was disturbed", 0x0402: "The time from the scanner is missing or jumps", 0x0403: "The time comes in a version that it does not know",
+    0x0404: "The time pulse is wrong", 0x0405: "Its clock could not be set", 0x0406: "Its clock is set only roughly",
+    0x0407: "The time pulse is there, but no satellites", 0x0408: "The time pulse is there, but no time", 0x0409: "The satellite signal is wrong",
+}
 WARNING, ERROR = 2, 3
 FAULT_HOLD_S = 10.0
 

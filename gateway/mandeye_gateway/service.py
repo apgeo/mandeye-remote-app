@@ -2,14 +2,17 @@
 import asyncio
 import logging
 import os
+import re
 import time
 from datetime import datetime, timezone
 
-from . import API_VERSION, __version__, media, system
+from . import API_VERSION, __version__, media, stats, system
 from .health import Monitor, Rest
+from .journal import Journal
 from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
 from .surveys import Store, Tracker, inside
+from .switches import Switches
 
 log = logging.getLogger("mandeye_gateway")
 TICK_S = 1.0
@@ -44,6 +47,9 @@ class Service:
         self._listed = (None, {})  # survey and its files, for copying
         self.copies = 0  # files that are being sent
         self.receiving = set()  # pictures and voice notes that are just arriving
+        self.switches = Switches(config.switches, {"statistics": config.statistics.allowed, "logs": config.logs.allowed})
+        self.journal = Journal(config.logs, [config.token])
+        self._statistics = stats.Statistics(config)
         self._off_at = None
         self._alerts = []  # as of the tick before
         self._sent = (None, 0.0)
@@ -103,7 +109,7 @@ class Service:
         self._alerts = self.monitor.alert_list(now)
         self._keep_flushed(sample)
         for alert in raised:
-            log.warning("alert %s: %s", alert["code"], alert["message"])
+            log.warning("alert %s: %s%s%s", alert["code"], alert["message"], f" ({alert['lidar']})" if alert["lidar"] else "", f" [{alert['detail']}]" if alert["detail"] else "")
             self._send("alert", alert)
         for alert in cleared:
             log.info("cleared %s", alert["code"])
@@ -147,7 +153,8 @@ class Service:
                 "controller": {"version": c.get("version"), "hash": c.get("hash"), "hardware": c.get("hardware"),
                                "lidar_sdk": None},
                 "features": self.controller.features, "lidar_rest_after_s": c.get("lidar_rest_after_s"),
-                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True)) if yes]}
+                "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True),
+                                                ("statistics", True), ("logs", self.journal.there())) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -276,6 +283,37 @@ class Service:
             log.info("switching off, asked by the app")
             self._off_at = time.monotonic()
             return self._result()
+
+    # --- looking after the scanner --------------------------------------------------------------------------------
+
+    def switch(self, name, on):
+        """@return why this may not be changed, or None. OSError: it holds only until this service starts again"""
+        if self.switches.state(name) == "never":
+            return "not_allowed", "This is forbidden in the settings of the scanner itself."
+        if not on and name == "statistics":
+            self._statistics.forget()
+        self.switches.set(name, on)
+        return None
+
+    async def statistics(self, phone):
+        """Reads now, because somebody looks at it. Nothing here goes on afterwards."""
+        found = await self._statistics.read(phone, self.journal if self.switches.state("logs") == "on" else None)
+        s = self.sample
+        clock = {"lidar_ms": None if s.clock_off_s is None else round(s.clock_off_s * 1000, 1), **(found["clock"] or {"network_ns": None, "network_ppb": None, "network_steady": None})}
+        found["cpu"] = {**found["cpu"], "temp_c": s.cpu_temp_c}
+        found["stick"] = {**found["stick"], "free_bytes": s.free_bytes, "total_bytes": s.total_bytes}
+        return {**found, "clock": clock, "lidars": stats.lidars(s, self.monitor.lidar_list(s, time.monotonic()))}
+
+    def _records(self):
+        """Not while it starts: a scanner that finds no lidar stays so, and then its log matters most."""
+        return bool(is_busy(self.sample.state) or self.tracker.active)
+
+    async def logs(self, part, start, warnings, gone):
+        return await self.journal.part(part, start, warnings, gone, self._records)
+
+    async def lidar_events(self, start, gone):
+        interface = re.fullmatch(r"/sys/class/net/([\w.-]+)/carrier", self.config.lidar_link_file)
+        return await self.journal.about_lidar(start, interface[1] if interface else "eth0", gone, self._records)
 
     # --- copying recordings -----------------------------------------------------------------------------------------
 
