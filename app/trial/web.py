@@ -342,6 +342,10 @@ def rename(b, s):
         time.sleep(1)
         assert there()["name"] == "Ihre Halle", "replaced without asking"
         b.shot("rename-asks")
+        b.id("note").fill(f"Notiz {mine}")
+        b.tap("save")
+        b.see("Saved on the scanner, except for the name", 10, "message")
+        assert (there()["name"], there()["note"]) == ("Ihre Halle", f"Notiz {mine}"), there()
         b.tap("rename-mine" if mine else "rename-theirs")
         b.id("rename-asks").wait_for(state="detached", timeout=5000)
         kept = "Meine Halle" if mine else "Ihre Halle"

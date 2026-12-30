@@ -12,6 +12,8 @@ import { CopyCard } from './CopyCard.tsx';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 import { SurveyName } from './SurveyName.tsx';
 
+const SAVED = 'Saved on the scanner';
+
 /** Everything about one survey. Readable without the scanner, and it can get another name; only changing the other texts needs the scanner. */
 export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; copy: boolean; copyWait: number; drafts: Drafts; onBack: () => void }) {
   const { survey, here } = p.page;
@@ -23,6 +25,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
   const [forget, setForget] = useState(false);
   const onlyHere = [p.page.renamed && 'the new name', p.page.waiting && `${p.page.waiting} marks`, p.page.media && `${p.page.media} pictures or voice notes`].filter(Boolean).join(' and ');
   const can = p.online && here && !!p.link;
+  const said = message === SAVED && p.book.newName(p.page.key) !== null ? `${SAVED}, except for the name` : message; // that one waits, or was refused
   const v = verdict(survey);
   const followed = survey.active ? null : odometry()?.recording(survey.id) ?? null;
 
@@ -37,7 +40,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
     try {
       await p.book.describe(p.link, p.page.key, form);
       p.drafts.set(p.page.key, null);
-      setMessage('Saved on the scanner');
+      setMessage(SAVED);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e)); // what was typed stays in the form
     }
@@ -117,7 +120,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
         </Card>
       )}
       {!can && <Text style={s.dim}>Project, team and note can be changed while the scanner with this recording is connected.</Text>}
-      {message && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
+      {said && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{said}</Text>}
       <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget
         ? <Button testID="forget-yes" tone="bad" label={onlyHere ? `Remove, with ${onlyHere} only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); odometry()?.forgetMap(survey.id); p.onBack(); }} />

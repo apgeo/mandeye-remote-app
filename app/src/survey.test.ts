@@ -83,24 +83,28 @@ test('notes to send', () => {
 
 /** A scanner with these surveys, that can be out of reach. */
 function scanner(...surveys: Survey[]) {
-  const s = { surveys, reachable: true, sent: [] as string[], code: 200,
+  const s = { surveys, reachable: true, sent: [] as string[], code: 200, writable: true, older: false, // older: does not know expected_name
     link: null as unknown as ScannerLink,
     marks: (n = 0) => s.surveys[n].marks.map((m) => [m.at_s, m.kind, m.text]) };
   const find = (id: string) => s.surveys.find((x) => x.id === id);
   s.link = calls(async (method, path, body) => {
     if (!s.reachable) throw new Error('No connection');
-    if (path === '/v1/surveys') return { code: 200, body: JSON.stringify({ available: true, writable: true, surveys: s.surveys }) };
+    if (path === '/v1/surveys') return { code: 200, body: JSON.stringify({ available: true, writable: s.writable, surveys: s.surveys }) };
     const [, id, mark] = /surveys\/([^/]+)(?:\/marks\/(.+))?$/.exec(path)!;
     s.sent.push(`${method} ${mark ?? id}`);
     const x = find(decodeURIComponent(id));
     if (!x) return { code: 404, body: '404: Not Found' };
     if (s.code !== 200) return { code: s.code, body: '{"error":"x","message":"No room"}' };
-    if (!mark) Object.assign(x, JSON.parse(body!));
-    else {
+    if (!mark) {
+      const { expected_name: expected, ...details } = JSON.parse(body!);
+      if (!s.older && expected !== undefined && ![expected, details.name].includes(x.name)) return { code: 409, body: '{"error":"renamed","message":"Somebody else"}' };
+      Object.assign(x, details);
+    } else {
       x.marks = x.marks.filter((m) => m.id !== mark);
       if (method === 'PUT') x.marks.push({ text: null, at_s: null, phone_time: null, place: null, ...(JSON.parse(body!) as NewMark), id: mark, folder: null, file: null });
       x.marks.sort((a, b) => a.at_s! - b.at_s!);
     }
+    if (!s.writable) return { code: 503, body: '{"error":"not_saved","message":"Disk"}' }; // but it has it in its memory
     return { code: 200, body: JSON.stringify(x) };
   }) as ScannerLink;
   return s;
@@ -227,6 +231,20 @@ test('a full phone: pictures make room for marks, and what is not safe is said',
   assert.deepEqual([book.unsafe, book.full, book.unsent], [1, true, 2]);
   await book.send(s.link);
   assert.deepEqual([book.unsafe, book.unsent, s.marks().length], [0, 0, 2]);
+});
+
+test('a phone that keeps nothing: a mark does not cost every picture', async () => {
+  const s = scanner(running(), survey({ id: 'b', started_at: '2026-12-28T08:00:00Z' }));
+  const inner = memory();
+  let broken = false;
+  const book = open({ ...inner, setItem: async (k, v) => { if (broken) throw new Error('broken'); await inner.setItem(k, v); } });
+  await book.refresh(s.link);
+  const [one, two] = book.pages().map((p) => p.key);
+  for (const page of [one, two]) await book.addPicture(page, 'x'.repeat(5000));
+  broken = true;
+  const { id, mark } = newMark('Note', 1);
+  await book.mark(null, one, id, mark);
+  assert.deepEqual([book.unsafe, !!(await book.picture(one)), !!(await book.picture(two))], [1, true, false]); // the oldest was worth a try
 });
 
 test('marks made before the stored ones are read, and after another scanner was chosen', async () => {
@@ -383,7 +401,101 @@ test('a name changed on the scanner after the answer is asked about again, and t
   assert.deepEqual([s.sent, shown(book)], [[], ['Mine', null, true]]);
   s.surveys[0].name = 'Mine'; // the other one agrees
   await book.refresh(s.link);
-  assert.deepEqual([s.sent, shown(book), book.unsentNames], [[], ['Mine', null, false], 0]);
+  assert.deepEqual([s.sent, shown(book), book.unsentNames], [['PUT n1'], ['Mine', null, false], 0]);
+});
+
+test('a name that the scanner could not write is sent again, also when its list shows it', async () => {
+  const s = scanner(survey(NAMED));
+  const storage = memory();
+  const book = open(storage);
+  await book.refresh(s.link);
+  s.writable = false;
+  await book.rename(s.link, book.pages()[0].key, 'Lake');
+  await book.refresh(s.link);
+  assert.deepEqual([s.surveys[0].name, shown(book)[0], book.unsentNames], ['Lake', 'Lake', 1]);
+  Object.assign(s, { writable: true });
+  s.surveys[0].name = 'Hall'; // switched off before it was written
+  const again = open(storage);
+  await again.load();
+  await again.refresh(s.link);
+  assert.deepEqual([s.surveys[0].name, shown(again), again.unsentNames], ['Lake', ['Lake', null, false], 0]);
+
+  const deaf: ScannerLink = { ...s.link, describe: async () => ({ ...s.surveys[0] }) }; // says yes and does nothing
+  await again.rename(deaf, again.pages()[0].key, 'Pit');
+  assert.deepEqual([shown(again), again.unsentNames], [['Pit', 'Lake', false], 1]);
+  await again.rename(s.link, again.pages()[0].key, 'Pit \ud83d'); // half a character, which would come back as another one
+  assert.deepEqual([s.surveys[0].name, again.unsentNames], ['Pit', 0]);
+});
+
+test('two phones at the same moment: the second one is asked', async () => {
+  for (const older of [false, true]) {
+    const s = scanner(survey({ ...NAMED, name: null }));
+    s.older = older;
+    const book = open(memory());
+    await book.refresh(s.link);
+    const page = book.pages()[0].key;
+    const slow: ScannerLink = { ...s.link, describe: (...a) => { s.surveys[0].name = 'Theirs'; return s.link.describe(...a); } }; // after the list was read
+    await book.rename(slow, page, 'Mine');
+    assert.deepEqual([s.surveys[0].name, shown(book)], older ? ['Mine', ['Mine', null, false]] : ['Theirs', ['Mine', 'Theirs', true]]);
+    if (older) continue;
+    await book.refresh(s.link);
+    assert.equal(s.sent.length, 1);
+    await book.chooseName(s.link, page, true, 'Theirs');
+    assert.deepEqual([s.surveys[0].name, book.pages()[0].renamed], ['Mine', null]);
+  }
+});
+
+test('another name typed into the form replaces one that waits', async () => {
+  for (const [typed, there] of [['Pit', 'Pit'], [' ', null]]) {
+    const s = scanner(survey(NAMED));
+    const book = open(memory());
+    await book.refresh(s.link);
+    const page = book.pages()[0].key;
+    await book.rename(null, page, 'Lake');
+    await book.describe({ ...s.link, describe: async (id, d) => s.link.describe(id, { ...d, name: d.name?.trim() || null as any }) }, page, { name: typed!, note: 'wet' });
+    await book.refresh(s.link);
+    assert.deepEqual([s.surveys[0].name, s.sent.length, shown(book), book.newName(page)], [there, 1, [there, null, false], null]);
+  }
+});
+
+test('the form saves the other texts while the name is refused, and does not call it saved', async () => {
+  const s = scanner(survey(NAMED));
+  const book = open(memory());
+  await book.refresh(s.link);
+  const page = book.pages()[0].key;
+  s.code = 400;
+  await book.rename(s.link, page, 'Bad');
+  s.code = 200;
+  await book.describe(s.link, page, { name: 'Bad', note: 'wet' });
+  assert.deepEqual([s.surveys[0].name, s.surveys[0].note, book.newName(page)], ['Hall', 'wet', 'Bad']);
+});
+
+test('a list asked for before a change does not bring the old state back', async () => {
+  const s = scanner(survey(NAMED), survey({ id: 'n2', name: 'Pit', started_at: '2026-12-28T08:00:00Z' }));
+  const book = open(memory());
+  await book.refresh(s.link);
+  const page = book.pages()[0].key;
+  const { id, mark } = newMark('Note', 1);
+  let give = () => {};
+  const late: ScannerLink = { ...s.link, surveys: async () => {
+    const list = structuredClone(await s.link.surveys());
+    await new Promise<void>((done) => { give = done; });
+    return list;
+  } };
+  for (const change of [() => book.rename(s.link, page, 'Lake'), () => book.describe(s.link, page, { note: 'wet' }), () => book.mark(s.link, page, id, mark)]) {
+    const reading = book.refresh(late);
+    await new Promise(setImmediate);
+    s.surveys[1].files = 11; // the others are taken from it
+    await change();
+    const after = structuredClone(book.pages()[0].survey);
+    give();
+    await reading;
+    assert.deepEqual([book.pages()[0].survey, book.pages().map((p) => p.here)], [after, [true, true]]);
+  }
+  assert.deepEqual([book.pages()[0].survey.name, book.pages()[0].survey.note, book.marks(page).length, book.pages()[1].survey.files], ['Lake', 'wet', 1, 11]);
+  s.surveys[0].name = 'Theirs';
+  await book.refresh(s.link);
+  assert.equal(book.pages()[0].survey.name, 'Theirs'); // a newer list counts again
 });
 
 test('renamed twice before it is sent, or while it is sent, or when the answer was lost: no false question', async () => {
@@ -436,11 +548,14 @@ test('a new name does not go to a recording with the same folder on another stic
 
 test('a refused name is not sent for ever, one without an answer is', async () => {
   const s = scanner(survey(NAMED));
-  const book = open(memory());
-  await book.refresh(s.link);
-  const page = book.pages()[0].key;
+  const storage = memory();
+  const first = open(storage);
+  await first.refresh(s.link);
+  const page = first.pages()[0].key;
   s.code = 400;
-  await book.rename(s.link, page, 'Bad');
+  await first.rename(s.link, page, 'Bad');
+  const book = open(storage); // the app was closed meanwhile
+  await book.load();
   await book.refresh(s.link);
   assert.deepEqual([s.sent.length, book.unsentNames, book.pages()[0].renamed?.refused, book.pages()[0].survey.name], [1, 0, 'No room', 'Bad']);
   s.code = 500;
@@ -479,22 +594,17 @@ test('a running recording, a closed book, and a survey removed from the phone', 
   assert.deepEqual([s.surveys[0].name, shown(next)], ['While it runs 2', ['While it runs 2', null, false]]);
 });
 
-test('a full phone: pictures make room for a name, and one that is not safe is said', async () => {
+test('a full phone: a name costs no picture, and one that is not safe is said', async () => {
   const s = scanner(survey(NAMED));
   const inner = memory();
   let full = false;
-  const book = open({ ...inner, setItem: async (k, v) => {
-    if (full || (k.startsWith('name:') && (await inner.getAllKeys()).some((x) => x.startsWith('picture:')))) throw new Error('full');
-    await inner.setItem(k, v);
-  } });
+  const book = open({ ...inner, setItem: async (k, v) => { if (full) throw new Error('full'); await inner.setItem(k, v); } });
   await book.refresh(s.link);
   const page = book.pages()[0].key;
   await book.addPicture(page, 'data:x');
-  await book.rename(null, page, 'B');
-  assert.deepEqual([await book.picture(page), book.pages()[0].renamed?.unsafe], [null, false]);
   full = true;
   await book.rename(null, page, 'C');
-  assert.deepEqual([shown(book)[0], book.pages()[0].renamed?.unsafe, book.full], ['C', true, true]);
+  assert.deepEqual([shown(book)[0], book.pages()[0].renamed?.unsafe, book.full, await book.picture(page)], ['C', true, true, 'data:x']);
   full = false;
   await book.send(s.link);
   assert.deepEqual([s.surveys[0].name, book.full], ['C', false]);
