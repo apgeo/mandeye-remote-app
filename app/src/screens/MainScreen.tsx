@@ -16,7 +16,7 @@ import { SwitchOff } from './SwitchOff.tsx';
 export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
   link: ScannerLink | null; now: Snapshot; seenAt: number; book: Book; workflow: Workflow; remembered: Remembered; onRemember: (r: Remembered) => void;
   drafts: Drafts; checking: boolean; finished: string | null; onFinished: (id: null) => void; onDetails: (key: string) => void;
-  canOff: boolean; offAt: number | null; onOff: (at: number | null) => void; // finished: id of the recording that has just ended
+  canCheck: boolean; canOff: boolean; offAt: number | null; onOff: (at: number | null) => void; // finished: id of the recording that has just ended
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -116,7 +116,7 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
             </Text>
           )}
           {workflow.summary && done && (
-            <Summary key={done.key} page={done} book={book} link={link} online={now.link === 'online'} checking={p.checking} drafts={p.drafts} onDone={() => p.onFinished(null)}
+            <Summary key={done.key} page={done} book={book} link={link} online={now.link === 'online'} checking={p.checking} check={!p.canCheck ? 'no' : workflow.check ? 'auto' : 'can'} drafts={p.drafts} onDone={() => p.onFinished(null)}
               onDetails={() => { p.onFinished(null); p.onDetails(done.key); }} />
           )}
           {workflow.checklist && status?.state === 'idle' && !!checks.length && <Checklist checks={checks} />}

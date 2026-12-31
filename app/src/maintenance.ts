@@ -1,5 +1,6 @@
 // Statistics and logs of the scanner: what is asked, and how it is said. No React here, so it can be checked directly.
 import { alertTitle, duration, type Info, minutes, type Schemas, size, type Status, type Survey } from './view.ts';
+import type { RecordingCheck, Telemetry, TelemetryMode } from './recordingCheck.ts';
 
 export type Statistics = Schemas['Statistics'];
 export type Switches = Schemas['Switches'];
@@ -19,6 +20,11 @@ export interface Maintenance {
   starts(): Promise<LogStarts>;
   log(part: LogPart, start: number, warningsOnly: boolean): Promise<Log>;
   lidarEvents(start: number): Promise<LidarEvents>;
+  /** How far the check of a recording is, or what it found. It goes on only while it is asked again */
+  check(survey: string): Promise<RecordingCheck>;
+  telemetry(): Promise<Telemetry>;
+  /** For every phone */
+  setTelemetry(mode: TelemetryMode): Promise<Telemetry>;
   /** The newest status file that the recorder wrote beside a recording, without places. null: there is none */
   newestStatusFile(): Promise<{ path: string; content: unknown } | null>;
 }
@@ -32,6 +38,9 @@ export const maintenance = (ask: Ask): Maintenance => ({
   starts: () => ask('GET', '/v1/logs/starts'),
   log: (part, start, warningsOnly) => ask('GET', `/v1/logs?part=${part}&start=${start}&level=${warningsOnly ? 'warnings' : 'all'}`),
   lidarEvents: (start) => ask('GET', `/v1/logs/lidar?start=${start}`),
+  check: (survey) => ask('GET', `/v1/surveys/${encodeURIComponent(survey)}/check`),
+  telemetry: () => ask('GET', '/v1/telemetry'),
+  setTelemetry: (mode) => ask('PUT', '/v1/telemetry', { mode }),
   async newestStatusFile() {
     const { surveys } = await ask<{ surveys: Survey[] }>('GET', '/v1/surveys');
     const newest = surveys.find((x) => !x.active);
