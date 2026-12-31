@@ -13,12 +13,15 @@ case ${1:-} in
   back)  # to the version before the last update, with its settings
     [ -f "$state/update/before.tgz" ] || { echo "There is no earlier version to go back to." >&2; exit 1; }
     [ "$(cat "$state/update/version")" != none ] || { echo "There was no version before this one. To remove it: mandeye-remote uninstall" >&2; exit 1; }
+    exec 9> /run/mandeye-remote.lock
+    flock -n 9 || { echo "An installation is running." >&2; exit 1; }
     now=off
     if systemctl is-active --quiet mandeye_controller.service; then now=$(PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py state); fi
+    if [ "${2:-}" = --stop-recording ] && [ "$now" != off ]; then now=$(PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py stop); fi
     case $now in
-      off|idle|starting|lidar_error|storage_error) ;;
+      saved|off|idle|starting|lidar_error|storage_error) ;;
       offline) [ "${2:-}" = --anyway ] || { echo "The recorder does not answer, so nobody knows whether it is recording. If you are sure that it is not: mandeye-remote back --anyway" >&2; exit 1; };;
-      *) echo "The scanner is recording. Stop it first." >&2; exit 1;;
+      *) echo "The scanner is recording. Stop it first, or: mandeye-remote back --stop-recording" >&2; exit 1;;
     esac
     trap '' HUP PIPE
     exec sh "$state/update/back.sh" now;;

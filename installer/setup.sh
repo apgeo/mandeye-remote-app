@@ -28,6 +28,34 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$(id -u)" = 0 ] || die "please run with sudo"
+trap '' PIPE
+trap 'exit 1' INT TERM HUP  # without this, what is set for EXIT would not run
+ask() { PYTHONPATH="$here/gateway:$here/track/${python:-}" PYTHONDONTWRITEBYTECODE=1 python3 "$here/files/updater.py" "$@" 9>&-; }
+no_recording() {  # goes on only when nothing is being recorded, or the user wants it stopped. $now: state of the recorder
+  now=off
+  case $(systemctl is-active mandeye_controller.service 2>/dev/null || true) in
+    active) now=$(ask state);;
+    activating) say "The recorder is just starting, please wait"; now=$(ask state 60);;
+  esac
+  case $now in
+    off|idle|starting|lidar_error|storage_error) return 0;;
+    offline) [ -n "$anyway" ] || die "the recorder does not answer, so nobody knows whether it is recording. Nothing changed. If you are sure that it is not: --anyway"
+      return 0;;
+  esac
+  if [ -z "$stop" ] && [ -t 0 ] && [ -t 1 ]; then
+    printf 'The scanner is recording. Stop and save the recording, then go on? [y/N] '
+    read -r answer || answer=
+    case $answer in [yY]*) stop=1;; esac
+  fi
+  [ -n "$stop" ] || die "the scanner is recording. Nothing changed. Stop it first, or use --stop-recording"
+  say "Stopping the recording and waiting until it is saved"
+  now=$(ask stop)
+  case $now in
+    saved) now=idle; say "The recording is saved. The next one has to be started by hand, unless this scanner begins by itself";;
+    lidar_error|storage_error) say "WARNING:     the recording has ended, but the recorder reports an error ($now). Please check the last recording";;
+    *) die "the recording could not be stopped. Nothing changed";;
+  esac
+}
 
 exec 9> /run/mandeye-remote.lock
 flock -n 9 || die "another installation is running"
@@ -37,6 +65,7 @@ version= ; app= ; recorder= ; recorder_replaces=
 . "$here/RELEASE"  # version, app, recorder (its build), recorder_replaces (versions of the original)
 if [ -e "$up/pending" ]; then
   [ -z "$check" ] || die "an update was interrupted. Restart the scanner, or run setup without --check: both go back first"
+  no_recording
   say "An update was interrupted. Going back first:"
   sh "$up/back.sh" now 9>&- || die "going back did not work"
 fi
@@ -57,11 +86,11 @@ user=${service:-pi}
 # An update goes on with what was chosen at the installation.
 previous=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/mandeye-gateway/mandeye_gateway/__init__.py 2>/dev/null || true)
 [ -f "$state/token" ] || previous=
-conf=/etc/mandeye-remote/hostapd.conf
+own_conf=/etc/mandeye-remote/hostapd.conf
 if [ -n "$previous" ]; then
   if [ -z "$wifi$country$old_wifi" ] && [ ! -f "$state/wifi" ]; then wifi=no; fi
-  [ -n "$country" ] || country=$(sed -n 's/^country_code=//p' $conf 2>/dev/null || true)
-  if [ -z "$iface" ]; then iface=$(sed -n 's/^interface=//p' "$(cat "$state/kept" 2>/dev/null || echo $conf)" 2>/dev/null | head -1 || true); fi
+  [ -n "$country" ] || country=$(sed -n 's/^country_code=//p' $own_conf 2>/dev/null || true)
+  if [ -z "$iface" ]; then iface=$(sed -n 's/^interface=//p' "$(cat "$state/kept" 2>/dev/null || echo $own_conf)" 2>/dev/null | head -1 || true); fi
   if [ "$previous" != "$version" ] && [ "$(printf '%s\n' "$previous" "$version" | sort -V | tail -1)" = "$previous" ] && [ -z "$older" ]; then
     die "version $previous is installed, and this is the older version $version. To install it all the same: --older"
   fi
@@ -153,6 +182,7 @@ done
 # --- packages ---------------------------------------------------------------------------------------------------------
 say "Installing packages"
 # Only what is missing: replacing newer system packages with the bundle's could break other things.
+! grep -qs '^# mandeye-remote$' /usr/sbin/policy-rc.d || rm -f /usr/sbin/policy-rc.d  # left by a power cut
 missing=
 for deb in "$packages"/*.deb; do
   name=$(dpkg-deb -f "$deb" Package)
@@ -160,41 +190,24 @@ for deb in "$packages"/*.deb; do
 done
 if [ -n "$missing" ]; then
   # keep Debian from starting hostapd and dnsmasq with their own settings
-  if [ ! -e /usr/sbin/policy-rc.d ]; then printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d; blocked=1; fi
+  if [ ! -e /usr/sbin/policy-rc.d ]; then
+    trap 'rm -f /usr/sbin/policy-rc.d' EXIT
+    printf '#!/bin/sh\n# mandeye-remote\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
+  fi
   # shellcheck disable=SC2086
-  DEBIAN_FRONTEND=noninteractive dpkg -i $missing > /tmp/mandeye-remote-dpkg.log 2>&1 || { rm -f ${blocked:+/usr/sbin/policy-rc.d}; tail -5 /tmp/mandeye-remote-dpkg.log; die "packages could not be installed"; }
-  [ -z "${blocked:-}" ] || rm -f /usr/sbin/policy-rc.d
+  DEBIAN_FRONTEND=noninteractive dpkg -i $missing > /tmp/mandeye-remote-dpkg.log 2>&1 || { tail -5 /tmp/mandeye-remote-dpkg.log; die "packages could not be installed"; }
+  ! grep -qs '^# mandeye-remote$' /usr/sbin/policy-rc.d || rm -f /usr/sbin/policy-rc.d
+  trap - EXIT
 fi
 
 # --- does it fit, and is nothing being recorded? ------------------------------------------------------------------------
-ask() { PYTHONPATH="$here/gateway:$here/track/$python" PYTHONDONTWRITEBYTECODE=1 python3 "$here/files/updater.py" "$@" 9>&-; }
 python=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
 ask fits > /tmp/mandeye-remote-fits.log 2>&1 || { tail -1 /tmp/mandeye-remote-fits.log; die "this version does not run with the Python or the settings (/etc/mandeye-gateway.toml) of this scanner. Nothing changed"; }
-unknown="the recorder does not answer, so nobody knows whether it is recording. Nothing changed. If you are sure that it is not: --anyway"
-now=off
-case $(systemctl is-active mandeye_controller.service 2>/dev/null || true) in
-  active) now=$(ask state);;
-  activating) say "The recorder is just starting, please wait"; now=$(ask state 60);;
-esac
-case $now in
-  off|idle|starting|lidar_error|storage_error) ;;
-  offline) [ -n "$anyway" ] || die "$unknown";;
-  *)
-    if [ -z "$stop" ] && [ -t 0 ] && [ -t 1 ]; then
-      printf 'The scanner is recording. Stop and save the recording, then go on? [y/N] '
-      read -r answer || answer=
-      case $answer in [yY]*) stop=1;; esac
-    fi
-    [ -n "$stop" ] || die "the scanner is recording. Nothing changed. Stop it first, or use --stop-recording"
-    say "Stopping the recording and waiting until it is saved"
-    [ "$(ask stop)" = saved ] || die "the recording could not be stopped. Nothing changed"
-    if [ -n "$replace" ]; then  # some begin the next recording at once
-      systemctl stop mandeye_controller.service
-      trap 'systemctl start --no-block mandeye_controller.service' EXIT
-    fi
-    say "The recording is saved. The next one has to be started by hand, unless this scanner begins by itself"
-    now=idle;;
-esac
+no_recording
+if [ -n "$replace" ]; then  # off from here on, so that no recording begins that would be cut off
+  trap 'systemctl start --no-block mandeye_controller.service' EXIT
+  systemctl stop mandeye_controller.service 2>/dev/null || true
+fi
 
 # --- from here on: everything, or back to the version from before --------------------------------------------------------
 [ ! -f "$up/history" ] || cp -p "$up/history" "$state/history"
@@ -210,20 +223,20 @@ cp "$here/files/back.sh" "$up/back.sh"
 cp "$here/files/mandeye-update-recover.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable mandeye-update-recover.service 2>/dev/null
-sync; touch "$up/pending"; sync
 went_wrong() {
-  code=$?; trap - EXIT; trap '' INT TERM
+  code=$?; trap '' INT TERM; trap - EXIT
   [ $code != 0 ] || return 0
   say "Going back to the version from before"
   sh "$up/back.sh" now 9>&- 2>&1 || true
   exit 1
 }
+sync
 trap went_wrong EXIT
-trap 'exit 1' INT TERM
-trap '' HUP PIPE  # goes on when the terminal is gone
+trap '' HUP  # goes on when the terminal is gone
+touch "$up/pending"; sync
 
 had_address=$(cat "$state/address" 2>/dev/null || true)
-had_ap= ; [ -z "$previous" ] || [ ! -f $conf ] || had_ap=1
+had_ap= ; [ -z "$previous" ] || [ ! -f $own_conf ] || ! systemctl is-enabled --quiet mandeye-ap.service 2>/dev/null || had_ap=1  # not when an installation broke off before it
 mkdir -p "$state/original"
 rm -rf /opt/mandeye-gateway; mkdir -p /opt/mandeye-gateway
 # --- gateway ----------------------------------------------------------------------------------------------------------
@@ -258,7 +271,6 @@ fi
 
 # --- controller -------------------------------------------------------------------------------------------------------
 if [ -n "$replace" ]; then
-  systemctl stop mandeye_controller.service 2>/dev/null || true
   # The original is what was there before ours. If somebody put in another program since, that one is the original now.
   if [ "$ours" != 1 ]; then
     for f in control_program liblivox2_lib.so; do cp -p "/opt/mandeye/$f" "$state/original/$f"; done
@@ -320,7 +332,6 @@ fi
 sync
 since=$(date +%s)
 systemctl daemon-reload
-[ -z "$replace" ] || systemctl start --no-block mandeye_controller.service
 systemctl enable mandeye-gateway.service
 [ -z "${new_live:-}" ] || systemctl enable mandeye-live.service
 [ -z "${new_poweroff:-}" ] || systemctl enable --now mandeye-poweroff.path
@@ -332,7 +343,7 @@ for s in mandeye-gateway.service mandeye-live.service mandeye-poweroff.path; do 
 if [ -n "$own_wifi" ] && [ -n "$had_ap" ] && [ -z "$same" ] && [ -e "/sys/class/net/$iface" ]; then
   say "The settings of the access point changed. It starts again now; the phone joins by itself."
   touch "$up/access-point"
-  /etc/mandeye-remote/wifi-switch own > "$state/wifi-switch.log" 2>&1 9>&- || die "the access point does not start with the new settings"
+  /etc/mandeye-remote/wifi-switch own only > "$state/wifi-switch.log" 2>&1 9>&- || die "the access point does not start with the new settings"
 fi
 say "Waiting until the new version answers"
 code=0; ask answers "$version" || code=$?
@@ -343,6 +354,8 @@ case $code in
 esac
 if [ -n "$replace" ]; then
   say "Waiting for the recorder (about a minute)"
+  systemctl start --no-block mandeye_controller.service  # only now: it may begin to record by itself, and that must not be cut off
+  sleep 1
   case $(systemctl is-active mandeye_controller.service 2>/dev/null || true) in active|activating) runs=1;; *) runs=;; esac
   if [ -z "$runs" ] || ! ask recorder "$recorder"; then
     case $now in
@@ -351,9 +364,10 @@ if [ -n "$replace" ]; then
     esac
   fi
 fi
-trap - EXIT INT TERM
+trap '' INT TERM; trap - EXIT
 echo "$(date '+%F %T') installed $version, before: ${previous:-none}" >> "$up/history"
 rm -f "$up/pending"; sync
+trap - INT TERM
 if [ -n "$previous" ]; then
   if [ "$previous" = "$version" ]; then say "Installed $version again."; else say "Updated from $previous to $version. To go back: sudo mandeye-remote back"; fi
   say "The app for it: version $app or newer."
@@ -363,7 +377,7 @@ fi
 
 if [ -z "$own_wifi" ]; then
   say "Done. Scan this code with the app:"
-  /usr/local/sbin/mandeye-remote qr
+  /usr/local/sbin/mandeye-remote qr 2>/dev/null || true
   exit 0
 fi
 
@@ -371,8 +385,10 @@ fi
 systemctl try-reload-or-restart NetworkManager.service 2>/dev/null || true
 [ "$old_wifi" != replace ] || say "Now $old_ssid goes off and $ssid comes on. If $ssid is not there after two minutes, $old_ssid comes back."
 say "Code for the app, for $ssid:"
-/usr/local/sbin/mandeye-remote qr
-if /etc/mandeye-remote/wifi-switch own > "$state/wifi-switch.log" 2>&1; then
+/usr/local/sbin/mandeye-remote qr 2>/dev/null || true  # the terminal may be gone
+code=0; /etc/mandeye-remote/wifi-switch own > "$state/wifi-switch.log" 2>&1 9>&- || code=$?
+sync
+if [ $code = 0 ]; then
   say "Done. $(tail -1 "$state/wifi-switch.log")" 2>/dev/null || true
 else
   say "WARNING: the new access point did not start. See $state/wifi-switch.log and: journalctl -u mandeye-ap" 2>/dev/null || true

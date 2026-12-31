@@ -49,7 +49,7 @@ async def ask_recorder(stop, seconds):
                 asked = time.monotonic()
                 await controller.command("stop")
             await asyncio.sleep(0.3)
-        print("saved" if stop and (saving and state == "recording" or not is_busy(state) and state != "offline") else state)
+        print("saved" if stop and (saving and state == "recording" or state in ("idle", "starting")) else state)
     finally:
         await controller.close()
 

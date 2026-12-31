@@ -1,7 +1,8 @@
 #!/bin/sh
-# usage: wifi-switch own | old
+# usage: wifi-switch own | own only | old
 # own: starts the access point of the phone connection. An access point that was there before is switched off, not removed.
 #      If ours does not work, first 2.4 GHz is tried, then the old one comes back: it may be the only way to reach the scanner.
+# own only: without the old one; in an update setup.sh goes back instead
 # old: brings the old one back.
 set -u
 state=/var/lib/mandeye-remote
@@ -65,7 +66,7 @@ own() {
 case ${1:-} in
   own)
     if own; then gateway_at 10.55.0.1; exit 0; fi
-    [ -f $state/old/services ] || { band 5; exit 1; }
+    { [ -f $state/old/services ] && [ "${2:-}" != only ]; } || { band 5; exit 1; }
     echo "the old access point is switched on again"
     old; address=$(head -1 $state/old/addresses | cut -d/ -f1); gateway_at "${address:-127.0.0.1}"; exit 1;;
   old) [ ! -f $state/old/services ] || old;;

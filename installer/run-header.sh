@@ -5,6 +5,9 @@
 set -eu
 die() { echo "STOPPED: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "please run with sudo"
+exec 8> /run/mandeye-remote-file.lock
+flock -n 8 || die "another installation is running"
+renice -n 19 $$ > /dev/null 2>&1 || true; ionice -c 3 -p $$ 2>/dev/null || true  # a recording on the same stick comes first
 begin=$(($(grep -an '^__ARCHIVE__$' "$0" | head -1 | cut -d: -f1) + 1))
 [ "$(tail -n +$begin "$0" | sha256sum | cut -d' ' -f1)" = @SHA@ ] || die "this file is damaged or not complete. Copy it again"
 rm -rf /var/tmp/mandeye-remote.*  # left by a power cut

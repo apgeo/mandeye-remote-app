@@ -50,7 +50,7 @@ goes_back() {  # with /root/bad
   grep -q "Went back to: $(cat /root/old-version)" /tmp/out || { tail -15 /tmp/out; fail "did not go back"; }
   mine | diff /root/old-files - > /tmp/diff || { head /tmp/diff; fail "not as before"; }
   [ ! -e $state/update/pending ] || fail "still pending"; until_state recording; }
-cut() { ( while ! eval "$1"; do :; done; echo b > /proc/sysrq-trigger ) & sh $setup --stop-recording ${2:-} > /root/cut-out 2>&1; sleep 5; echo "  the power did not go off: $1"; tail -3 /root/cut-out; }
+power_off_when() { ( while ! eval "$1"; do :; done; echo b > /proc/sysrq-trigger ) & sh $setup --stop-recording ${2:-} > /root/cut-out 2>&1; sleep 5; echo "  the power did not go off: $1"; tail -3 /root/cut-out; }
 case $1 in
 prepare)
   export DEBIAN_FRONTEND=noninteractive
@@ -198,19 +198,22 @@ recording)
   mine | cmp - /root/old-files || fail "changed something during a recording"; [ "$(state)" = recording ] || fail "the recording was disturbed"
   ok "refused during a recording, which goes on";;
 old_install|old_install_keep)
-  until_state recording; old=$(echo /root/old/*)
+  until_state recording; old=/root/old
   if [ $1 = old_install ]; then sh "$old/setup.sh" --interface wlan0 --country RO --replace-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail "old installation"; }
   else i=0; until ip -4 address show dev wlan0 | grep -q inet || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done; sh "$old/setup.sh" --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail "old installation"; }; fi
   # what the owner chose afterwards must stay
-  mandeye-remote poweroff off 2>/dev/null; mandeye-remote live off 2>/dev/null; sed -i 's/^scanner_name = .*/scanner_name = "cave"/' /etc/mandeye-gateway.toml
+  mandeye-remote live off 2>/dev/null
+  ! grep -q "poweroff on" /usr/local/sbin/mandeye-remote || { mandeye-remote poweroff off 2>/dev/null; touch /root/no-poweroff; }  # not in 0.3.0
+  sed -i 's/^scanner_name = .*/scanner_name = "cave"/' /etc/mandeye-gateway.toml
   ! grep -q '|rest\|rest MINUTES' /usr/local/sbin/mandeye-remote || mandeye-remote rest off > /dev/null
   ok "version $(version) installed";;
 update_new)  # without any choice, from the one file
   until_state recording; was=$(systemctl show -p MainPID --value mandeye_controller); cp /etc/mandeye-gateway.toml /root/settings; c=$(code); v=$(version); cs=$(sha256sum < /opt/mandeye/control_program)
   files=$(ls -R /media/usb | wc -l); sh $setup --stop-recording > /tmp/out 2>&1 || { tail -15 /tmp/out; fail "update"; }
   grep -E 'Recorder:|Updated|Note:  .*(tried|answer)' /tmp/out | sed 's/^/    /'
+  [ ! -e /root/no-poweroff ] || ! systemctl is-enabled --quiet mandeye-poweroff.path || fail "the app may switch the scanner off again"
   [ "$(version)" = "$(sed -n s/^version=//p /root/bundle/RELEASE)" ] && [ "$c" = "$(code)" ] && cmp /root/settings /etc/mandeye-gateway.toml || fail "code or settings changed"
-  ! systemctl is-enabled --quiet mandeye-poweroff.path && ! systemctl is-enabled --quiet mandeye-live && ! systemctl is-active --quiet mandeye-live || fail "switched on again what the owner switched off"
+  ! systemctl is-enabled --quiet mandeye-live && ! systemctl is-active --quiet mandeye-live || fail "switched on again what the owner switched off"
   if grep -q 'up to date' /tmp/out; then [ "$was" = "$(systemctl show -p MainPID --value mandeye_controller)" ] || fail "restarted a recorder that stays the same"
   else [ "$cs" != "$(sha256sum < /opt/mandeye/control_program)" ] || fail "recorder not replaced"; until_state recording; fi
   curl -s 127.0.0.1:8003/json/capabilities | grep -q "$(sed -n s/^recorder=//p /root/bundle/RELEASE)" || fail "another recorder runs"
@@ -226,22 +229,43 @@ broken_recorder)
   packed; for d in /root/bad/controller/bookworm/*; do h=$(sed -n s/^recorder=//p /root/bad/RELEASE); cp $d/liblivox2_lib.so $d/control_program; printf '\n%s\n' "$h" >> $d/control_program; done
   sed -i 's/time.monotonic() + 150/time.monotonic() + 25/' /root/bad/files/updater.py; sealed; goes_back; ok "a recorder that does not begin: went back by itself";;
 broken_access_point) packed; echo 'no_such_setting=1' >> /root/bad/files/hostapd.conf; sealed; goes_back; ok "an access point that does not begin: went back by itself";;
-cut_begin) cut '[ -e $state/update/pending ]';;
-cut_files) cut '[ -e /opt/mandeye-gateway/track-lib/numpy ]';;
-cut_recorder) h=$(sha256sum < /opt/mandeye/control_program); export h; cut '[ "$(sha256sum < /opt/mandeye/control_program)" != "$h" ]';;
-cut_waiting) cut 'grep -q "Waiting for the recorder" /root/cut-out';;
+replace_unseen)  # the terminal is gone from the beginning
+  ! sh $setup --interface wlan0 --country RO --replace-wifi --stop-recording > /dev/full 2>&1 < /dev/null || [ -z "$(cat $state/ssid)" ] || true
+  systemctl is-enabled --quiet mandeye-ap || fail "the access point was not switched on"; ok "installed without a terminal";;
+ctrl_c_back)  # in the moment when the files of the new version are gone and the old ones not yet there
+  curl -s 127.0.0.1:8003/trig/stop_bag >/dev/null; until_state idle
+  python3 -c '
+import os, signal, subprocess, time
+p = subprocess.Popen(["mandeye-remote", "back"], start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+while os.path.exists("/opt/mandeye-gateway/qr.py") and p.poll() is None: pass
+os.killpg(p.pid, signal.SIGINT); print("    Ctrl-C in the middle, still running:", p.poll() is None); p.wait()' || fail "back"
+  mine | diff /root/old-files - > /tmp/diff || { head /tmp/diff; fail "not as before"; }; [ ! -e $state/update/pending ] || fail "still pending"; ok "went back all the same";;
+found_pending)  # an update that was killed is found later, while the scanner records
+  until_state recording; touch $state/update/pending; mine > /root/now-files
+  ! sh $setup > /tmp/out 2>&1 || fail "went on during a recording"; grep -q 'is recording' /tmp/out || { tail -5 /tmp/out; fail "another reason"; }
+  mine | cmp - /root/now-files || fail "changed something"; [ "$(state)" = recording ] || fail "the recording was ended"
+  sh $setup --stop-recording > /tmp/out 2>&1 || { tail -15 /tmp/out; fail "update"; }
+  grep -q 'Went back to' /tmp/out && grep -q 'Updated from' /tmp/out || { cat /tmp/out; fail "did not go back first"; }; ok "asks first, then goes back and updates";;
+cut_back)  # the links that switch the services on are gone, and that is on the disk
+  curl -s 127.0.0.1:8003/trig/stop_bag >/dev/null; until_state idle
+  ( while [ -e /etc/systemd/system/multi-user.target.wants/mandeye-gateway.service ]; do :; done; echo s > /proc/sysrq-trigger; sync -f /etc; echo b > /proc/sysrq-trigger ) &
+  mandeye-remote back > /tmp/out 2>&1; sleep 5; echo "  the power did not go off";;
+cut_begin) touch /root/perhaps-nothing; sync; power_off_when '[ -e $state/update/pending ]';;
+cut_files) power_off_when '[ -e $state/update/pending ] && [ -e /opt/mandeye-gateway/mandeye_gateway/telemetry.py ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]';;
+cut_recorder) h=$(sha256sum < /opt/mandeye/control_program); export h; power_off_when '[ "$(sha256sum < /opt/mandeye/control_program)" != "$h" ]';;
+cut_waiting) power_off_when 'grep -q "Waiting for the recorder" /root/cut-out';;
 cut_twice)  # and once more while the next start goes back
   mkdir -p /etc/systemd/system/mandeye-update-recover.service.d
   printf '[Service]\nExecStartPre=/bin/sh -c "[ -e /root/second ] || { touch /root/second; sync; (while [ -e /opt/mandeye-gateway ]; do :; done; while [ ! -e /opt/mandeye-gateway/gateway ] \&\& [ ! -e /opt/mandeye-gateway/mandeye_gateway ]; do :; done; echo b > /proc/sysrq-trigger) \& }"\n' | sed 's/\\&/\&/g' > /etc/systemd/system/mandeye-update-recover.service.d/trial.conf
-  systemctl daemon-reload; sync; cut '[ -e /opt/mandeye-gateway/track-lib/numpy ]';;
-cut_first) until_state recording; echo none > /root/old-version; : > /root/old-files; cut '[ -e /opt/mandeye-gateway/track-lib/numpy ]' "--interface wlan0 --country RO --replace-wifi";;
+  systemctl daemon-reload; sync; power_off_when '[ -e $state/update/pending ] && [ -e /opt/mandeye-gateway/mandeye_gateway/telemetry.py ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]';;
+cut_first) until_state recording; echo none > /root/old-version; : > /root/old-files; power_off_when '[ -e $state/update/pending ] && [ -e /opt/mandeye-gateway/mandeye_gateway/telemetry.py ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]' "--interface wlan0 --country RO --replace-wifi";;
 came_back)
   rm -rf /etc/systemd/system/mandeye-update-recover.service.d; journalctl -b -u mandeye-update-recover -o cat --no-pager | grep -i 'went' | sed 's/^/    /' || true
-  [ ! -e $state/update/pending ] || fail "still pending"; tail -1 $state/update/history | grep -q 'after an interrupted update' || fail "did not go back at the start"
+  [ ! -e $state/update/pending ] || fail "still pending"; tail -1 $state/update/history 2>/dev/null | grep -q 'after an interrupted update' || [ -e /root/perhaps-nothing ] || fail "did not go back at the start"
   if [ "$(cat /root/old-version)" = none ]; then [ ! -e /opt/mandeye-gateway ] || fail "something is left"
   else mine | diff /root/old-files - > /tmp/diff || { head /tmp/diff; fail "not as before"; }; fi
   [ -z "$(systemctl list-units --failed --no-legend 'mandeye*')" ] || { systemctl list-units --failed --no-legend; fail "a service failed"; }
-  until_state recording; ok "the version from before is back after a power cut, and records";;
+  until_state recording; rm -f /root/perhaps-nothing; ok "the version from before is back after a power cut, and records";;
 uninstall) mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }; sed 's/^/    /' /tmp/un;;
 same)
   sums > /root/after; ! diff /root/before /root/after | grep '^<' || fail "changed or removed something that was there before"

@@ -21,9 +21,10 @@ stay as they are.
 
 - **During a recording** nothing is changed. Setup asks whether to stop and save it first (`--stop-recording`: yes, without asking).
 - **All or nothing.** The version from before is kept. If the new one does not answer, setup puts the old one back by itself. After a power cut in the
-  middle the scanner does that at its next start, before anything else begins.
+  middle the scanner does that at its next start and then starts once more, so that start takes longer. Do not switch it off in between; if it happens, it begins again.
+- **The connection may break**, for example when you work over the scanner's own WiFi: setup goes on to the end. Afterwards `sudo mandeye-remote version` tells how it ended.
 - **The recorder** (controller) is replaced only when the new version brings another build of it. If somebody has put in a different one since, that one stays.
-- `sudo mandeye-remote back` goes back to the version before the last update, with the settings of that time. `sudo mandeye-remote version` shows both.
+- `sudo mandeye-remote back` goes back to the version before the last update, with the settings of that time (`back --stop-recording` stops and saves a recording first). `sudo mandeye-remote version` shows both.
 
 ## Which scanners
 

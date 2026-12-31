@@ -16,5 +16,5 @@ FROM debian:bookworm-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client curl ca-certificates >/dev/null
 D
 # shellcheck disable=SC2086
-docker run --rm --name "mandeye-system-$$" --cpus "${CPUS:-8}" --device /dev/kvm -v "$bundle:/bundle:ro" -v "$ctl:/ctl:ro" -v "$cache:/cache" $mounts -e "OLDS=$olds" -e "ONLY=${ONLY:-}" -v "$here/../simulator/livox_sim.py:/livox_sim.py:ro" \
+docker run --rm --name "mandeye-system-$$" --cpus "${CPUS:-8}" --device /dev/kvm -v "$bundle:/bundle:ro" -v "$ctl:/ctl:ro" -v "$cache:/cache" $mounts -e "OLDS=$olds" -e "ONLY=${ONLY:-}" -e "AT_ONCE=${AT_ONCE:-5}" -v "$here/../simulator/livox_sim.py:/livox_sim.py:ro" \
   -v "$here/trial-system-host.sh:/host.sh:ro" -v "$here/trial-system-inside.sh:/inside.sh:ro" mandeye-qemu bash /host.sh

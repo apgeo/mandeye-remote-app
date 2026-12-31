@@ -21,6 +21,7 @@ case ${1:-} in list) list; exit 0;; now|boot) ;; *) sed -n 2p "$0"; exit 2;; esa
 if [ -e "$up/recorder" ] && [ ! -e "$up/pending" ] && ! sha256sum --quiet --status -c "$state/ours" 2>/dev/null; then
   echo "The recorder was changed since then, so it stays as it is."; rm -f "$up/recorder"
 fi
+trap '' INT TERM HUP PIPE QUIT  # half of it would leave the scanner without its phone connection
 touch "$up/pending"; sync
 if [ "$1" = now ]; then
   systemctl stop mandeye-gateway.service mandeye-live.service 2>/dev/null
@@ -42,7 +43,8 @@ fi
 echo "$(date '+%F %T') went back from $(cat "$up/to") to $was$([ "$1" = now ] || echo ', after an interrupted update')" >> "$up/history"
 rm -f "$up/pending"; sync
 rm -f "$up/before.tgz" "$up/recorder" "$up/access-point"
-if [ "$was" = none ]; then  # nothing of ours is left that could need it
-  systemctl disable mandeye-update-recover.service 2>/dev/null; rm -f etc/systemd/system/mandeye-update-recover.service; systemctl daemon-reload
-fi
+# setup.sh brings it again with the next update; the "uninstall" of an older version does not know it
+systemctl disable mandeye-update-recover.service 2>/dev/null; rm -f etc/systemd/system/mandeye-update-recover.service; systemctl daemon-reload; sync
 echo "Went back to: $was"
+# This start was planned with the files as they were, perhaps without the links that switch our services on. So start once more.
+[ "$1" = now ] || [ "$was" = none ] || systemctl --no-block reboot
