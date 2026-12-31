@@ -18,15 +18,16 @@ sealed class Notice {
  *
  * An alert is announced once, when it appears. A lost link says nothing about the recording, so it is never reported as
  * "stopped", and only a link lost for a while during a recording is announced.
+ *
+ * @param busy whether a recording ran when the scanner was last heard
  */
-class AlertPolicy(@Volatile var linkLostAfterMs: Long) {
+class AlertPolicy(@Volatile var linkLostAfterMs: Long, private var busy: Boolean = false) {
   private val shown = mutableSetOf<String>()
   private val urgent = mutableSetOf<String>() // of those, the ones that were critical
   private var lostSince: Long? = null
-  private var busy = false
 
   /** Whether a recording runs, or has broken off and the scanner is not well again. */
-  var isAtRisk = false
+  var isAtRisk = busy
     private set
 
   /** What the permanent notification says. */

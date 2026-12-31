@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { sounds } from '../sounds'; // without extension: sounds.web.ts takes its place in a browser
-import { BUILT_IN, changed, described, type How, messageName, type SoundGroup, type SoundMessage, type SoundsNow } from '../soundTypes.ts';
+import { BUILT_IN, changed, described, type How, howTold, messageName, type SoundGroup, type SoundMessage, type SoundsNow } from '../soundTypes.ts';
 import { Button, Card, Group, s } from '../ui.tsx';
 import { VoiceButton } from '../VoiceButton.tsx';
 
@@ -44,14 +44,14 @@ export function SoundSettings({ onBack }: { onBack: () => void }) {
       <Card>
         <Button testID="on-silent" label={`Also on silent: ${now.on_silent ? 'on' : 'off'}`} tone={now.on_silent ? 'active' : 'quiet'} onPress={() => put('on_silent', !now.on_silent)} />
         <Text style={s.dim}>
-          For warnings that put a recording at risk. They use the alarm volume and sound again until you tap them or open the app, 20 seconds at most. "Do not disturb" with total silence still blocks them. Off: they sound once, like other notifications.
+          For warnings that put a recording at risk. They use the alarm volume and sound again until you tap them or touch the app, 20 seconds at most. With the alarm volume at 0 they use that of notifications. "Do not disturb" with total silence still blocks them. Off: they sound once, like other notifications.
         </Text>
         {now.on_silent && now.alarm_volume * 2 < now.alarm_volume_most && (
           <Text testID="alarm-volume" style={[s.text, { color: '#ffd180' }]}>The alarm volume of this phone is low: {now.alarm_volume} of {now.alarm_volume_most}. Raise it in Android's settings for sound.</Text>
         )}
       </Card>
       {now.groups.map((g) => {
-        const button = <Button key={g.id} testID={`group-${g.id}`} label={`${g.name}: ${described(g)}`} open={group === g.id} onPress={() => { setGroup(group === g.id ? null : g.id); setMessage(null); setSaid(null); }} />;
+        const button = <Button key={g.id} testID={`group-${g.id}`} label={`${g.name}: ${described(g, now)}`} open={group === g.id} onPress={() => { setGroup(group === g.id ? null : g.id); setMessage(null); setSaid(null); }} />;
         return group !== g.id ? button : (
           <Group key={g.id} open>
             {button}
@@ -60,7 +60,7 @@ export function SoundSettings({ onBack }: { onBack: () => void }) {
             <Text style={s.label}>Messages of this group</Text>
             <Text style={s.dim}>{g.id === 'way' ? 'Tap one to let it sound different. Which of them are told at all is set under "Way and map".' : 'Tap one to let it sound different.'}</Text>
             {now.messages.filter((m) => m.group === g.id).map((m) => {
-              const line = <Button key={m.code} testID={`message-${m.code}`} label={`${messageName(m.code)}: ${described(m)}`} open={message === m.code} onPress={() => { setMessage(message === m.code ? null : m.code); setSaid(null); }} />;
+              const line = <Button key={m.code} testID={`message-${m.code}`} label={`${messageName(m.code)}: ${described(m, now)}`} open={message === m.code} onPress={() => { setMessage(message === m.code ? null : m.code); setSaid(null); }} />;
               return message !== m.code ? line : (
                 <Group key={m.code} open>
                   {line}
@@ -88,14 +88,15 @@ function Choice({ place, value, now, said, onSaid, onTry, onChange }: {
   const own = !!value.how || !!value.sound;
   const has = now.files.includes(`own-${place}`);
   const pick = () => x?.pick(place).then((title) => { if (title) onChange({ sound: 'phone', title }); }).catch((e) => onSaid(e instanceof Error ? e.message : String(e)));
-  const silent = value.how === 'silent' || (single && !value.how && now.groups.find((g) => g.id === value.group)?.how === 'silent');
+  const how = howTold(value, now);
+  const silent = (how ?? now.groups.find((g) => single && g.id === value.group)?.how) === 'silent';
   return (
     <>
       {single && <Button testID="as-group" label="As its group" tone={own ? 'quiet' : 'active'} onPress={() => onChange(null)} />}
       <View style={s.buttons}>
-        {HOW.map(([how, name]) => <Button key={how} testID={`how-${how}`} label={name} tone={value.how === how ? 'active' : 'quiet'} onPress={() => onChange({ how })} />)}
+        {HOW.map(([h, name]) => <Button key={h} testID={`how-${h}`} label={name} tone={how === h ? 'active' : 'quiet'} onPress={() => onChange({ how: h })} />)}
       </View>
-      {value.how === 'spoken' && !now.voice && <Text style={s.dim}>The voice is off, so only the sound is heard.</Text>}
+      {how === 'spoken' && !now.voice && <Text style={s.dim}>The voice is off, so only the sound is heard.</Text>}
       {!silent && (
         <>
           <View style={[s.buttons, { flexWrap: 'wrap' }]}>

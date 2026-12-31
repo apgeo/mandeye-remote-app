@@ -105,6 +105,46 @@ class SoundPolicyTest {
     assertFalse(phone.policy.isInsisting)
   }
 
+  @Test fun `a touch of the app ends what is repeated, but not in its first moment`() {
+    phone.critical("lidar_lost")
+    phone.go(900)
+    phone.policy.touched(phone.now) // meant for something else
+    phone.go(5_000)
+    assertEquals(2, phone.heard.size)
+    assertEquals(4_000, phone.heard[0].ms)
+    phone.policy.touched(phone.now)
+    phone.go(120_000)
+    assertEquals(2, phone.heard.size)
+    assertFalse(phone.policy.isInsisting)
+  }
+
+  @Test fun `a touch of the app does not cut off what sounds only once`() {
+    phone.warning("hot")
+    phone.go(2_000)
+    phone.policy.touched(phone.now)
+    phone.go(60_000)
+    assertEquals(listOf(4_000L), phone.heard.map { it.ms })
+  }
+
+  @Test fun `told again while it is repeated, it has no more than its 20 seconds`() {
+    phone.critical("lidar_lost")
+    for (i in 1..30) { // also in the pauses
+      phone.go(700)
+      phone.critical("lidar_lost")
+    }
+    phone.go(120_000)
+    assertTrue("${phone.heard.size}", phone.heard.last().run { at + ms } - phone.heard[0].at <= 20_000)
+  }
+
+  @Test fun `heard if either volume would do`() {
+    assertEquals(Volume.ALARM, Volume.of(true, 5, 5))
+    assertEquals(Volume.ALARM, Volume.of(true, 5, 0))
+    assertEquals(Volume.NOTIFICATION, Volume.of(true, 0, 5))
+    assertEquals(null, Volume.of(true, 0, 0))
+    assertEquals(Volume.NOTIFICATION, Volume.of(false, 0, 5))
+    assertEquals(null, Volume.of(false, 5, 0))
+  }
+
   @Test fun `a tap on one leaves the other`() {
     phone.critical("lidar_lost")
     phone.critical("save_failed")
@@ -309,9 +349,9 @@ class SoundPolicyTest {
   }
 
   /** Android ends the app and starts it again. */
-  private fun Phone.restart(): Phone = Phone(length).also {
+  private fun Phone.restart(boot: Int = 7): Phone = Phone(length).also {
     it.now = now + 3_000
-    it.policy.restore(policy.state(), it.now)
+    it.policy.restore(policy.state(7), boot)
   }
 
   @Test fun `after a restart of the service, a warning goes on where it was`() {
@@ -354,14 +394,24 @@ class SoundPolicyTest {
     assertEquals(setOf("lidar_lost", "lidar_hot", "storage_very_low"), after.keys().toSet())
   }
 
-  @Test fun `a damaged state, or one from before the phone was switched off, changes nothing`() {
+  @Test fun `after the phone was switched off and on, an alert is new, however long that was ago`() {
+    phone.critical("lidar_lost")
+    phone.go(3_000)
+    phone.policy.quiet()
+    phone.go(3_000)
+    val after = phone.restart(boot = 8)
+    after.now += 3_600_000 // on for longer than before
+    after.critical("lidar_lost", began = phone.now - 6_000)
+    after.go(60_000)
+    assertTrue(after.heard.size > 1)
+  }
+
+  @Test fun `a damaged state changes nothing`() {
     phone.critical("lidar_lost")
     phone.go(30_000)
-    val state = phone.policy.state()
-    for (text in listOf(null, "", "{", "[]", "{\"lidar_lost\": 3}", "{\"lidar_lost\": {\"at\": \"x\"}}", state)) {
+    for (text in listOf(null, "", "{", "[]", "{\"lidar_lost\": 3}", "{\"boot\": 7}", "{\"boot\": 7, \"warnings\": {\"lidar_lost\": {\"at\": \"x\"}}}")) {
       val after = Phone()
-      after.now = 5_000 // just switched on
-      after.policy.restore(text, after.now)
+      after.policy.restore(text, 7)
       after.critical("lidar_lost")
       after.go(60_000)
       assertTrue("$text", after.heard.size > 1)

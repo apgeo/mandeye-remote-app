@@ -63,7 +63,7 @@ export function OdometrySettings() {
               onPress={() => put(['loops', 'automatic'], !all.loops.automatic)} />
           </Group>
           <Text style={s.label}>Messages</Text>
-          <Text style={s.dim}>Tap one to change how it is told. What it sounds like is set under "Warnings".</Text>
+          <Text style={s.dim}>Tap one to change how it is told. What it sounds like is set under "Warnings". With notifications switched off in Android it vibrates, but makes no sound.</Text>
           {(Object.keys(KINDS) as Kind[]).map((k) => {
             const c = all.checks[k];
             const how = !c.on ? 'off' : WAYS.filter(([w]) => c[w]).map(([, name]) => name.toLowerCase()).join(', ') || 'only kept in the list';

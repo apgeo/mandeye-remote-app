@@ -58,9 +58,9 @@ Points are random, unless a file is played: an invented cave with a known path, 
 Settings, Warnings, "Sounds and voice" in the Android app. There are six groups of messages, each with a sound of its own and a voice that says what is wrong; one message
 can differ from its group. To choose from: silent, eight built-in sounds, an own recording, a sound of the phone.
 
-- What puts a recording at risk uses the alarm volume, so it is heard on silent too, and sounds again until somebody taps it or opens the app, 20 seconds at most.
-  Everything else sounds once, with the volume of notifications.
-- "Do not disturb" with total silence, and notifications that are switched off in Android, stay silent. During a phone call or a voice note the phone only vibrates.
+- What puts a recording at risk uses the alarm volume, so it is heard on silent too, and sounds again until somebody taps it or touches the app, 20 seconds at most.
+  With the alarm volume at 0 it uses that of notifications. Everything else sounds once, with the volume of notifications.
+- "Do not disturb" with total silence, and notifications that are switched off in Android, stay silent; way and map vibrate even so. During a phone call or a voice note the phone only vibrates.
 - `SoundPolicy.kt` decides what sounds when, `SoundSettings.kt` what it sounds like, `Announcer.kt` plays it. Its log: `adb logcat -s Sounds`.
 - The messages, their groups and the sentences are in `app/modules/scanner-link/android/src/main/assets/sounds/messages.json`. `app/sounds/make.py` makes the files from them.
   A new alert of the scanner needs an entry there; until then it sounds without words.

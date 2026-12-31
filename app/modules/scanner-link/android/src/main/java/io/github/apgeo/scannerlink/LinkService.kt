@@ -81,7 +81,7 @@ class LinkService : Service() {
     }
     if (worker == null || !target.isSame(Link.target)) {
       disconnect()
-      connect(target)
+      connect(target, intent == null && prefs.getBoolean(BUSY, false))
     } else {
       policy.linkLostAfterMs = target.linkLostAfterMs
       // "Try again", or chosen again after Android had not joined the WiFi. What is known about a recording stays.
@@ -93,8 +93,10 @@ class LinkService : Service() {
     return START_STICKY
   }
 
-  private fun connect(target: Target) {
-    policy = AlertPolicy(target.linkLostAfterMs)
+  /** @param busy a recording ran when Android ended the process. Perhaps nothing is heard of the scanner any more. */
+  private fun connect(target: Target, busy: Boolean) {
+    policy = AlertPolicy(target.linkLostAfterMs, busy)
+    storeBusy()
     Link.target = target
     Odometry.onTarget(target)
     Link.setStatus(null)
@@ -231,7 +233,7 @@ class LinkService : Service() {
       connection = null
       if (worker !== me) return
       if (Link.state == "online") Link.setState("lost")
-      if (Link.status != null) apply(policy.onLost(SystemClock.elapsedRealtime()))
+      if (Link.status != null || policy.isBusy) apply(policy.onLost(SystemClock.elapsedRealtime()))
       else summarize(if (Link.state == "vpn") "Blocked by a VPN on this phone" else "Connecting")
       try {
         Thread.sleep(pause)
@@ -304,7 +306,13 @@ class LinkService : Service() {
     }
   }
 
+  private fun storeBusy() {
+    val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+    if (prefs.getBoolean(BUSY, false) != policy.isBusy) prefs.edit().putBoolean(BUSY, policy.isBusy).apply()
+  }
+
   private fun apply(notices: List<Notice>) {
+    storeBusy()
     // Only during a recording is it worth the battery to stay awake.
     if (policy.isBusy) {
       if (!wake.isHeld) wake.acquire(12 * 3600 * 1000L)
@@ -326,9 +334,9 @@ class LinkService : Service() {
           .setPriority(if (notice.urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
           .setCategory(if (notice.urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-          .setContentIntent(openApp())
+          .setContentIntent(Announcer.tapIntent(this))
           .setDeleteIntent(Announcer.quietIntent(this, notice.key))
-          .apply { if (notice.atRisk) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
+          .apply { if (notice.urgent) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
           .build())
     }
     summarize(policy.summary)
@@ -372,6 +380,7 @@ class LinkService : Service() {
   companion object {
     const val TARGET = "target"
     const val AGAIN = "again"
+    private const val BUSY = "busy"
     const val PREFS = "scanner_link"
     private const val ANSWER_MS = 1500
     private const val JOIN_MS = 90_000 // Android does not always tell that its window was closed

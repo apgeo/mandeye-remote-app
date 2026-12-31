@@ -43,10 +43,6 @@ class ScannerLinkModule : Module() {
       Link.listener = null
     }
 
-    // Who opens the app, also by tapping a notification, sees what is wrong.
-    OnActivityEntersForeground { Announcer.quiet() }
-    OnNewIntent { Announcer.quiet() }
-
     /** What is known right now, for a screen that has just opened. */
     Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status, "ageMs" to Link.statusAgeMs.toDouble()) }
 
@@ -140,6 +136,8 @@ class ScannerLinkModule : Module() {
     Function("changeSounds") { changes: String -> Announcer.change(changes) }
     Function("trySound") { place: String -> Announcer.tryOut(place) }
     Function("quiet") { Announcer.quiet() }
+    Function("touched") { Announcer.touched() }
+    Function("unheard") { Announcer.unheard }
     Function("insisting") { Announcer.insisting }
     Function("soundsMoved") { Announcer.moved }
     Function("soundsMovedRead") { Announcer.movedRead() }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { sounds } from './sounds'; // without extension: sounds.web.ts takes its place in a browser
-import { TONE } from './ui.tsx';
+import { s, TONE } from './ui.tsx';
 
 /** On every tab: ends a warning that sounds again and again. At the bottom, so that it does not move "Stop" under a finger. */
 export function QuietBar() {
@@ -18,6 +18,21 @@ export function QuietBar() {
       <Text style={b.quietText}>Quiet</Text>
     </Pressable>
   );
+}
+
+/** Where a recording is started. */
+export function Unheard() {
+  const [unheard, setUnheard] = useState(false);
+  useEffect(() => {
+    const x = sounds();
+    if (!x) return;
+    const look = () => setUnheard(x.unheard());
+    look();
+    const again = setInterval(look, 2000); // the volume can change at any time
+    return () => clearInterval(again);
+  }, []);
+  if (!unheard) return null;
+  return <Text testID="unheard" accessibilityLiveRegion="polite" style={[s.text, { color: '#ffd180' }]}>Warnings cannot be heard now: this phone is on silent, its alarms too.</Text>;
 }
 
 /** Once after an update: where sounds are set now. */

@@ -3,8 +3,18 @@ package io.github.apgeo.scannerlink
 import org.json.JSONException
 import org.json.JSONObject
 
-/** One time that a message is played. loud: with the volume of alarms, so also when the phone is on silent */
+/** One time that a message is played. loud: with the volume of alarms if there is any, so also when the phone is on silent */
 class Run(val key: String, val parts: List<Part>, val loud: Boolean, val mostMs: Long)
+
+/** Which volume of the phone something uses. */
+enum class Volume {
+  ALARM, NOTIFICATION;
+
+  companion object {
+    /** @param notifications their volume, 0 if the phone is on silent  @return null: it cannot be heard */
+    fun of(loud: Boolean, alarms: Int, notifications: Int) = if (loud && alarms > 0) ALARM else if (notifications > 0) NOTIFICATION else null
+  }
+}
 
 /** stop: end what is playing. run: what begins now. againMs: when to look again at the latest; null: nothing waits */
 class Step(val stop: Boolean, val run: Run?, val againMs: Long?)
@@ -67,7 +77,7 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
   /** @param atRisk it concerns a recording  @param began when the problem began, if that is known */
   fun announce(key: String, code: String, critical: Boolean, atRisk: Boolean, now: Long, began: Long = now) {
     val old = warnings[key]
-    if (old != null && old.critical == critical && (old === playing || !old.heard && !old.done)) return // it is just being said, or will be
+    if (old != null && old.critical == critical && (critical || old === playing || !old.heard && !old.done)) return // known, or it is just being said, or will be
     playing?.let {
       if (it.key == key && it.over && it.critical == critical) { // back before it was said to the end
         it.over = false
@@ -104,7 +114,12 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
     ended[key] = Before(now, w.usedAt(now), w.last ?: if (w === playing) now else null)
   }
 
-  /** The user has reacted: to one, or by opening the app to all. */
+  /** The user has touched the app. That is no reaction to what began in the same moment, and what sounds only once is said to its end. */
+  fun touched(now: Long) {
+    if (warnings.values.any { it.loud && !it.done && it.usedAt(now) >= MOMENT_MS }) quiet()
+  }
+
+  /** The user has reacted: to one, or to all. */
   fun quiet(key: String? = null) {
     for (w in warnings.values) if (key == null || w.key == key) {
       w.done = true
@@ -165,16 +180,16 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
     return Step(stop, Run(next.key, sounds, next.loud, most), WATCH_MS)
   }
 
-  /** For [restore], after Android has ended the app and started it again. */
-  fun state(): String = JSONObject().also { all ->
+  /** For [restore], after Android has ended the app and started it again. @param boot how often the phone was switched on: its time begins anew then */
+  fun state(boot: Int): String = JSONObject().put("boot", boot).put("warnings", JSONObject().also { all ->
     for (w in warnings.values) all.put(w.key, JSONObject().put("at", w.at).put("used", w.spent).put("critical", w.critical).put("risk", w.risk).put("done", w.done).put("seen", w.seen))
-  }.toString()
+  }).toString()
 
-  fun restore(state: String?, now: Long) {
+  fun restore(state: String?, boot: Int) {
     restored = try {
-      val all = JSONObject(state ?: "{}")
+      val stored = JSONObject(state ?: "{}")
+      val all = if (stored.getInt("boot") == boot) stored.getJSONObject("warnings") else JSONObject()
       all.keys().asSequence().associateWith { all.getJSONObject(it).run { Before(getLong("at"), getLong("used"), null, getBoolean("critical"), getBoolean("risk"), getBoolean("done"), getBoolean("seen")) } }
-        .filterValues { it.at <= now } // else the phone was switched off meanwhile
     } catch (_: JSONException) {
       emptyMap()
     }
@@ -187,6 +202,7 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
     const val AGAIN_MS = 60_000L // what comes back sooner is the same trouble
     const val BETWEEN_MS = 10_000L
     const val SAME_MS = 5_000L
+    const val MOMENT_MS = 1_000L
     const val WATCH_MS = 500L // for a call that comes in
     const val BLOCKED_MS = 1_000L
   }
