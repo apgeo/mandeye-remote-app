@@ -72,6 +72,13 @@ export const EXTRAS: Record<Extra['name'], string> = {
   gnss: 'GNSS receiver', camera0: 'Camera', camera1: 'Second camera', picamera: 'Camera (picamera)', 'picamera-ftp': 'Camera settings over FTP', thermal: 'Thermal camera',
   murata: 'Extra motion sensor', display: 'Display', 'fake-pps': 'Time signal for the lidar', 'slave-pps': 'Time from GNSS',
 };
+const FOR_TIME = ['fake-pps', 'slave-pps'];  // mandeye-remote does not switch these
+function extrasNote(extras: Extra[]) {
+  const time = extras.some((e) => FOR_TIME.includes(e.name)), others = extras.some((e) => !FOR_TIME.includes(e.name));
+  return ['They start again and again, mostly because their hardware is not there.',
+    others && 'The recording works without cameras, displays and receivers. To switch one off, on the scanner itself: sudo mandeye-remote extras.',
+    time && 'The time services can give the lidar its time, so they are not switched off that way.'].filter(Boolean).join(' ');
+}
 const REASONS = { no_camera: 'no camera found', no_device: 'device not found' };
 
 const NONE = '–';
@@ -118,7 +125,7 @@ export function groups(x: Statistics, rest: Status['lidar_rest'] = null): Group[
       name: SERVICES[p.name] ?? p.name, bad: p.running === false || !!p.restarts,
       value: p.running === false ? 'does not run' : p.running == null && p.cpu == null && p.memory_mb == null ? NONE : `${say(p.cpu, ' %')} · ${say(p.memory_mb, ' MB')} · ${duration(p.running_s)}${p.restarts == null ? ` · ${NONE}` : p.restarts ? ` · ${p.restarts} restart${p.restarts === 1 ? '' : 's'}` : ''}`,
     })) },
-    ...(x.extras?.length ? [{ title: 'Extra services that fail', note: 'They start again and again, mostly because their hardware is not there. The recording works without them. To switch one off, on the scanner itself: sudo mandeye-remote extras', lines: x.extras.map((e) => ({
+    ...(x.extras?.length ? [{ title: 'Extra services that fail', note: extrasNote(x.extras), lines: x.extras.map((e) => ({
       name: EXTRAS[e.name] ?? e.name, bad: true, value: `${e.reason ? REASONS[e.reason] ?? 'fails' : 'fails'} · ${e.restarts} restart${e.restarts === 1 ? '' : 's'}`,
     })) }] : []),
     { title: 'Other programs that use most', lines: x.processes.map((p) => ({ name: p.name, value: `${say(p.cpu, ' %')} · ${say(p.memory_mb, ' MB')}` })) },
