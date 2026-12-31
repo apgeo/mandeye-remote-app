@@ -72,7 +72,7 @@ Settings, Scanner. Nothing is gathered in advance: the scanner reads something o
 
       cd gateway && python3 -m mandeye_gateway.check /media/usb/continousScanning_0003        # --files: a line for each file, --json
 - **Telemetry** (Settings, Scanner; off, the next recording only, or always; off as delivered): one line per second of a recording in
-  `mandeye-remote/notes/<recording>_telemetry.csv` on the stick, about 0.6 MB per hour. The names of the columns contain the units. Three clocks: `time_utc`,
+  `notes/<recording>_telemetry.csv` on the stick, about 0.5 MB per hour. The names of the columns contain the units. Three clocks: `time_utc`,
   `lidar_time_s` (the times in the point and motion files) and `since_start_s`; `file` is the number of the point file being filled. Together they lead from a bend in the map
   to what happened at that moment. The oldest of these files go when they exceed `[telemetry] most_mb`; nothing is written when the stick is almost full.
   `sudo mandeye-remote telemetry off` forbids it for every phone.

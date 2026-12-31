@@ -20,7 +20,7 @@ export function TelemetryCard({ link, state }: { link: ScannerLink; state?: stri
   return (
     <Card>
       <Text style={s.label}>Telemetry</Text>
-      <Text style={s.dim}>During a recording, the scanner writes a line per second about itself: lidar, clocks, power, temperature. It helps to find out later why a map is bent. It takes about 0.6 MB per hour on the USB stick.</Text>
+      <Text style={s.dim}>During a recording, the scanner writes a line per second about itself: lidar, clocks, power, temperature. It helps to find out later why a map is bent. It takes about 0.5 MB per hour on the USB stick.</Text>
       {now?.mode !== 'never' && (
         <View style={s.buttons}>
           {CHOICES.map(([mode, label]) => <Button key={mode} testID={`telemetry-${mode}`} label={label} tone={now?.mode === mode ? 'active' : 'quiet'} disabled={!now} onPress={() => choose(mode)} />)}

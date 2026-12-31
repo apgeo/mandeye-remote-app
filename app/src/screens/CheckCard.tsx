@@ -41,6 +41,7 @@ export function RecordingChecker({ page, survey, link, auto }: { page: string; s
   const v = checkVerdict(found);
   return (
     <View style={c.all}>
+      <Text style={s.label}>What the files say</Text>
       <View style={[c.verdict, { backgroundColor: TONE[v.tone].back }]}><Text testID="check-verdict" accessibilityLiveRegion="polite" style={[s.text, { color: TONE[v.tone].text }]}>{v.text}</Text></View>
       {found.reasons?.map((r, i) => <Text key={i} testID={`check-${r.code}`} style={[r.level === 'bad' || r.level === 'look' ? s.text : s.dim, r.level === 'bad' && c.bad, r.level === 'look' && c.message]}>{reasonText(r)}</Text>)}
       {checkRows(found).map((r) => <Row key={r.name} {...r} />)}
