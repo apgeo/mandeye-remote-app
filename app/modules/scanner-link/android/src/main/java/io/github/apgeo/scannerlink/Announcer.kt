@@ -194,36 +194,43 @@ object Announcer {
     silence()
     val mine = Any()
     playing = mine
-    // On silent only alarms sound. Asking other apps to be quiet for nothing would be a nuisance.
-    val heard = loud || audio.ringerMode == AudioManager.RINGER_MODE_NORMAL
-    if (!heard || !ask(loud) && !loud) {
+    // Asking other apps to be quiet for nothing would be a nuisance.
+    val volume = volume(loud)
+    val alarm = volume == Volume.ALARM
+    if (volume == null || !ask(alarm) && !loud) {
       Log.i(TAG, "not heard: $name")
       handler.post { ended(mine) }
       return
     }
-    Log.i(TAG, "plays $name: ${parts.joinToString(" + ") { if (it is Part.Own) it.file else if (it is Part.BuiltIn) it.name else "words" }}, ${if (loud) "alarm" else "notification"}")
+    Log.i(TAG, "plays $name: ${parts.joinToString(" + ") { if (it is Part.Own) it.file else if (it is Part.BuiltIn) it.name else "words" }}, ${if (alarm) "alarm" else "notification"}")
     wake.acquire(60_000)
     MediaFiles.silence()
-    next(ArrayDeque(parts), loud, mine)
+    next(ArrayDeque(parts), alarm, mine)
     handler.postDelayed({ if (playing === mine) ended(mine) }, mostMs)
   }
 
-  private fun next(rest: ArrayDeque<Part>, loud: Boolean, mine: Any) {
+  private fun volume(loud: Boolean) = Volume.of(loud, audio.getStreamVolume(AudioManager.STREAM_ALARM),
+    if (audio.ringerMode == AudioManager.RINGER_MODE_NORMAL) audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) else 0)
+
+  /** Whether even a recording at risk could not be heard, although the user wants that. */
+  val unheard get() = settings!!.onSilent && volume(true) == null
+
+  private fun next(rest: ArrayDeque<Part>, alarm: Boolean, mine: Any) {
     if (playing !== mine) return
     release()
     val part = rest.removeFirstOrNull() ?: return ended(mine)
     val failed = { e: Any ->
       Log.w(TAG, "cannot play $part: $e")
       if (part is Part.Own) rest.addFirst(Part.BuiltIn(part.instead))
-      else if (part is Part.BuiltIn) beep(loud)
-      next(rest, loud, mine)
+      else if (part is Part.BuiltIn) beep(alarm)
+      next(rest, alarm, mine)
     }
     val p = MediaPlayer()
     player = p
     try {
-      p.setAudioAttributes(attributes(loud))
+      p.setAudioAttributes(attributes(alarm))
       open(p, part)
-      p.setOnCompletionListener { if (player === p) next(rest, loud, mine) }
+      p.setOnCompletionListener { if (player === p) next(rest, alarm, mine) }
       p.setOnErrorListener { _, what, more ->
         if (player === p) failed("$what $more")
         true
@@ -233,7 +240,7 @@ object Announcer {
     } catch (e: Exception) {
       return failed(e)
     }
-    if (part is Part.Own) handler.postDelayed({ if (player === p) next(rest, loud, mine) }, part.mostMs)
+    if (part is Part.Own) handler.postDelayed({ if (player === p) next(rest, alarm, mine) }, part.mostMs)
   }
 
   private fun open(p: MediaPlayer, part: Part) = when (part) {
@@ -242,7 +249,7 @@ object Announcer {
     is Part.Words -> context.assets.openFd("sounds/say/${part.code}.ogg").use { p.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
   }
 
-  private fun attributes(loud: Boolean) = AudioAttributes.Builder().setUsage(if (loud) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
+  private fun attributes(alarm: Boolean) = AudioAttributes.Builder().setUsage(if (alarm) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
 
   private fun length(parts: List<Part>): Long = parts.sumOf { part ->
@@ -260,9 +267,9 @@ object Announcer {
     }
   }
 
-  private fun beep(loud: Boolean) {
+  private fun beep(alarm: Boolean) {
     try {
-      val tone = ToneGenerator(if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_NOTIFICATION, 100)
+      val tone = ToneGenerator(if (alarm) AudioManager.STREAM_ALARM else AudioManager.STREAM_NOTIFICATION, 100)
       tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 400)
       handler.postDelayed({ tone.release() }, 600)
     } catch (_: RuntimeException) {
@@ -300,9 +307,9 @@ object Announcer {
   }
 
   /** @return whether other apps make room */
-  private fun ask(loud: Boolean): Boolean {
+  private fun ask(alarm: Boolean): Boolean {
     if (Build.VERSION.SDK_INT < 26 || focus != null) return true
-    val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attributes(loud)).build()
+    val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attributes(alarm)).build()
     if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
     focus = request
     return true
@@ -339,8 +346,7 @@ object Announcer {
     val loud = critical && settings!!.onSilent
     if (parts.isEmpty()) return "This one is silent."
     if (blocked()) return "Not now: the phone is in a call or records something."
-    if (loud && audio.getStreamVolume(AudioManager.STREAM_ALARM) == 0) return "The alarm volume of this phone is 0."
-    if (!loud && (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0)) return "Not heard now: this phone is on silent."
+    if (volume(loud) == null) return if (loud) "Not heard now: this phone is on silent, its alarms too." else "Not heard now: this phone is on silent."
     later {
       if (playing != null && !trying) return@later // a real one
       trying = true

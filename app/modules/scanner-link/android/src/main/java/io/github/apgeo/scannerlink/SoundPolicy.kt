@@ -3,8 +3,18 @@ package io.github.apgeo.scannerlink
 import org.json.JSONException
 import org.json.JSONObject
 
-/** One time that a message is played. loud: with the volume of alarms, so also when the phone is on silent */
+/** One time that a message is played. loud: with the volume of alarms if there is any, so also when the phone is on silent */
 class Run(val key: String, val parts: List<Part>, val loud: Boolean, val mostMs: Long)
+
+/** Which volume of the phone something uses. */
+enum class Volume {
+  ALARM, NOTIFICATION;
+
+  companion object {
+    /** @param notifications their volume, 0 if the phone is on silent  @return null: it cannot be heard */
+    fun of(loud: Boolean, alarms: Int, notifications: Int) = if (loud && alarms > 0) ALARM else if (notifications > 0) NOTIFICATION else null
+  }
+}
 
 /** stop: end what is playing. run: what begins now. againMs: when to look again at the latest; null: nothing waits */
 class Step(val stop: Boolean, val run: Run?, val againMs: Long?)

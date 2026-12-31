@@ -9,6 +9,7 @@ type Native = {
   stopVoice(): { bytes: number; seconds: number } | null;
   pickSound(place: string): Promise<string | null>;
   quiet(): void;
+  unheard(): boolean;
   insisting(): boolean;
   soundsMoved(): boolean;
   soundsMovedRead(): void;
@@ -26,6 +27,7 @@ export function sounds(): Sounds | null {
     stop: async () => n.stopVoice(),
     pick: (place) => n.pickSound(place),
     quiet: () => n.quiet(),
+    unheard: () => n.unheard(),
     insisting: () => n.insisting(),
     watch: (listener) => {
       const s = n.addListener('onInsisting', (e) => listener(e.value === 'true'));

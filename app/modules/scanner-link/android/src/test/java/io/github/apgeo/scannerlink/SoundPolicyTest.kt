@@ -105,6 +105,15 @@ class SoundPolicyTest {
     assertFalse(phone.policy.isInsisting)
   }
 
+  @Test fun `heard if either volume would do`() {
+    assertEquals(Volume.ALARM, Volume.of(true, 5, 5))
+    assertEquals(Volume.ALARM, Volume.of(true, 5, 0))
+    assertEquals(Volume.NOTIFICATION, Volume.of(true, 0, 5))
+    assertEquals(null, Volume.of(true, 0, 0))
+    assertEquals(Volume.NOTIFICATION, Volume.of(false, 0, 5))
+    assertEquals(null, Volume.of(false, 5, 0))
+  }
+
   @Test fun `a tap on one leaves the other`() {
     phone.critical("lidar_lost")
     phone.critical("save_failed")

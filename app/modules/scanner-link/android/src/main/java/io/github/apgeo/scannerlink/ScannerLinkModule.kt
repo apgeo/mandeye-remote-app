@@ -140,6 +140,7 @@ class ScannerLinkModule : Module() {
     Function("changeSounds") { changes: String -> Announcer.change(changes) }
     Function("trySound") { place: String -> Announcer.tryOut(place) }
     Function("quiet") { Announcer.quiet() }
+    Function("unheard") { Announcer.unheard }
     Function("insisting") { Announcer.insisting }
     Function("soundsMoved") { Announcer.moved }
     Function("soundsMovedRead") { Announcer.movedRead() }
