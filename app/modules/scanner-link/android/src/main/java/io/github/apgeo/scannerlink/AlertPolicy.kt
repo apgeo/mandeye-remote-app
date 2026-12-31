@@ -20,9 +20,10 @@ sealed class Notice {
  * "stopped", and only a link lost for a while during a recording is announced.
  *
  * @param busy whether a recording ran when the scanner was last heard
+ * @param lostTold whether the lost link was announced for it already, before Android ended the app
  */
-class AlertPolicy(@Volatile var linkLostAfterMs: Long, private var busy: Boolean = false) {
-  private val shown = mutableSetOf<String>()
+class AlertPolicy(@Volatile var linkLostAfterMs: Long, private var busy: Boolean = false, lostTold: Boolean = false) {
+  private val shown = if (busy && lostTold) mutableSetOf(LINK_LOST) else mutableSetOf()
   private val urgent = mutableSetOf<String>() // of those, the ones that were critical
   private var lostSince: Long? = null
 
@@ -35,6 +36,7 @@ class AlertPolicy(@Volatile var linkLostAfterMs: Long, private var busy: Boolean
     private set
 
   val isBusy get() = busy
+  val isLostTold get() = LINK_LOST in shown
 
   fun onStatus(status: JSONObject): List<Notice> {
     val out = mutableListOf<Notice>()

@@ -27,6 +27,22 @@ class LinkTest {
     assertFalse(again.isBusy || again.isAtRisk)
   }
 
+  @Test fun `no contact is told once for a recording, however often Android ends the app`() {
+    val first = AlertPolicy(60_000, busy = true)
+    first.onLost(1_000)
+    assertFalse(first.isLostTold)
+    first.onLost(61_000)
+    assertTrue(first.isLostTold)
+    val again = AlertPolicy(60_000, busy = true, lostTold = true)
+    assertEquals(emptyList<Notice>(), again.onLost(1_000) + again.onLost(3_600_000))
+    assertTrue(again.isBusy && again.isLostTold)
+    assertEquals(listOf("-link_lost"), keys(again.onStatus(status("recording")))) // it may still be there from before
+    assertFalse(again.isLostTold)
+    again.onLost(4_000_000)
+    assertEquals(listOf("+link_lost"), keys(again.onLost(4_060_000)))
+    assertFalse(AlertPolicy(60_000, busy = false, lostTold = true).isLostTold)
+  }
+
   @Test fun `every state has a label and no notice`() {
     for (state in AlertPolicy.LABELS.keys) {
       assertEquals(emptyList<Notice>(), policy.onStatus(status(state)))
