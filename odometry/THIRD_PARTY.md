@@ -5,7 +5,7 @@
 
 | Project | Used for | Licence |
 |---|---|---|
-| [HDMapping](https://github.com/MapsHD/HDMapping) 0.110, commit `6d89f4dc` | Step 1, the odometry itself | MIT |
+| [HDMapping](https://github.com/MapsHD/HDMapping) after 0.110, commit `c0139a53` | Step 1, the odometry itself | MIT |
 | `csv.hpp` (Vincent La), inside HDMapping | compiled along, not used | MIT |
 | [observation_equations](https://github.com/JanuszBedkowski/observation_equations) | formulas of the odometry | MIT |
 | [Eigen](https://gitlab.com/libeigen/eigen) | matrices | MPL 2.0, some files BSD or Apache 2.0 |

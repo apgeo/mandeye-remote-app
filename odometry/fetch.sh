@@ -36,8 +36,8 @@ one() { # folder, address, commit, paths...
   echo "$want" > "$to/$name.done"
 }
 
-# HDMapping 0.110, upstream main. The other commits are the ones it names as its submodules.
-one hdmapping https://github.com/MapsHD/HDMapping.git 6d89f4dca5df6980bc8df14930ee793241c1a031 \
+# HDMapping after 0.110, upstream main of 2026-12-31. The other commits are the ones it names as its submodules.
+one hdmapping https://github.com/MapsHD/HDMapping.git c0139a53a3baf7b468d7fdb096fa2cd843fdd20d \
   /LICENSE /apps/lidar_odometry_step_1/*.h /apps/lidar_odometry_step_1/*.hpp /apps/lidar_odometry_step_1/lidar_odometry_utils.cpp \
   /apps/lidar_odometry_step_1/lidar_odometry_utils_optimizers.cpp /apps/lidar_odometry_step_1/pose_chain_solver.cpp /apps/lidar_odometry_step_1/points_global_spill.cpp \
   /core/include/ /core/src/hash_utils.cpp /core/src/imu_preintegration.cpp /shared/include/ /3rdparty/csv.hpp

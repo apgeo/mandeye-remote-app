@@ -317,3 +317,21 @@ The cave is a narrow passage with 100,000 points per second, of which thinning t
 case, for 20 seconds. Its time is taken off the 30 minutes. Below 1 times real time there means that the phone falls behind in large chambers and catches up afterwards.
 
 "Balanced" should be at least twice as fast as real time for 30 minutes without the phone getting hot. Then "Phone" is a sensible setting.
+
+### The same on the scanner
+
+`odometry/scanner-speed/build.sh` makes `dist/scanner-speed-arm64.tar.gz`, a folder to copy to the scanner: the same trial as a program without installation, to see whether a
+Raspberry Pi could calculate the way with step 1 itself. It writes speed, error, temperature and clock speed, and ends itself when a recording begins or at 80 degrees. Its `README.txt` says how.
+
+### Newer HDMapping
+
+HDMapping's commit of 31 December 2026 calculates the same way in less time. Processor time of one core of a busy PC, invented cave, three runs each, times real time:
+
+| | commit `6d89f4dc` | commit `c0139a53` | way off, both |
+|---|---|---|---|
+| `precise` | 2.1 | 2.8 | 2.1 cm |
+| `balanced` | 3.0 | 4.1 | 2.9 cm |
+| `fast` | 5.3 | 6.1 | 3.4 cm |
+| large chamber | 0.9 | 1.3 | 1.6 to 1.8 cm |
+
+All other speeds on this page were measured with the older one.
