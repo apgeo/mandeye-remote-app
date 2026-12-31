@@ -907,6 +907,45 @@ def maintenance(s):
     return f"{len(report) // 1000} kB saved; files read in 6 s: {looking}, behind another app {behind}, closed {closed}"
 
 
+def recording_check(s):
+    """The check of a recording, asked for and by itself, and telemetry for one recording."""
+    s.record(16)
+    s.command("stop")
+    tap("check-recording")
+    good = wait("Good: complete, and the lidar sent everything.", 30)
+    shot("check-good")
+    tap("summary-done")
+    tap("Settings")
+    down_to("telemetry-next")
+    tap("telemetry-next")
+    wait("With the next recording only", 8)
+    shot("telemetry")
+    down_to("set-check")
+    tap("set-check")
+    wait("Check after each recording: on", 5)
+    tap("Scanner")
+    s.command("start")
+    time.sleep(8)
+    s.fault("silent")
+    time.sleep(3)
+    s.fault("silent", "off")
+    time.sleep(8)
+    s.command("stop")
+    wait("Bad: consider repeating it.", 30)
+    wait("Points missing: ", 2)
+    shot("check-bad")
+    assert s.call("GET", "/v1/telemetry")["mode"] == "off"
+    files = subprocess.run(["docker", "exec", s.name, "sh", "-c", "ls /data/notes"], capture_output=True, text=True, check=True).stdout.split()
+    assert sum(f.endswith("_telemetry.csv") for f in files) == 1, files
+    down_to("summary-done")
+    tap("summary-done")
+    tap("Settings")
+    down_to("set-check")
+    tap("set-check")
+    wait("Check after each recording: off", 5)
+    return f"checked in {good} s"
+
+
 def refused(s):
     adb("shell", "pm", "clear", APP)
     adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
@@ -1091,7 +1130,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance, recording_check)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
