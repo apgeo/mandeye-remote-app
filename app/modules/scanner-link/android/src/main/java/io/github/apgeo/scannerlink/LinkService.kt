@@ -56,14 +56,8 @@ class LinkService : Service() {
     val manager = getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= 26) {
       manager.createNotificationChannel(NotificationChannel(ONGOING, "Connection", NotificationManager.IMPORTANCE_LOW))
-      manager.createNotificationChannel(NotificationChannel(WARNING, "Warnings", NotificationManager.IMPORTANCE_DEFAULT))
-      manager.createNotificationChannel(
-        NotificationChannel(CRITICAL, "Recording at risk", NotificationManager.IMPORTANCE_HIGH).apply {
-          enableVibration(true)
-          vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
-          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        })
     }
+    Announcer.prepare(this)
     wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mandeye:link")
     wake.setReferenceCounted(false)
     @Suppress("DEPRECATION")
@@ -118,6 +112,7 @@ class LinkService : Service() {
     }
     search = null
     old?.interrupt()
+    if (old != null) Announcer.clear()
     connection?.disconnect()
     Link.target = null
   }
@@ -315,13 +310,15 @@ class LinkService : Service() {
       if (!wake.isHeld) wake.acquire(12 * 3600 * 1000L)
       if (!radio.isHeld) radio.acquire()
     } else release()
+    Announcer.recording(policy.isAtRisk)
+    for (notice in notices) if (notice is Notice.Show) Announcer.alert(notice) else Announcer.over(notice.key)
     val manager = NotificationManagerCompat.from(this)
     if (Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     for (notice in notices) when (notice) {
       is Notice.Remove -> manager.cancel(notice.key, ALERT_ID)
       is Notice.Show -> manager.notify(notice.key, ALERT_ID,
-        NotificationCompat.Builder(this, if (notice.urgent) CRITICAL else WARNING)
+        NotificationCompat.Builder(this, if (notice.urgent) Announcer.CRITICAL else Announcer.WARNING)
           .setSmallIcon(R.drawable.scanner_link)
           .setContentTitle(notice.title)
           .setContentText(notice.text)
@@ -330,6 +327,8 @@ class LinkService : Service() {
           .setCategory(if (notice.urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
           .setContentIntent(openApp())
+          .setDeleteIntent(Announcer.quietIntent(this, notice.key))
+          .apply { if (notice.atRisk) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
           .build())
     }
     summarize(policy.summary)
@@ -378,8 +377,6 @@ class LinkService : Service() {
     private const val JOIN_MS = 90_000 // Android does not always tell that its window was closed
     private const val TAG = "ScannerLink"
     private const val ONGOING = "connection"
-    private const val WARNING = "warnings"
-    private const val CRITICAL = "critical"
     private const val ONGOING_ID = 1
     private const val ALERT_ID = 2
   }

@@ -2,6 +2,7 @@ package io.github.apgeo.scannerlink
 
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
@@ -11,6 +12,10 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 /** JavaScript side of [LinkService]. */
 class ScannerLinkModule : Module() {
+  private var picking: Pair<String, Promise>? = null // a sound of the phone, for this group or message
+
+  private fun stopVoice() = MediaFiles.stopVoice().also { Announcer.voiceNote() }?.let { (bytes, seconds) -> mapOf("bytes" to bytes.toDouble(), "seconds" to seconds) }
+
   private val context: Context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
   /** In a thread of its own, because commands wait for each other, and must not wait for a large picture or a slow link. */
@@ -26,9 +31,10 @@ class ScannerLinkModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("ScannerLink")
-    Events("onLink", "onStatus", "onOdometryEvent", "onTrial", "onCopy")
+    Events("onLink", "onStatus", "onOdometryEvent", "onTrial", "onCopy", "onInsisting")
 
     OnCreate {
+      Announcer.prepare(context)
       Odometry.prepare(context)
       Link.listener = { event, value -> sendEvent(event, mapOf("value" to value)) }
     }
@@ -36,6 +42,10 @@ class ScannerLinkModule : Module() {
       Whereabouts.follow(false)
       Link.listener = null
     }
+
+    // Who opens the app, also by tapping a notification, sees what is wrong.
+    OnActivityEntersForeground { Announcer.quiet() }
+    OnNewIntent { Announcer.quiet() }
 
     /** What is known right now, for a screen that has just opened. */
     Function("snapshot") { mapOf("link" to Link.state, "status" to Link.status, "ageMs" to Link.statusAgeMs.toDouble()) }
@@ -119,8 +129,47 @@ class ScannerLinkModule : Module() {
     AsyncFunction("keepPicture") { name: String, from: String, side: Int, promise: Promise ->
       aside(promise) { MediaFiles.keepPicture(context, name, from, side).toDouble() }
     }
-    Function("startVoice") { name: String -> MediaFiles.startVoice(context, name) }
-    Function("stopVoice") { MediaFiles.stopVoice()?.let { (bytes, seconds) -> mapOf("bytes" to bytes.toDouble(), "seconds" to seconds) } }
+    Function("startVoice") { name: String ->
+      MediaFiles.startVoice(context, name)
+      Announcer.voiceNote()
+    }
+    Function("stopVoice") { stopVoice() }
+
+    // The sounds of the warnings, see src/sounds.ts
+    Function("sounds") { Announcer.settings() }
+    Function("changeSounds") { changes: String -> Announcer.change(changes) }
+    Function("trySound") { place: String -> Announcer.tryOut(place) }
+    Function("quiet") { Announcer.quiet() }
+    Function("insisting") { Announcer.insisting }
+    Function("soundsMoved") { Announcer.moved }
+    Function("soundsMovedRead") { Announcer.movedRead() }
+    Function("startOwnSound") { place: String ->
+      MediaFiles.startVoice(context, Announcer.file(SoundSettings.fileName(place, SoundSettings.OWN)), SoundSettings.OWN_MOST_MS.toInt())
+      Announcer.voiceNote()
+    }
+    AsyncFunction("pickSound") { place: String, promise: Promise ->
+      SoundSettings.fileName(place, SoundSettings.PHONE) // is it one?
+      picking?.second?.resolve(null)
+      picking = place to promise
+      try {
+        appContext.throwingActivity.startActivityForResult(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+          .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, false).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false), PICK_SOUND)
+      } catch (e: android.content.ActivityNotFoundException) {
+        picking = null
+        promise.reject("ERR_SOUND", "This phone offers no list of its sounds.", e)
+      }
+    }
+    OnActivityResult { _, (request, _, data) ->
+      if (request != PICK_SOUND) return@OnActivityResult
+      val (place, promise) = picking ?: return@OnActivityResult
+      picking = null
+      @Suppress("DEPRECATION")
+      val sound = data?.getParcelableExtra<android.net.Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) ?: return@OnActivityResult promise.resolve(null)
+      aside(promise) {
+        Announcer.keepPhoneSound(place, sound)
+        RingtoneManager.getRingtone(context, sound)?.getTitle(context) ?: "Sound of the phone"
+      }
+    }
     Function("mediaUri") { name: String -> MediaFiles.file(context, name).takeIf { it.exists() }?.let { android.net.Uri.fromFile(it).toString() } }
     Function("playVoice") { name: String -> MediaFiles.play(context, name) }
     Function("silence") { MediaFiles.silence() }
@@ -142,5 +191,9 @@ class ScannerLinkModule : Module() {
         throw CodedException("ERR_LINK", e.message ?: "No connection to the scanner", e)
       }
     }
+  }
+
+  private companion object {
+    const val PICK_SOUND = 4711
   }
 }

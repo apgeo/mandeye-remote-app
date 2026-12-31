@@ -60,6 +60,41 @@ class LinkTest {
     assertEquals(emptyList<Notice>(), policy.onLost(100_000))
   }
 
+  private fun shown(state: String, vararg codes: String, recording: Boolean = false, severity: String = "critical") =
+    policy.onStatus(status(state, *codes.map { Triple(it, severity, null) }.toTypedArray()).put("recording", if (recording) JSONObject() else JSONObject.NULL))
+      .filterIsInstance<Notice.Show>().associate { it.code to it.atRisk }
+
+  @Test fun `only what is critical and concerns a recording puts it at risk`() {
+    assertEquals(mapOf("lidar_lost" to false), shown("idle", "lidar_lost"))
+    assertEquals(mapOf("save_failed" to true), shown("recording", "lidar_lost", "save_failed", recording = true))
+    assertEquals(mapOf("hot" to false), shown("recording", "hot", recording = true, severity = "warning"))
+    shown("saving")
+    shown("idle")
+    assertEquals(mapOf("storage_missing" to false), shown("idle", "storage_missing"))
+  }
+
+  @Test fun `a recording that broke off is at risk until the scanner is well again`() {
+    shown("recording", recording = true)
+    assertEquals(mapOf("stopped_unexpectedly" to true), shown("lidar_error", "stopped_unexpectedly"))
+    assertEquals(mapOf("lidar_lost" to true), shown("lidar_error", "stopped_unexpectedly", "lidar_lost"))
+    shown("idle")
+    assertEquals(mapOf("lidar_lost" to false), shown("lidar_error", "lidar_lost"))
+    shown("recording", recording = true)
+    assertEquals(mapOf("stopped_unexpectedly" to true), shown("idle", "stopped_unexpectedly"))
+    shown("recording", recording = true)
+    shown("offline")
+    assertEquals(mapOf("controller_restarted" to true), shown("starting", "controller_restarted"))
+  }
+
+  @Test fun `an alert says its code and since when, whichever lidar it is`() {
+    val s = status("recording", Triple("lidar_lost", "critical", "A"))
+    s.getJSONArray("alerts").getJSONObject(0).put("since_s", 12.5)
+    val n = policy.onStatus(s).single() as Notice.Show
+    assertEquals("lidar_lost:A lidar_lost 12.5", "${n.key} ${n.code} ${n.sinceS}")
+    policy.onLost(0)
+    assertTrue((policy.onLost(60_000).single() as Notice.Show).atRisk)
+  }
+
   @Test fun `waking the lidar belongs to the recording`() {
     policy.onStatus(status("waking"))
     assertTrue(policy.isBusy)

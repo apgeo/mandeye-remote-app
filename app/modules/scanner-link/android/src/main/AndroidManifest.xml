@@ -17,6 +17,9 @@
       android:name=".LinkService"
       android:exported="false"
       android:foregroundServiceType="connectedDevice" />
+    <receiver
+      android:name=".QuietReceiver"
+      android:exported="false" />
     <service
       android:name=".TrialService"
       android:exported="false"
