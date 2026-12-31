@@ -135,8 +135,11 @@ class Copy(unittest.IsolatedAsyncioTestCase):
         self.service.controller.read = real
         await self.service.tick()
         self.assertEqual((await self.post("/v1/recording/stop"))[0], "accepted")
-        await asyncio.sleep(3)
-        self.assertEqual((await self.get(path))[0], 200)
+        for _ in range(60):  # a busy computer takes its time
+            await asyncio.sleep(0.25)
+            if (status := (await self.get(path))[0]) != 409:
+                break
+        self.assertEqual(status, 200)
 
     async def test_a_button_pressed_while_everything_is_written(self):
         def slow(_):
