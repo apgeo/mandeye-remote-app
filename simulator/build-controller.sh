@@ -3,7 +3,7 @@
 # usage: build-controller.sh CHECKOUT OUT_DIR KIND BRANCH...
 # KIND: gcc | clang   strict builds of both profiles, as in the project's own CI
 #       tsan          thread-sanitizer build (Pi 5 profile)
-#       deb           arm64 Debian packages, both profiles
+#       deb           arm64 Debian packages, every hardware profile
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$1" && pwd); mkdir -p "$2"; out=$(cd "$2" && pwd); kind=$3; shift 3

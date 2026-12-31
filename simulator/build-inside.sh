@@ -14,7 +14,7 @@ for branch in "$@"; do
   hash=$(git -C "$SRC" rev-parse --short "$branch")
   # the exported tree has no git data, so the hash is written in place of the git call
   sed -i "s/COMMAND git rev-parse --short HEAD/COMMAND echo $hash/" "$tree/CMakeLists.txt"
-  case $KIND in tsan) profiles=mandeye-standard-rpi5.h;; *) profiles="mandeye-standard-rpi5.h mandeye-direct-cm5.h";; esac
+  case $KIND in tsan) profiles=mandeye-standard-rpi5.h;; deb) profiles=$(cd "$tree/code/hardware_config" && ls mandeye-*.h);; *) profiles="mandeye-standard-rpi5.h mandeye-direct-cm5.h";; esac
   for header in $profiles; do
     build=/b/build-$KIND-$name-${header%.h}; log=/out/$KIND-$name-${header%.h}.log
     rm -rf "$build"
@@ -32,7 +32,7 @@ for branch in "$@"; do
       echo "PASS $KIND $branch ($hash) $header"
       # programs to run in the simulator, with their own libraries
       case $KIND in tsan|gcc) run=/out/run-$KIND-$name-${header%.h}; rm -rf "$run"; mkdir -p "$run"
-        cp "$build/control_program" "$run/"; find "$build" -name '*.so*' -not -path "*/CMakeFiles/*" -exec cp -a {} "$run/" \;;; esac
+        echo "$hash" > "$run/HASH"; cp "$build/control_program" "$run/"; find "$build" -name '*.so*' -not -path "*/CMakeFiles/*" -exec cp -a {} "$run/" \;;; esac
     else
       echo "FAIL $KIND $branch ($hash) $header"; grep -nE "error|Error" "$log" | head -15; failed=1
     fi

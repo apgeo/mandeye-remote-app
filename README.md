@@ -52,6 +52,8 @@ Points are random, unless a file is played: an invented cave with a known path, 
     python app/trial/phone.py build/run-gcc-integration-mandeye-direct-cm5 <apk>        # the real app on an emulator, every function and fault
     python app/trial/soak.py build/run-gcc-integration-mandeye-direct-cm5 <apk> 120 <folder>    # two hours, with and without the app
     installer/trial.sh <amd64 bundle> build/run-gcc-main-mandeye-direct-cm5
+    installer/trial-update.sh <amd64 .run> build/run-gcc-main-mandeye-direct-cm5 <older amd64 bundles>
+    installer/trial-system.sh <amd64 bundle> build/run-gcc-main-mandeye-direct-cm5 [<older amd64 bundles>]      # a whole virtual scanner
 
 ## Sounds of warnings
 

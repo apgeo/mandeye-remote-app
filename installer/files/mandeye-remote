@@ -1,11 +1,27 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | telemetry on | telemetry off | rest MINUTES | rest off | extras | extras NAME on | extras NAME off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | version | back | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | telemetry on | telemetry off | rest MINUTES | rest off | extras | extras NAME on | extras NAME off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
 case ${1:-} in
   qr) exec python3 /opt/mandeye-gateway/qr.py "$state";;
   status) systemctl --no-pager --lines=5 status mandeye_controller mandeye-gateway mandeye-live mandeye-ap-net mandeye-ap mandeye-ap-dhcp || true;;
+  version)
+    sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/mandeye-gateway/mandeye_gateway/__init__.py
+    [ ! -f "$state/update/before.tgz" ] || echo "To go back to $(cat "$state/update/version"): mandeye-remote back"
+    [ ! -f "$state/update/history" ] || tail -5 "$state/update/history";;
+  back)  # to the version before the last update, with its settings
+    [ -f "$state/update/before.tgz" ] || { echo "There is no earlier version to go back to." >&2; exit 1; }
+    [ "$(cat "$state/update/version")" != none ] || { echo "There was no version before this one. To remove it: mandeye-remote uninstall" >&2; exit 1; }
+    now=off
+    if systemctl is-active --quiet mandeye_controller.service; then now=$(PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py state); fi
+    case $now in
+      off|idle|starting|lidar_error|storage_error) ;;
+      offline) [ "${2:-}" = --anyway ] || { echo "The recorder does not answer, so nobody knows whether it is recording. If you are sure that it is not: mandeye-remote back --anyway" >&2; exit 1; };;
+      *) echo "The scanner is recording. Stop it first." >&2; exit 1;;
+    esac
+    trap '' HUP PIPE
+    exec sh "$state/update/back.sh" now;;
   live)
     case ${2:-} in
       on) systemctl enable --now mandeye-live.service;;
@@ -92,7 +108,8 @@ display:mandeye_oled_status:display"
     fi
     systemctl disable --now mandeye-poweroff.path 2>/dev/null || true
     rm -f /etc/systemd/system/mandeye-poweroff.path /etc/systemd/system/mandeye-poweroff.service
-    systemctl disable mandeye-usb-stick.service 2>/dev/null || true
+    systemctl disable mandeye-usb-stick.service mandeye-update-recover.service 2>/dev/null || true
+    rm -f /etc/systemd/system/mandeye-update-recover.service
     rm -f /etc/systemd/system/mandeye-usb-stick.service /etc/systemd/system/mandeye-wifi-again.service /etc/udev/rules.d/90-mandeye-wifi.rules /usr/local/sbin/mandeye-usb-wifi
     udevadm control --reload 2>/dev/null || true
     for s in mandeye-live mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do
