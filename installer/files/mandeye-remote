@@ -15,12 +15,19 @@ case ${1:-} in
     [ "$(cat "$state/update/version")" != none ] || { echo "There was no version before this one. To remove it: mandeye-remote uninstall" >&2; exit 1; }
     exec 9> /run/mandeye-remote.lock
     flock -n 9 || { echo "An installation is running." >&2; exit 1; }
+    stop= ; anyway=
+    for option in "$@"; do case $option in back) ;; --stop-recording) stop=1;; --anyway) anyway=1;; *) echo "back, back --stop-recording or back --anyway?" >&2; exit 2;; esac; done
+    ask() { PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py "$1" 9>&-; }
     now=off
-    if systemctl is-active --quiet mandeye_controller.service; then now=$(PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py state); fi
-    if [ "${2:-}" = --stop-recording ] && [ "$now" != off ]; then now=$(PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py stop); fi
+    if systemctl is-active --quiet mandeye_controller.service; then now=$(ask state) || now=offline; fi
+    case $now in
+      off|idle|starting|lidar_error|storage_error|offline) ;;
+      *) [ -z "$stop" ] || now=$(ask stop) || now=failed;;
+    esac
     case $now in
       saved|off|idle|starting|lidar_error|storage_error) ;;
-      offline) [ "${2:-}" = --anyway ] || { echo "The recorder does not answer, so nobody knows whether it is recording. If you are sure that it is not: mandeye-remote back --anyway" >&2; exit 1; };;
+      offline) [ -n "$anyway" ] || { echo "The recorder does not answer, so nobody knows whether it is recording. If you are sure that it is not: mandeye-remote back --anyway" >&2; exit 1; };;
+      failed) echo "The recording could not be stopped. Nothing changed." >&2; exit 1;;
       *) echo "The scanner is recording. Stop it first, or: mandeye-remote back --stop-recording" >&2; exit 1;;
     esac
     trap '' HUP PIPE

@@ -34,8 +34,8 @@ ask() { PYTHONPATH="$here/gateway:$here/track/${python:-}" PYTHONDONTWRITEBYTECO
 no_recording() {  # goes on only when nothing is being recorded, or the user wants it stopped. $now: state of the recorder
   now=off
   case $(systemctl is-active mandeye_controller.service 2>/dev/null || true) in
-    active) now=$(ask state);;
-    activating) say "The recorder is just starting, please wait"; now=$(ask state 60);;
+    active) now=$(ask state) || now=offline;;
+    activating) say "The recorder is just starting, please wait"; now=$(ask state 60) || now=offline;;
   esac
   case $now in
     off|idle|starting|lidar_error|storage_error) return 0;;
@@ -49,7 +49,7 @@ no_recording() {  # goes on only when nothing is being recorded, or the user wan
   fi
   [ -n "$stop" ] || die "the scanner is recording. Nothing changed. Stop it first, or use --stop-recording"
   say "Stopping the recording and waiting until it is saved"
-  now=$(ask stop)
+  now=$(ask stop) || now=failed
   case $now in
     saved) now=idle; say "The recording is saved. The next one has to be started by hand, unless this scanner begins by itself";;
     lidar_error|storage_error) say "WARNING:     the recording has ended, but the recorder reports an error ($now). Please check the last recording";;
@@ -228,6 +228,7 @@ went_wrong() {
   [ $code != 0 ] || return 0
   say "Going back to the version from before"
   sh "$up/back.sh" now 9>&- 2>&1 || true
+  [ -z "$replace" ] || systemctl start --no-block mandeye_controller.service  # also when going back broke off
   exit 1
 }
 sync
@@ -366,8 +367,7 @@ if [ -n "$replace" ]; then
 fi
 trap '' INT TERM; trap - EXIT
 echo "$(date '+%F %T') installed $version, before: ${previous:-none}" >> "$up/history"
-rm -f "$up/pending"; sync
-trap - INT TERM
+rm -f "$up/pending"; sync  # INT and TERM stay ignored: the switch of the WiFi below must not break off either
 if [ -n "$previous" ]; then
   if [ "$previous" = "$version" ]; then say "Installed $version again."; else say "Updated from $previous to $version. To go back: sudo mandeye-remote back"; fi
   say "The app for it: version $app or newer."

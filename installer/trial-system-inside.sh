@@ -174,14 +174,15 @@ extras)  # a camera service without a camera, as the controller's packages leave
   ok "named with the reason, listed, switched off";;
 app_switches_off)
   ask() { phone curl -s -m 20 -X POST -H "X-Mandeye-Token: $(part token)" -d "$1" "$(part url)/v1/power/off"; }
-  # the stand-in is no controller, so nobody knows whether something is being recorded
+  until_state recording; ask '{"anyway": true}' | grep -q '"reason": "not_idle"' || fail "switched off during a recording"
+  systemctl stop mandeye_controller; sleep 6  # now nobody knows whether something is being recorded
   ask '{}' | grep -q '"reason": "offline"' || fail "switched off without knowing the state"
   mandeye-remote poweroff off; ask '{"anyway": true}' | grep -q '"reason": "no_reaction"' || fail "not refused after poweroff off"
   sh $setup --interface wlan0 --country RO --stop-recording > /tmp/out 2>&1 || { tail /tmp/out; fail "another installation"; }
   ! systemctl is-active --quiet mandeye-poweroff.path || fail "another installation allowed it again"
   mandeye-remote poweroff on; systemctl restart mandeye-gateway; gateway || fail "gateway does not answer" # its folder in /run is made anew
   ask '{"anyway": true}' | grep -q '"result": "accepted"' || fail "not switched off"
-  ok "refused while the state is not known, then accepted";;
+  ok "refused during a recording and while the state is not known, then accepted";;
 kept_replug)  # Debian's hostapd keeps the interface that is gone
   phone_stop; ip netns delete phone 2>/dev/null || true; sleep 1
   modprobe -r mac80211_hwsim; sleep 12; modprobe mac80211_hwsim; sleep 8

@@ -30,7 +30,11 @@ fi
 list | xargs -r -d '\n' rm -rf
 without=; [ -e "$up/recorder" ] || for f in $recorder; do without="$without --exclude=$f"; done
 # shellcheck disable=SC2086
-tar xzpf "$up/before.tgz" -C / $without || { echo "Going back did not work. It is tried again at the next start of the scanner." >&2; exit 1; }
+tar xzpf "$up/before.tgz" -C / $without || {
+  echo "Going back did not work. It is tried again at the next start of the scanner." >&2
+  [ "$1" = boot ] || [ ! -e "$up/recorder" ] || systemctl start --no-block mandeye_controller.service
+  exit 1
+}
 rmdir etc/systemd/system/mandeye_controller.service.d 2>/dev/null
 sync
 was=$(cat "$up/version"); systemctl daemon-reload
@@ -47,4 +51,5 @@ rm -f "$up/before.tgz" "$up/recorder" "$up/access-point"
 systemctl disable mandeye-update-recover.service 2>/dev/null; rm -f etc/systemd/system/mandeye-update-recover.service; systemctl daemon-reload; sync
 echo "Went back to: $was"
 # This start was planned with the files as they were, perhaps without the links that switch our services on. So start once more.
-[ "$1" = now ] || [ "$was" = none ] || systemctl --no-block reboot
+# Not when "pending" would be there again (card read-only, or changes only in memory): that would never end.
+[ "$1" = now ] || [ "$was" = none ] || [ -e "$up/pending" ] || [ "$(findmnt -n -o FSTYPE /)" = overlay ] || systemctl --no-block reboot
