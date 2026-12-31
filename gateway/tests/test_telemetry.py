@@ -198,14 +198,14 @@ class Lines(unittest.IsolatedAsyncioTestCase):
     async def test_only_the_oldest_of_these_files_go(self):
         notes = self.root / "usb/notes"
         notes.mkdir()
-        for i, name in enumerate(("continousScanning_0000_0001_telemetry.csv", "continousScanning_0000_0001_phone.csv", "stopScans_0000_0002_telemetry.csv", "continousScanning_0000_0001.csv", "my_telemetry.csv", "continousScanning_0000_0001.txt")):
+        for i, name in enumerate(("continousScanning_0000_0001_telemetry.csv", "continousScanning_0000_0005_telemetry.csv", "stopScans_0000_0002_telemetry.csv", "continousScanning_0000_0001.csv", "my_telemetry.csv", "continousScanning_0000_0001.txt")):
             (notes / name).write_bytes(bytes(400_000))
             os.utime(notes / name, (1000 + i, 1000 + i))
         self.config.telemetry.most_mb = 1
         self.t.set("always")
         self.begin()
         await self.seconds(12)
-        self.assertEqual({"continousScanning_0000_0001_phone.csv", "stopScans_0000_0002_telemetry.csv", "continousScanning_0000_0001.csv", "my_telemetry.csv", "continousScanning_0000_0001.txt", NAME}, set(os.listdir(notes)))
+        self.assertEqual({"continousScanning_0000_0005_telemetry.csv", "stopScans_0000_0002_telemetry.csv", "continousScanning_0000_0001.csv", "my_telemetry.csv", "continousScanning_0000_0001.txt", NAME}, set(os.listdir(notes)))
         self.assertEqual(3, self.t.sizes()[0])
         self.config.telemetry.most_mb = 0.002  # even this one alone is too much
         await self.seconds(12)

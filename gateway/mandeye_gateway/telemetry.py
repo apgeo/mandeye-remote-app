@@ -19,7 +19,7 @@ from .stats import cores
 log = logging.getLogger("mandeye_gateway")
 MODES = ("off", "next", "always")
 FILES = ("always", "next", "now")  # now: the recording that "next" was meant for is running
-OURS = re.compile(r"(continousScanning|stopScans)_\d+_\d+(_telemetry|_phone)\.csv")
+OURS = re.compile(r"(continousScanning|stopScans)_\d+_\d+_telemetry\.csv")
 LINE_S = 0.9  # the service looks once per second, and more often while it waits for the recorder
 MOST_WAITING = 900  # lines; 15 minutes of a stick that does not answer
 COLUMNS = ("time_utc", "lidar_time_s", "since_start_s", "part", "file", "state")
