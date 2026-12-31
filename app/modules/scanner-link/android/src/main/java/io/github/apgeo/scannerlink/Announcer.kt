@@ -130,10 +130,7 @@ object Announcer {
   fun over(key: String) = later { policy.end(key, it) }
 
   /** Somebody has reacted. null: to everything, for example by opening the app */
-  fun quiet(key: String? = null) = later {
-    endTry()
-    policy.quiet(key)
-  }
+  fun quiet(key: String? = null) = later { policy.quiet(key) }
 
   fun clear() = later { policy.clear() }
 
@@ -159,7 +156,8 @@ object Announcer {
 
   // --- playing -----------------------------------------------------------------------------------------------------
 
-  private fun blocked() = MediaFiles.isTalking || audio.mode != AudioManager.MODE_NORMAL
+  /** A voice note is being recorded, or there is a phone call. */
+  private fun blocked() = MediaFiles.isTalking || audio.mode in listOf(AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION)
 
   private val looking = Runnable {
     try {
