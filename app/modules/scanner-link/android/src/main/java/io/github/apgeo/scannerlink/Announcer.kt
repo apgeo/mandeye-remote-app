@@ -126,9 +126,8 @@ object Announcer {
   }
 
   fun way(kind: String, sound: Boolean, vibrate: Boolean) {
-    if (!allowed(WAY)) return
-    if (vibrate && settings!!.vibrates("way_$kind", false)) vibrate(longArrayOf(0, 500, 200, 500), null)
-    if (sound) later { policy.announce("way:$kind", "way_$kind", false, false, it) }
+    if (vibrate && settings!!.vibrates("way_$kind", false)) vibrate(longArrayOf(0, 500, 200, 500), null) // also without notifications
+    if (sound && allowed(WAY)) later { policy.announce("way:$kind", "way_$kind", false, false, it) }
   }
 
   fun over(key: String) = later { policy.end(key, it) }
