@@ -656,7 +656,7 @@ def locked(s):
     time.sleep(3)
     s.fault("full_disk")
     t = notice("Saving failed", 25)
-    assert ("critical", "Scanner: check now") in [(c, title) for c, title, _ in notices()], notices()
+    assert ("alert_critical", "Scanner: check now") in [(c, title) for c, title, _ in notices()], notices()
     s.fault("full_disk", "off")
     notice("Saving failed", 20, gone=True)
     adb("shell", "input", "keyevent", "224")
@@ -763,7 +763,7 @@ def switch_off(s):
     wait("Switched off", 40)
     shot("off")
     assert subprocess.run(["docker", "ps", "-q", "-f", f"name={s.name}"], capture_output=True, text=True).stdout == "", "the scanner still runs"
-    assert all(channel != "critical" for channel, *_ in notices()), notices()
+    assert all(channel != "alert_critical" for channel, *_ in notices()), notices()
 
 
 def two_scanners(s):
@@ -1081,6 +1081,240 @@ def vpn(s):
     return f"connected {some} s with a VPN for other addresses; one for all addresses named after {named} s, connected {back} s after it was off, in a recording {known} s, in a WiFi joined for the app {joined} s"
 
 
+def heard(since):
+    """What the app says it played, and what Android's list of players says of it: [(seconds, text)], [(usage, started or not)]"""
+    said = [(float(x[1]) - since, x[2].strip()) for x in re.finditer(r"^\s*(\d+\.\d+).*? Sounds\s*: (.*)$", adb("logcat", "-d", "-v", "epoch", "-s", "Sounds:I"), re.M) if float(x[1]) >= since]
+    begin = adb("shell", "date", "-d", f"@{int(since)}", "+'%m-%d %H:%M:%S'").strip()
+    log = "\n".join(x for x in adb("shell", "dumpsys", "audio").splitlines() if " player piid:" in x and x.strip()[:14] >= begin)
+    mine = set(re.findall(rf"new player piid:(\d+) .*?package:{APP} ", log))
+    usage = dict(re.findall(r"player piid:(\d+) new AudioAttributes.*?usage=(\w+)", log))
+    return said, [usage.get(n) for n in re.findall(r"player piid:(\d+) event:started", log) if n in mine]
+
+
+def as_root():
+    """It ends what adb runs on the phone, so the reader of the screen has to begin again."""
+    global READER
+    if adb("shell", "id", "-u").strip() != "0":
+        adb("root")
+        subprocess.run([*ADB, "wait-for-device"], timeout=30)
+        READER = reader()
+
+
+def phone_time():
+    return float(adb("shell", "date", "+%s.%N"))
+
+
+def sounds(s):
+    """The phone is on silent and locked. What sounds, how loud, how often; what ends it; and the settings."""
+    ring = lambda mode: adb("shell", "cmd", "audio", "set-ringer-mode", mode)  # noqa: E731
+    lock = lambda: adb("shell", "input", "keyevent", "223")  # noqa: E731
+    plays = lambda said, name: [t for t, x in said if x.startswith(f"plays {name}: ")]  # noqa: E731
+    hang_up = lambda: adb("shell", "input", "keyevent", "6")  # noqa: E731
+    note = {}
+
+    def until(what, condition, limit=30):
+        end = time.time() + limit
+        while not condition():
+            assert time.time() < end, f"{what} not after {limit} s: {heard(since)[0]}"
+            time.sleep(0.3)
+
+    def fault(name, code):
+        """Wait until it sounds."""
+        nonlocal since
+        since = phone_time()
+        s.fault(name)
+        until(f"sound of {code}", lambda: plays(heard(since)[0], code))
+
+    def well(name, text):
+        s.fault(name, "off")
+        notice(text, 30, gone=True)
+        time.sleep(1)
+
+    try:
+        ring("SILENT")
+        since = phone_time()
+        # Without a recording: once, and with the volume of notifications, so not at all now
+        s.fault("no_power")
+        notice("The lidar has no power", 40)
+        time.sleep(8)
+        said, _ = heard(since)
+        assert any(x == "not heard: lidar_no_power" for _, x in said) and not plays(said, "lidar_no_power"), said
+        well("no_power", "The lidar has no power")
+
+        wait("All checks fine", 30)
+        time.sleep(1)  # the buttons move up when the warning goes
+        tap("Start")
+        wait("Stop", 20)
+        time.sleep(6)
+        lock()
+        time.sleep(2)
+        fault("no_imu", "imu_lost")
+        time.sleep(26)
+        said, players = heard(since)
+        times = plays(said, "imu_lost")
+        assert all(x.endswith(": two_tones + words, alarm") for _, x in said if x.startswith("plays")), said
+        assert len(times) >= 3 and times[-1] - times[0] < 20, said
+        assert players == ["USAGE_ALARM"] * 2 * len(times), players
+        assert ("alert_critical", "Scanner: check now") in [(c, title) for c, title, _ in notices()], notices()
+        assert "state:started" not in "".join(x for x in adb("shell", "dumpsys", "audio").splitlines() if APP in x)
+        note["on silent and locked"] = f"{len(times)} times in {times[-1] - times[0]:.0f} s"
+        well("no_imu", "no motion data")
+
+        def ended(code):
+            """Nothing more of it, although it goes on and its 20 seconds have not passed."""
+            time.sleep(0.7)
+            count = len(plays(heard(since)[0], code))
+            time.sleep(9)
+            assert len(plays(heard(since)[0], code)) == count <= 2, heard(since)[0]
+
+        # opening the app ends it; a full disk is several warnings at once
+        fault("full_disk", "save_failed")
+        awake()
+        wait("Saving failed", 10)
+        ended("save_failed")
+        well("full_disk", "Saving failed")
+
+        # with the app open, by its large button
+        fault("silent", "lidar_lost")
+        wait("Quiet", 5)
+        shot("sounds-quiet")
+        tap("quiet")
+        wait("Quiet", 3, gone=True)
+        ended("lidar_lost")
+        well("silent", "The lidar sends no data")
+
+        # by the button of the notification, without opening the app
+        if s.status()["state"] != "recording":
+            s.command("start")
+            time.sleep(6)
+        adb("shell", "input", "keyevent", "3")
+        fault("no_power", "lidar_no_power")
+        adb("shell", "cmd", "statusbar", "expand-notifications")
+        time.sleep(1)
+        shot("sounds-notification")
+        tap("Quiet")
+        ended("lidar_no_power")
+        notice("The lidar has no power", 2)
+        adb("shell", "cmd", "statusbar", "collapse")
+        well("no_power", "The lidar has no power")
+
+        # a phone call
+        adb("shell", "am", "start", "-a", "android.intent.action.CALL", "-d", "tel:5550100")
+        time.sleep(6)
+        assert "Actual mode = MODE_IN_CALL" in adb("shell", "dumpsys", "audio")
+        since = phone_time()
+        s.fault("no_imu")
+        notice("no motion data", 30)
+        time.sleep(5)
+        said, _ = heard(since)
+        assert any(x == "vibrates" for _, x in said) and not plays(said, "imu_lost"), said
+        hang_up()
+        until("sound after the call", lambda: plays(heard(since)[0], "imu_lost"), 15)
+        note["call"] = "silent, then told"
+
+        # Android ends the app: what was heard is not told from the beginning
+        time.sleep(22)
+        as_root()
+        since = phone_time()
+        adb("shell", f"kill -9 $(pidof {APP})")
+        notice("Recording", 60)
+        time.sleep(10)
+        assert not plays(heard(since)[0], "imu_lost"), heard(since)[0]
+        note["app ended by Android"] = "not told again"
+        well("no_imu", "no motion data")
+    finally:
+        ring("NORMAL")
+        hang_up()
+    return note
+
+
+def sound_settings(s):
+    """Every choice does what it says."""
+    since = phone_time()
+    last = lambda: next((x for _, x in reversed(heard(since)[0]) if x.startswith(("plays", "not heard"))), "")  # noqa: E731
+
+    def sounds_like(text):
+        end = time.time() + 6
+        while last() != text:
+            assert time.time() < end, f"{text!r} expected: {heard(since)[0]}"
+            time.sleep(0.3)
+
+    adb("shell", "pm", "grant", APP, "android.permission.RECORD_AUDIO")
+    tap("Settings")
+    down_to("sounds")
+    tap("sounds")
+    wait("Sounds of warnings", 5)
+    shot("sounds-screen")
+    tap("group-lidar")
+    shot("sounds-group")
+    tap("try")
+    sounds_like("plays try lidar: two_tones + words, alarm")
+    tap("sound-trill")
+    sounds_like("plays try lidar: trill + words, alarm")
+    tap("how-sound")
+    tap("try")
+    sounds_like("plays try lidar: trill, alarm")
+    down_to("message-lidar_dirty")
+    tap("message-lidar_dirty")
+    wait("The voice says", 5)
+    down_to("how-spoken")
+    tap("how-spoken")
+    down_to("try")
+    shot("sounds-message")
+    tap("try")
+    sounds_like("plays try lidar_dirty: trill + words, notification")
+    tap("sound-own")
+    down_to("voice-add")
+    hold("voice-add", 2500)
+    sounds_like("plays try lidar_dirty: own-lidar_dirty + words, notification")
+    shot("sounds-own")
+    as_root()  # its file goes, and a built-in sound takes its place
+    adb("shell", f"rm /data/data/{APP}/files/sounds/own-lidar_dirty")
+    time.sleep(2)
+    began = phone_time()
+    tap("try")
+    time.sleep(6)
+    said, players = heard(began)
+    assert any(x.startswith("cannot play Own(file=own-lidar_dirty") for _, x in said) and players[-2:] == ["USAGE_NOTIFICATION"] * 2, (said, players)
+    tap("as-group")
+    wait("Lidar window dirty: as its group", 5)
+    for _ in range(4):
+        swipe(up=False)
+    tap("voice")
+    wait("Voice: off", 5)
+    tap("on-silent")
+    wait("Also on silent: off", 5)
+    down_to("group-disk")
+    tap("group-disk")
+    down_to("try")
+    tap("try")
+    sounds_like("plays try disk: horn, notification")
+    swipe(up=False)
+    time.sleep(1)
+    tap("sound-phone")
+    wait("Pixel Sounds", 10)  # Google's list; other phones have another
+    tap("Pixel Sounds")
+    wait("Drip", 10)
+    tap("Drip")
+    time.sleep(1)
+    tap("SAVE")
+    sounds_like("plays try disk: phone-disk, notification")
+    shot("sounds-phone-chosen")
+    adb("shell", "am", "force-stop", APP)
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("Settings", 40)
+    tap("Settings")
+    down_to("sounds")
+    tap("sounds")
+    wait("Voice: off", 5)
+    down_to("sounds-default")
+    tap("sounds-default")
+    for _ in range(4):
+        swipe(up=False)
+    wait("Voice: on", 5)
+    return "kept over a restart of the app"
+
+
 def diagnose(s):
     """After a failure: does the scanner answer the PC and the phone, and what does the link say?"""
     dev = [os.environ["ADB"], "-s", os.environ["SERIAL"]]
@@ -1091,7 +1325,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance, sounds, sound_settings)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
