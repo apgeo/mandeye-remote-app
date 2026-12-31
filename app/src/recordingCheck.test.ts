@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Refused } from './calls.ts';
 import { DemoScanner } from './demo.ts';
+import { maintenance } from './maintenance.ts';
 import { checked, checkRows, checkVerdict, reasonText, type RecordingCheck, telemetryLines } from './recordingCheck.ts';
 import { readWorkflow } from './workflow.ts';
 
@@ -22,6 +23,17 @@ test('it ends when the scanner refuses, when the link is gone, and when nobody w
   assert.equal(asked, 6);
   assert.equal(await checked(async () => { asked++; return { state: 'running', share: 0 }; }, () => {}, () => asked < 9, 1), null);
   assert.equal(asked, 9);
+});
+
+test('checking again forgets what was found before, but only until the first answer', async () => {
+  const paths: string[] = [];
+  const api = maintenance(async (_, path) => {
+    paths.push(path);
+    if (paths.length === 1) throw new Error('No connection to the scanner');
+    return (paths.length < 4 ? { state: 'running', share: 0 } : done) as never;
+  });
+  await checked((first) => api.check('a b', first), () => {}, () => true, 1);
+  assert.deepEqual(paths, ['/v1/surveys/a%20b/check?again=true', '/v1/surveys/a%20b/check?again=true', '/v1/surveys/a%20b/check', '/v1/surveys/a%20b/check']);
 });
 
 test('what is not known is never shown as good', () => {

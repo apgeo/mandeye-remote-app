@@ -12,11 +12,11 @@ export function RecordingChecker({ page, survey, link, auto }: { page: string; s
   const [share, setShare] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const open = useRef(false);
-  const run = async () => {
+  const run = async (again: boolean) => {
     setMessage(null);
     setShare(0);
     try {
-      const x = await checked(() => link.maintenance.check(survey), (n) => { if (open.current) setShare(n); }, () => open.current);
+      const x = await checked((first) => link.maintenance.check(survey, again && first), (n) => { if (open.current) setShare(n); }, () => open.current);
       if (x) known.set(page, x);
       if (x && open.current) setFound(x);
     } catch (e) {
@@ -27,15 +27,16 @@ export function RecordingChecker({ page, survey, link, auto }: { page: string; s
   };
   useEffect(() => {
     open.current = true;
-    if (auto && !found) run();
+    if (auto && !found) run(false);
     return () => { open.current = false; };
   }, [link, survey]);
 
   if (share !== null) return <Text testID="check-running" accessibilityLiveRegion="polite" style={s.text}>Checking the recording, {Math.round(share * 100)} %</Text>;
+  const failed = message && <Text testID="check-message" style={[s.text, c.message]}>{message}</Text>;
   if (!found) return (
     <>
-      <Button testID="check-recording" label="Check the recording" onPress={run} />
-      {message && <Text testID="check-message" style={[s.text, c.message]}>{message}</Text>}
+      <Button testID="check-recording" label="Check the recording" onPress={() => run(false)} />
+      {failed}
     </>
   );
   const v = checkVerdict(found);
@@ -45,6 +46,8 @@ export function RecordingChecker({ page, survey, link, auto }: { page: string; s
       <View style={[c.verdict, { backgroundColor: TONE[v.tone].back }]}><Text testID="check-verdict" accessibilityLiveRegion="polite" style={[s.text, { color: TONE[v.tone].text }]}>{v.text}</Text></View>
       {found.reasons?.map((r, i) => <Text key={i} testID={`check-${r.code}`} style={[r.level === 'bad' || r.level === 'look' ? s.text : s.dim, r.level === 'bad' && c.bad, r.level === 'look' && c.message]}>{reasonText(r)}</Text>)}
       {checkRows(found).map((r) => <Row key={r.name} {...r} />)}
+      <Button testID="check-again" label="Check again" onPress={() => run(true)} />
+      {failed}
     </View>
   );
 }
