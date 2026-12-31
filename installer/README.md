@@ -21,6 +21,7 @@ make a backup of the scanner first.
 | `... --no-wifi` | No access point |
 | `sudo mandeye-remote poweroff off` | The app may no longer switch the scanner off; `on` allows it again |
 | `sudo mandeye-remote rest 10` | The lidar goes to rest after 10 minutes without a recording (5 after the installation); `rest off`: never |
+| `sudo mandeye-remote extras` | Lists the optional services of the recorder (cameras, GNSS receiver, display); `extras camera0 off` or `on` switches one. Useful when one fails again and again because its hardware is not there |
 | `sudo mandeye-remote usb2 off` | A USB 3 stick is no longer changed to USB 2 when the scanner starts; `on` does it again |
 | `sudo mandeye-remote statistics off` | No phone may read statistics, whatever is chosen in the app; `on` allows it again |
 | `sudo mandeye-remote logs off` | The same for the logs of the scanner |

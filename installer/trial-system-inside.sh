@@ -130,6 +130,27 @@ kept_works)
   phone_joins TEST-AP 'old pass&word=1' || fail "phone cannot join"
   gateway || fail "gateway does not answer"; reach 192.168.4.1 22 || fail "SSH closed"
   ok "gateway and SSH answer over the old access point";;
+extras)  # a camera service without a camera, as the controller's packages leave it
+  mkdir -p /opt/mandeye/extras
+  printf '#!/bin/sh\necho "password: hunter2"; echo "[0:1] ERROR: No cameras were identified on the system." >&2; exit 1\n' > /opt/mandeye/extras/mandeye_libcamera; chmod +x /opt/mandeye/extras/mandeye_libcamera
+  for n in mandeye_libcamera_cam0 mandeye_oled_status; do
+    [ $n = mandeye_oled_status ] && run="/bin/sleep 9999" || run=/opt/mandeye/extras/mandeye_libcamera
+    printf '[Service]\nExecStartPre=/bin/sleep 2\nExecStart=%s\nRestart=always\n[Install]\nWantedBy=multi-user.target\n' "$run" > /etc/systemd/system/$n.service
+  done
+  systemctl daemon-reload; systemctl enable --now mandeye_oled_status 2>/dev/null; mandeye-remote extras camera0 on 2>/dev/null; sleep 31  # the service asks every 30 s
+  mandeye-remote extras | sed 's/^/    /'
+  mandeye-remote extras | grep -Eq '^camera0 +on .*started again [0-9]+ times' && mandeye-remote extras | grep -Eq '^display +on .*runs$' && [ "$(mandeye-remote extras | wc -l)" = 2 ] || fail "wrong list"
+  ask() { phone curl -s -m 20 -H "X-Mandeye-Token: $(part token)" "$(part url)/v1/statistics" | python3 -c 'import json, sys; t = sys.stdin.read(); assert "hunter2" not in t; print([(e["name"], e["reason"]) for e in json.loads(t)["extras"]])'; }
+  [ "$(ask)" = "[('camera0', 'no_camera')]" ] || fail "the app is told: $(ask)"
+  for wrong in "ssh off" "mandeye_controller off" "camera1 off" "camera0" "camera0 maybe" "camera0;reboot off"; do
+    # shellcheck disable=SC2086
+    ! mandeye-remote extras $wrong > /dev/null 2>&1 || fail "accepted: $wrong"
+  done
+  mandeye-remote extras camera0 off 2>/dev/null; ! systemctl is-enabled --quiet mandeye_libcamera_cam0 || fail "still enabled"
+  [ "$(systemctl show -p ActiveState --value mandeye_libcamera_cam0)" = inactive ] || fail "still runs"
+  sleep 31; [ "$(ask)" = "[]" ] || fail "still told: $(ask)"
+  systemctl disable --now mandeye_oled_status 2>/dev/null; rm -r /opt/mandeye/extras /etc/systemd/system/mandeye_libcamera_cam0.service /etc/systemd/system/mandeye_oled_status.service; systemctl daemon-reload
+  ok "named with the reason, listed, switched off";;
 app_switches_off)
   ask() { phone curl -s -m 20 -X POST -H "X-Mandeye-Token: $(part token)" -d "$1" "$(part url)/v1/power/off"; }
   # the stand-in is no controller, so nobody knows whether something is being recorded

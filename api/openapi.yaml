@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.6.0
+  version: 1.7.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -676,6 +676,16 @@ components:
               name: { type: string }
               cpu: { type: [number, 'null'], description: Percent of one core }
               memory_mb: { type: number }
+        extras:
+          type: array
+          description: 'Optional programs, such as for cameras, that end again and again, mostly because their hardware is not there. Missing before 1.7.0'
+          items:
+            type: object
+            required: [name, restarts, reason]
+            properties:
+              name: { type: string, enum: [gnss, camera0, camera1, picamera, picamera-ftp, thermal, murata, display, fake-pps, slave-pps] }
+              restarts: { type: integer, description: By itself since the scanner was switched on }
+              reason: { type: [string, 'null'], enum: [no_camera, no_device, null], description: 'Null: not known' }
         wifi:
           description: 'How the scanner hears the phone that asks. Null: not over WiFi, or not known'
           oneOf:

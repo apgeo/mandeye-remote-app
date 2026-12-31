@@ -62,6 +62,8 @@ Settings, Scanner. Nothing is gathered in advance: the scanner reads something o
 - **Logs:** the system log of this and earlier starts by part (recorder, phone service, live view, WiFi, time service, system), and "Lidar events",
   a list in plain words made from them. During a recording only the newest 500 lines are looked at, one question at a time, with the lowest priority.
 - "Save everything" makes one text file on the phone for somebody who helps. Look through it before you give it away, see [SECURITY.md](SECURITY.md).
+- Optional services of the recorder, such as for a camera, that fail again and again because their hardware is missing are named in the statistics.
+  `sudo mandeye-remote extras` on the scanner lists them, `extras camera0 off` switches one off. The app cannot do that.
 - Both can be switched off there, for every phone. `sudo mandeye-remote statistics off` and `logs off` on the scanner forbid them, so that the app cannot allow them.
 
 ## Web version

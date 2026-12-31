@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stand-in for systemctl in the simulated scanner, which has no systemd. It knows only the camera service, and only while it fails: fault.sh extras
+[ "$1" = show ] && [ -e /tmp/fault-extras ] || exit 1
+printf 'Id=mandeye_libcamera_cam0.service\nLoadState=loaded\nNRestarts=125\nActiveState=activating\nUnitFileState=enabled\nActiveEnterTimestampMonotonic=0\n'

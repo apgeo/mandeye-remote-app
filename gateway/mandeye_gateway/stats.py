@@ -22,6 +22,23 @@ ANSWER_S = 6.0
 OTHERS = 5
 SECTOR = 512  # in /sys, whatever the disk has
 SERVICES = {"recorder": PARTS["recorder"], "phone": PARTS["phone"], "live": PARTS["live"], "time": TIME_SERVICE}
+# Programs that a scanner may have beside the recorder, for hardware that is often not there. With what their logs say then: only the word before
+# it is told, never the log, because one of them prints a password into it.
+EXTRAS = {
+    "gnss": ("mandeye_extra_gnss.service", {"no_device": "Failed to open port"}),
+    "camera0": ("mandeye_libcamera_cam0.service", {"no_camera": "No cameras were identified"}),
+    "camera1": ("mandeye_libcamera_cam1.service", {"no_camera": "No cameras were identified"}),
+    "picamera": ("mandeye_picamera.service", {}),
+    "picamera-ftp": ("mandeye_picamera_ftp.service", {}),
+    "thermal": ("mandeye_lepton.service", {"no_device": "No Raspberry Pi Pico found"}),
+    "murata": ("mandeye_murata_uart_driver.service", {"no_device": "Failed to open /dev/"}),
+    "display": ("mandeye_oled_status.service", {}),
+    "fake-pps": ("mandeye_fake_pps.service", {}),
+    "slave-pps": ("mandeye_slave_pps.service", {"no_device": "PPS open:"}),
+}
+FAILING = 3  # so many restarts by itself, and not
+STEADY_S = 120.0  # running for so long since
+REASON_S = 300.0
 EXPECTED = {"Mid-360L": (1041, 200)}  # packets per second, points and motion; measured
 LEVELS = {1: "info", 2: "warning", 3: "error", 4: "fatal"}
 OFFSET = re.compile(r"offset\s+(-?\d+)\s+s(\d)\s+freq\s+([-+]?\d+)")
@@ -39,6 +56,13 @@ def _int(text):
     try:
         return int(text)
     except (ValueError, TypeError):
+        return None
+
+
+def _seconds(uptime):
+    try:
+        return float(uptime.split()[0])
+    except (IndexError, ValueError):
         return None
 
 
@@ -85,7 +109,12 @@ class Statistics:
                 if journal and not journal.reading and self._old("clock", RARELY_S):
                     async with journal.lock:
                         await self._aside(self._clock)
-            return {**answer, "wifi": await self._aside(self._wifi, phone), "clock": None if self._old("clock", 2 * RARELY_S) else self._known("clock")}
+                for name in [e["name"] for e in answer["extras"]] if journal and not journal.reading else ():
+                    if self._old(("reason", name), REASON_S):
+                        async with journal.lock:
+                            await self._aside(self._why, name)
+            extras = [{**e, "reason": self._known(("reason", e["name"]))} for e in answer["extras"]]
+            return {**answer, "extras": extras, "wifi": await self._aside(self._wifi, phone), "clock": None if self._old("clock", 2 * RARELY_S) else self._known("clock")}
 
     async def _aside(self, function, *args):
         """In a thread, and never two: one that hangs must not become many."""
@@ -99,7 +128,7 @@ class Statistics:
         return kept is None or time.monotonic() - kept[0] >= seconds
 
     def _known(self, key):
-        return self._rare.get(key, (0, None))[1]
+        return self._rare.get(key, (0, {} if key == "units" else None))[1]
 
     def _keep(self, key, value):
         self._rare[key] = time.monotonic(), value
@@ -165,13 +194,13 @@ class Statistics:
             "cpu": {"load": cores.get("cpu"), "cores": [share for name, share in cores.items() if name != "cpu"], **self._speed(), "fan_rpm": self._fan()},
             "memory": {"total_mb": memory.get("MemTotal"), "available_mb": memory.get("MemAvailable"), "swap_used_mb": swap[0] - swap[1] if None not in swap else None},
             "stick": {"read_mb_per_s": disk[0] and round(disk[0] / 1e8, 2), "write_mb_per_s": disk[1] and round(disk[1] / 1e8, 2), "busy": disk[2] and min(100, disk[2])},
-            "internal": self._internal(), "services": services, "processes": others[:OTHERS]}
+            "internal": self._internal(), "services": services, "extras": self._extras(), "processes": others[:OTHERS]}
 
     def _services(self, old, new, seconds):
-        if self._old("restarts", RARELY_S):
-            self._keep("restarts", self._restarts())
-        restarts, own, out = self._known("restarts") or {}, set(), []
-        since_start = float((_text(f"{self.proc}/uptime").split() or ["0"])[0])
+        if self._old("units", RARELY_S):
+            self._keep("units", self._units())
+        restarts, own, out = {u: None if v.get("LoadState") == "not-found" else _int(v.get("NRestarts")) or 0 for u, v in self._known("units").items()}, set(), []
+        since_start = _seconds(_text(f"{self.proc}/uptime")) or 0
         processes = {number: (start, size) for (number, start), (_, _, size) in new["processes"].items()}
         for name, units in SERVICES.items():
             there = [u for u in units if restarts.get(u, 0) is not None] if restarts else list(units)
@@ -181,20 +210,39 @@ class Statistics:
             own.update(pids)
             shares = [_share(new["services"][u][0], old["services"][u][0], seconds) for u in there]
             counts = [restarts.get(u) for u in there]
-            out.append({"name": name, "running": all(new["services"][u][1] for u in there) if pids or restarts else None,
+            out.append({"name": name, "running": all(new["services"][u][1] for u in there) if pids or all(u in restarts for u in there) else None,
                         "cpu": round(sum(shares), 1) if None not in shares else None, "memory_mb": round(sum(processes[p][1] for p in pids) / 1e6, 1) if pids else None,
                         "running_s": round(since_start - min(processes[p][0] for p in pids)) if pids and since_start else None,
                         "restarts": sum(counts) if None not in counts else None})
         return out, own
 
-    def _restarts(self):
-        """@return {unit: number, or None when it is not installed}; empty when systemd does not say"""
+    def _units(self):
+        """@return {unit: what systemd says about it}; empty when it says nothing"""
         found = {}
-        for block in self.ask("systemctl", "show", "--no-pager", "-p", "Id", "-p", "LoadState", "-p", "NRestarts", *[u for units in SERVICES.values() for u in units]).split("\n\n"):
+        wanted = [x for name in ("Id", "LoadState", "NRestarts", "ActiveState", "UnitFileState", "ActiveEnterTimestampMonotonic") for x in ("-p", name)]
+        units = [u for units in SERVICES.values() for u in units] + [unit for unit, _ in EXTRAS.values()]
+        for block in self.ask("systemctl", "show", "--no-pager", *wanted, *units).split("\n\n"):
             values = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
             if "Id" in values:
-                found[values["Id"]] = None if values.get("LoadState") == "not-found" else _int(values.get("NRestarts")) or 0
+                found[values["Id"]] = values
         return found
+
+    def _extras(self):
+        """@return those that end again and again, or that systemd has given up"""
+        up, out = _seconds(_text(f"{self.proc}/uptime")), []
+        for name, (unit, _) in EXTRAS.items():
+            values = self._known("units").get(unit, {})
+            restarts, began = _int(values.get("NRestarts")) or 0, _int(values.get("ActiveEnterTimestampMonotonic"))
+            steady = values.get("ActiveState") == "active" and None not in (up, began) and up - began / 1e6 >= STEADY_S
+            given_up = values.get("ActiveState") == "failed" and values.get("UnitFileState") == "enabled"
+            if given_up or (restarts >= FAILING and not steady and values.get("ActiveState") in ("active", "activating")):
+                out.append({"name": name, "restarts": restarts})
+        return out
+
+    def _why(self, name):
+        unit, reasons = EXTRAS[name]
+        said = self.ask("journalctl", "--no-pager", "--boot=0", "-n", "100", "-o", "cat", f"_SYSTEMD_UNIT={unit}") if reasons else ""
+        self._keep(("reason", name), next((reason for reason, text in reasons.items() if text in said), None))
 
     def _speed(self):
         now, most = ([_int(_text(p)) for p in glob.glob(f"{self.sys}/devices/system/cpu/cpufreq/policy*/{name}")] for name in ("scaling_cur_freq", "cpuinfo_max_freq"))
@@ -218,7 +266,7 @@ class Statistics:
         """How the access point hears the phone that asks. None: it does not come over WiFi, or the adapter does not tell."""
         key = "wifi", phone
         if phone and self._old(key, WIFI_S):
-            self._rare = {k: v for k, v in self._rare.items() if isinstance(k, str) or time.monotonic() - v[0] < 60}  # phones that are gone
+            self._rare = {k: v for k, v in self._rare.items() if k[0] != "wifi" or time.monotonic() - v[0] < 60}  # phones that are gone
             self._keep(key, self._station(phone))
         return self._known(key)
 

@@ -531,10 +531,14 @@ def maintenance(b, s):
         return questions() == before
 
     assert questions() == 0
+    s.fault("extras")
     b.tap("tab-Settings")
     b.tap("statistics")
     first = b.see("of 1041 packets/s", 8)
     b.see("Free memory", 1)
+    b.see("no camera found · 125 restarts", 5)
+    b.page.get_by_text("Extra services that fail").scroll_into_view_if_needed()
+    b.shot("statistics-extras")
     before = questions()
     wait(6)
     assert 2 <= questions() - before <= 4, questions() - before

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | rest MINUTES | rest off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | rest MINUTES | rest off | extras | extras NAME on | extras NAME off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
@@ -53,6 +53,35 @@ sys.exit(getattr(load(sys.argv[1]), sys.argv[2]).allowed is not (sys.argv[3] == 
     printf '[Service]\nEnvironment=MANDEYE_LIDAR_REST_AFTER_S=%s\n' "$seconds" > /etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
     systemctl daemon-reload
     echo "This counts from the next start of the scanner.";;
+  extras)  # optional services for hardware that may not be there. The recorder and the services for the lidar's time are not among them
+    list="gnss:mandeye_extra_gnss:GNSS receiver
+camera0:mandeye_libcamera_cam0:camera
+camera1:mandeye_libcamera_cam1:second camera
+picamera:mandeye_picamera:camera (picamera)
+picamera-ftp:mandeye_picamera_ftp:camera settings over FTP
+thermal:mandeye_lepton:thermal camera
+murata:mandeye_murata_uart_driver:extra motion sensor
+display:mandeye_oled_status:display"
+    get() { systemctl show -p "$2" --value "$1.service"; }
+    if [ -z "${2:-}" ]; then
+      printf '%s\n' "$list" | while IFS=: read -r name unit what; do
+        [ "$(get "$unit" LoadState)" = loaded ] || continue
+        on=$(systemctl is-enabled "$unit.service" 2>/dev/null) || true
+        case $(get "$unit" ActiveState) in active|activating) now=runs;; failed) now=failed;; *) now=stopped;; esac
+        n=$(get "$unit" NRestarts)
+        [ "${n:-0}" -lt 3 ] || now="$now, started again $n times"
+        [ "$on" = enabled ] && on=on || on=off
+        printf '%-13s %-4s %-28s %s\n' "$name" "$on" "$what" "$now"
+      done
+      exit 0
+    fi
+    unit=$(printf '%s\n' "$list" | awk -F: -v n="$2" '$1 == n {print $2}')
+    [ -n "$unit" ] && [ "$(get "$unit" LoadState)" = loaded ] || { echo "no such extra service here. 'mandeye-remote extras' lists them" >&2; exit 2; }
+    case ${3:-} in
+      on) systemctl enable --now "$unit.service";;
+      off) systemctl disable --now "$unit.service"; systemctl reset-failed "$unit.service" 2>/dev/null || true;;
+      *) echo "extras $2 on or extras $2 off?" >&2; exit 2;;
+    esac;;
   uninstall)
     trap '' HUP PIPE  # go on when the terminal is gone, because it came over the WiFi that is switched off here
     if [ -f "$state/old/services" ] && [ ! -f "$state/kept" ]; then

@@ -58,6 +58,13 @@ export type Group = { title: string; note?: string; lines: Line[] };
 
 export const SERVICES: Record<Statistics['services'][number]['name'], string> = { recorder: 'Recorder', phone: 'Phone service', live: 'Live view and map', time: 'Time for the lidar' };
 
+type Extra = NonNullable<Statistics['extras']>[number];
+export const EXTRAS: Record<Extra['name'], string> = {
+  gnss: 'GNSS receiver', camera0: 'Camera', camera1: 'Second camera', picamera: 'Camera (picamera)', 'picamera-ftp': 'Camera settings over FTP', thermal: 'Thermal camera',
+  murata: 'Extra motion sensor', display: 'Display', 'fake-pps': 'Time signal for the lidar', 'slave-pps': 'Time from GNSS',
+};
+const REASONS = { no_camera: 'no camera found', no_device: 'device not found' };
+
 const NONE = '–';
 const say = (n: number | null | undefined, unit: string, digits = 0) => (n == null ? NONE : `${n.toFixed(digits)}${unit}`);
 const of = (n: number | null, all: number | null, show: (n: number) => string) => (n == null ? NONE : all == null ? show(n) : `${show(n)} of ${show(all)}`);
@@ -102,6 +109,9 @@ export function groups(x: Statistics, rest: Status['lidar_rest'] = null): Group[
       name: SERVICES[p.name] ?? p.name, bad: p.running === false || !!p.restarts,
       value: p.running === false ? 'does not run' : p.running == null && p.cpu == null && p.memory_mb == null ? NONE : `${say(p.cpu, ' %')} · ${say(p.memory_mb, ' MB')} · ${duration(p.running_s)}${p.restarts == null ? ` · ${NONE}` : p.restarts ? ` · ${p.restarts} restart${p.restarts === 1 ? '' : 's'}` : ''}`,
     })) },
+    ...(x.extras?.length ? [{ title: 'Extra services that fail', note: 'They start again and again, mostly because their hardware is not there. The recording works without them. To switch one off, on the scanner itself: sudo mandeye-remote extras', lines: x.extras.map((e) => ({
+      name: EXTRAS[e.name] ?? e.name, bad: true, value: `${e.reason ? REASONS[e.reason] ?? 'fails' : 'fails'} · ${e.restarts} restart${e.restarts === 1 ? '' : 's'}`,
+    })) }] : []),
     { title: 'Other programs that use most', lines: x.processes.map((p) => ({ name: p.name, value: `${say(p.cpu, ' %')} · ${say(p.memory_mb, ' MB')}` })) },
     { title: 'WiFi to this phone', note: wifi ? undefined : 'Not known: this phone is not in the scanner\'s own WiFi, or its adapter does not tell.', lines: wifi ? [
       { name: 'Signal', value: signal == null ? NONE : `${signal} dBm, ${signal >= -60 ? 'good' : signal >= -72 ? 'fair' : 'weak'}`, bad: signal != null && signal < -72 },

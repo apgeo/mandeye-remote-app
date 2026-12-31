@@ -592,6 +592,18 @@ export interface components {
                 cpu: number | null;
                 memory_mb: number;
             }[];
+            /** @description Optional programs, such as for cameras, that end again and again, mostly because their hardware is not there. Missing before 1.7.0 */
+            extras?: {
+                /** @enum {string} */
+                name: "gnss" | "camera0" | "camera1" | "picamera" | "picamera-ftp" | "thermal" | "murata" | "display" | "fake-pps" | "slave-pps";
+                /** @description By itself since the scanner was switched on */
+                restarts: number;
+                /**
+                 * @description Null: not known
+                 * @enum {string|null}
+                 */
+                reason: "no_camera" | "no_device" | null;
+            }[];
             /** @description How the scanner hears the phone that asks. Null: not over WiFi, or not known */
             wifi: null | {
                 signal_dbm: number | null;
