@@ -77,7 +77,7 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
   /** @param atRisk it concerns a recording  @param began when the problem began, if that is known */
   fun announce(key: String, code: String, critical: Boolean, atRisk: Boolean, now: Long, began: Long = now) {
     val old = warnings[key]
-    if (old != null && old.critical == critical && (old === playing || !old.heard && !old.done)) return // it is just being said, or will be
+    if (old != null && old.critical == critical && (critical || old === playing || !old.heard && !old.done)) return // known, or it is just being said, or will be
     playing?.let {
       if (it.key == key && it.over && it.critical == critical) { // back before it was said to the end
         it.over = false

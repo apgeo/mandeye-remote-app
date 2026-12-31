@@ -126,6 +126,16 @@ class SoundPolicyTest {
     assertEquals(listOf(4_000L), phone.heard.map { it.ms })
   }
 
+  @Test fun `told again while it is repeated, it has no more than its 20 seconds`() {
+    phone.critical("lidar_lost")
+    for (i in 1..30) { // also in the pauses
+      phone.go(700)
+      phone.critical("lidar_lost")
+    }
+    phone.go(120_000)
+    assertTrue("${phone.heard.size}", phone.heard.last().run { at + ms } - phone.heard[0].at <= 20_000)
+  }
+
   @Test fun `heard if either volume would do`() {
     assertEquals(Volume.ALARM, Volume.of(true, 5, 5))
     assertEquals(Volume.ALARM, Volume.of(true, 5, 0))
