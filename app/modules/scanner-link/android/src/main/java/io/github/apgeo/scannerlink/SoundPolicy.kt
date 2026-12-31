@@ -114,7 +114,12 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
     ended[key] = Before(now, w.usedAt(now), w.last ?: if (w === playing) now else null)
   }
 
-  /** The user has reacted: to one, or by opening the app to all. */
+  /** The user has touched the app. That is no reaction to what began in the same moment, and what sounds only once is said to its end. */
+  fun touched(now: Long) {
+    if (warnings.values.any { it.loud && !it.done && it.usedAt(now) >= MOMENT_MS }) quiet()
+  }
+
+  /** The user has reacted: to one, or to all. */
   fun quiet(key: String? = null) {
     for (w in warnings.values) if (key == null || w.key == key) {
       w.done = true
@@ -197,6 +202,7 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
     const val AGAIN_MS = 60_000L // what comes back sooner is the same trouble
     const val BETWEEN_MS = 10_000L
     const val SAME_MS = 5_000L
+    const val MOMENT_MS = 1_000L
     const val WATCH_MS = 500L // for a call that comes in
     const val BLOCKED_MS = 1_000L
   }

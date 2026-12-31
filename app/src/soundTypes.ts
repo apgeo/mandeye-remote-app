@@ -28,6 +28,8 @@ export interface Sounds {
   pick(place: string): Promise<string | null>;
   /** Ends what sounds again and again. */
   quiet(): void;
+  /** The app was touched, which ends it too. */
+  touched(): void;
   /** Whether not even a recording at risk could be heard: the phone is on silent, and its alarms are too. */
   unheard(): boolean;
   insisting(): boolean;

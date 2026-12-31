@@ -3,11 +3,12 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-// Without extension: in a browser link.web.ts, opened.web.ts and way.web.ts take the place of these three.
+// Without extension: in a browser link.web.ts, opened.web.ts, sounds.web.ts and way.web.ts take the place of these.
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
 import { followWay, placeAt } from './src/way';
 import { OdometryBanner } from './src/OdometryMessages.tsx';
 import { QuietBar, SoundsMoved } from './src/SoundBar.tsx';
+import { sounds } from './src/sounds';
 import { onOpened, opened } from './src/opened';
 import { Refused } from './src/calls.ts';
 import type { Connection } from './src/connect.ts';
@@ -184,7 +185,7 @@ export default function App() {
   const critical = tab === 'Scanner' ? null : criticalLine(now.link, now.status);
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={a.screen}>
+      <SafeAreaView style={a.screen} onTouchStart={() => sounds()?.touched()}>
         <StatusBar style="light" />
         <KeyboardAvoidingView style={a.screen} behavior="padding">
           {critical && (

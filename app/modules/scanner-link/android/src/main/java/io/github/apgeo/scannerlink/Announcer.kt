@@ -40,6 +40,7 @@ object Announcer {
   private const val CHANGES = "changes"
   private const val STATE = "state"
   private const val MOVED = "moved"
+  private const val TAPPED = "tapped"
   private const val PHONE_SOUND_BYTES = 20_000_000
 
   private lateinit var context: Context
@@ -129,8 +130,25 @@ object Announcer {
 
   fun over(key: String) = later { policy.end(key, it) }
 
-  /** Somebody has reacted. null: to everything, for example by opening the app */
+  /** Somebody has reacted. null: to everything */
   fun quiet(key: String? = null) = later { policy.quiet(key) }
+
+  /** The app was touched. That it is on the screen says nothing: in a pocket, a phone without a lock can show it by itself. */
+  fun touched() {
+    if (insisting) later { policy.touched(it) }
+  }
+
+  /** The intent for tapping a warning, see [opened]. */
+  fun tapIntent(c: Context): PendingIntent? = c.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
+    PendingIntent.getActivity(c, 1, it.putExtra(TAPPED, true), PendingIntent.FLAG_IMMUTABLE)
+  }
+
+  /** @param intent that the app was opened with. The list of recent apps repeats an old one. */
+  fun opened(c: Context, intent: Intent?) {
+    if (intent?.getBooleanExtra(TAPPED, false) != true || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    prepare(c)
+    quiet()
+  }
 
   fun clear() = later { policy.clear() }
 

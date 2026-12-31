@@ -44,7 +44,7 @@ export function SoundSettings({ onBack }: { onBack: () => void }) {
       <Card>
         <Button testID="on-silent" label={`Also on silent: ${now.on_silent ? 'on' : 'off'}`} tone={now.on_silent ? 'active' : 'quiet'} onPress={() => put('on_silent', !now.on_silent)} />
         <Text style={s.dim}>
-          For warnings that put a recording at risk. They use the alarm volume and sound again until you tap them or open the app, 20 seconds at most. "Do not disturb" with total silence still blocks them. Off: they sound once, like other notifications.
+          For warnings that put a recording at risk. They use the alarm volume and sound again until you tap them or touch the app, 20 seconds at most. With the alarm volume at 0 they use that of notifications. "Do not disturb" with total silence still blocks them. Off: they sound once, like other notifications.
         </Text>
         {now.on_silent && now.alarm_volume * 2 < now.alarm_volume_most && (
           <Text testID="alarm-volume" style={[s.text, { color: '#ffd180' }]}>The alarm volume of this phone is low: {now.alarm_volume} of {now.alarm_volume_most}. Raise it in Android's settings for sound.</Text>

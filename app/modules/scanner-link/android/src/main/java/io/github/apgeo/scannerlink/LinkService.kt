@@ -326,7 +326,7 @@ class LinkService : Service() {
           .setPriority(if (notice.urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
           .setCategory(if (notice.urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-          .setContentIntent(openApp())
+          .setContentIntent(Announcer.tapIntent(this))
           .setDeleteIntent(Announcer.quietIntent(this, notice.key))
           .apply { if (notice.atRisk) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
           .build())
