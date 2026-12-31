@@ -328,7 +328,7 @@ class LinkService : Service() {
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
           .setContentIntent(Announcer.tapIntent(this))
           .setDeleteIntent(Announcer.quietIntent(this, notice.key))
-          .apply { if (notice.atRisk) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
+          .apply { if (notice.urgent) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
           .build())
     }
     summarize(policy.summary)
