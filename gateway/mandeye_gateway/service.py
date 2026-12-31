@@ -145,7 +145,7 @@ class Service:
             count[3] += sample.last_file_points or 0
 
     def _keep_flushed(self, sample):
-        if is_busy(sample.state) or sample.state in ("starting", "offline") or self.receiving or self.telemetry.writing:
+        if is_busy(sample.state) or sample.state in ("starting", "offline") or self.receiving or self.telemetry.waiting:
             self._flushed = False
         elif not self._flushed and (self._flush_task is None or self._flush_task.done()):
             async def flush():
@@ -182,7 +182,7 @@ class Service:
             "system": {"cpu_temp_c": s.cpu_temp_c, "mem_available_mb": s.mem_available_mb, "mem_total_mb": s.mem_total_mb,
                        "under_voltage": s.under_voltage, "throttled": s.throttled,
                        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")},
-            "safe_to_power_off": bool(still_there and self._flushed and not self.receiving and not lost and not s.limited),
+            "safe_to_power_off": bool(still_there and self._flushed and not self.receiving and not self.telemetry.waiting and not lost and not s.limited),
             "limited": s.limited}
 
     def _recording(self, now):

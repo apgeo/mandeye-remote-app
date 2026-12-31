@@ -12,7 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from made import Recording
-from mandeye_gateway import check, telemetry
+from mandeye_gateway import check, notes, telemetry
 from mandeye_gateway.config import Config, Telemetry as Settings
 from mandeye_gateway.demo import DemoService
 from mandeye_gateway.sample import LidarSample, Sample
@@ -21,7 +21,7 @@ from mandeye_gateway.telemetry import Telemetry
 from schema import check as fits
 
 TOKEN = "0123456789abcdef"
-NAME = "continousScanning_0000_0000_telemetry.csv"
+NAME = "continousScanning_0000_0000_000000000000_telemetry.csv"
 
 
 class Lines(unittest.IsolatedAsyncioTestCase):
@@ -39,7 +39,9 @@ class Lines(unittest.IsolatedAsyncioTestCase):
     def begin(self, number=0, folder="continousScanning_0000"):
         """As the tracker does"""
         self.started = self.now
-        self.survey = {"id": f"id{number}", "segments": [{"folder": folder, "first": number, "last": None}], "telemetry": f"notes/{folder}_{number:04d}_telemetry.csv" if self.t.wanted() else None}
+        self.survey = {"id": f"{number:012x}", "segments": [{"folder": folder, "first": number, "last": None}], "telemetry": None}
+        if self.t.wanted():
+            self.survey["telemetry"] = notes.telemetry_path(self.survey, "notes")
         self.saved = None
 
     async def seconds(self, n, **more):
@@ -106,6 +108,47 @@ class Lines(unittest.IsolatedAsyncioTestCase):
         await self.seconds(12)
         self.assertEqual([NAME], os.listdir(self.root / "usb/notes"))
         self.assertEqual(12, len(self.rows()))
+
+    async def test_next_chosen_during_a_recording_means_the_following_one(self):
+        self.t.set("always")
+        self.begin()
+        await self.seconds(12)
+        self.t.set("off")
+        await self.seconds(3)
+        self.t.set("next")
+        await self.seconds(12)
+        self.assertEqual((12, "next", True), (len(self.rows()), self.t.mode, self.t.wanted()))
+        for number in (4, 5):  # and chosen again while that one is running
+            self.survey = None
+            await self.seconds(2)
+            self.begin(number)
+            await self.seconds(12)
+            if number == 4:
+                self.t.set("next")
+        self.assertEqual(3, len(os.listdir(self.root / "usb/notes")))
+        self.survey = None
+        await self.seconds(2)
+        self.assertEqual("off", self.t.mode)
+
+    async def test_the_same_numbers_on_a_stick_that_was_emptied(self):
+        self.t.set("always")
+        self.begin()
+        await self.seconds(12)
+        self.survey = None
+        await self.seconds(2)
+        self.begin()
+        self.survey["id"] = "abcdefabcdef"
+        self.survey["telemetry"] = notes.telemetry_path(self.survey, "notes")
+        await self.seconds(12)
+        self.assertEqual([10, 12], sorted(len(self.rows(name)) for name in os.listdir(self.root / "usb/notes")))
+
+    async def test_a_name_from_the_list_that_is_not_its_own(self):
+        for name in ("notes/continousScanning_0000_0007_000000000000_telemetry.csv", "../elsewhere.csv", "continousScanning_0000/imu0000.csv"):
+            self.t.set("always")
+            self.begin()
+            self.survey["telemetry"] = name
+            await self.seconds(12)
+            self.assertEqual([], [f for f in self.root.rglob("*.csv")])
 
     async def test_switched_off_and_on_again_during_a_recording(self):
         self.t.set("always")
@@ -184,7 +227,7 @@ class Lines(unittest.IsolatedAsyncioTestCase):
         await self.seconds(2)
         self.begin(7)
         await self.seconds(25, writable=False)
-        self.assertFalse((self.root / "usb/notes/continousScanning_0000_0007_telemetry.csv").exists())
+        self.assertEqual([NAME], os.listdir(self.root / "usb/notes"))
 
     async def test_a_link_leads_nowhere(self):
         elsewhere = self.root / "elsewhere"
@@ -276,7 +319,7 @@ class Served(unittest.IsolatedAsyncioTestCase):
             await self.ask("POST", "recording/start", "CommandResult")
             await asyncio.sleep(5.5)
             await self.ask("POST", "recording/stop", "CommandResult")
-            await asyncio.sleep(3.5)
+            await asyncio.sleep(4.5)
             return {f for f, _ in opened if f.startswith("/proc")}, sorted(os.listdir(self.usb / "notes")) if (self.usb / "notes").exists() else [], os.listdir(self.folder)
 
         self.enterContext(mock.patch("builtins.open", watched))
@@ -287,14 +330,30 @@ class Served(unittest.IsolatedAsyncioTestCase):
         # and the same check sees it when it is on
         state = await self.ask("PUT", "telemetry", "Telemetry", json={"mode": "next"})
         self.assertEqual(("next", False, 0), (state["mode"], state["writing"], state["files"]))
-        read, notes, switches = await record()
-        self.assertEqual(({"/proc/stat"}, 1, []), (read, len(notes), switches))
+        read, written, switches = await record()
+        self.assertEqual(({"/proc/stat"}, 1, []), (read, len(written), switches))
         self.assertTrue(self.service.status()["safe_to_power_off"])
         newest = (await self.ask("GET", "surveys", "SurveyList"))["surveys"][0]
-        self.assertEqual("notes/" + notes[0], newest["telemetry"])
+        self.assertEqual("notes/" + written[0], newest["telemetry"])
         self.assertIn(newest["telemetry"], [f["path"] for f in (await self.ask("GET", f"surveys/{newest['id']}/files", "FileList"))["files"]])  # it is copied with the rest
         state = await self.ask("GET", "telemetry", "Telemetry")
         self.assertEqual(("off", 1, True), (state["mode"], state["files"], state["bytes"] > 500))
+
+    async def test_not_safe_to_switch_off_before_it_is_written(self):
+        go_on, real = threading.Event(), self.service.telemetry._write
+        self.addCleanup(go_on.set)
+        await self.ask("PUT", "telemetry", "Telemetry", json={"mode": "always"})
+        await self.ask("POST", "recording/start", "CommandResult")
+        self.service.telemetry._write = lambda *a: (go_on.wait(20), real(*a))[1]
+        await asyncio.sleep(1.5)
+        await self.ask("POST", "recording/stop", "CommandResult")
+        for _ in range(300):
+            await asyncio.sleep(0.02)
+            self.assertFalse(self.service.status()["safe_to_power_off"])
+        self.assertEqual("idle", self.service.status()["state"])
+        go_on.set()
+        await asyncio.sleep(2.5)
+        self.assertTrue(self.service.status()["safe_to_power_off"])
 
     async def test_wrong_questions(self):
         for body in ({}, {"mode": "never"}, {"mode": True}, {"mode": ["off"]}):
