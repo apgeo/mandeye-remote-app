@@ -1,6 +1,5 @@
 """Joins controller, health rules and survey list, once per second."""
 import asyncio
-import json
 import logging
 import os
 import re
@@ -54,7 +53,7 @@ class Service:
         self.journal = Journal(config.logs, [config.token])
         self._statistics = stats.Statistics(config)
         self.telemetry = Telemetry(config, signal=self._statistics.station)
-        self.checking = Checking(self._records)
+        self.checking = Checking(self._may_record)
         self._off_at = None
         self._alerts = []  # as of the tick before
         self._sent = (None, 0.0)
@@ -339,15 +338,16 @@ class Service:
             there = None
         return self.telemetry.state(there)
 
-    async def check(self, survey_id):
-        """@return how far the check of a recording is, or what it found"""
-        if self._records():
+    async def check(self, survey_id, again=False):
+        """@param again: not what it found before  @return how far the check of a recording is, or what it found"""
+        if self._may_record():
             raise RECORDING
         survey = await self._on_disk_or_wait(self.tracker.one, survey_id)
         if survey is None:
             raise Refused(404, "not_found", "There is no such survey.")
-        question = {"root": self.config.recordings, "limits": vars(self.config.check), "survey": {k: survey[k] for k in ("segments", "watched", "problems", "telemetry")}}
-        return await self.checking.ask(json.dumps([survey_id, self.tracker.store.device, question["survey"]]), question)
+        device = self.tracker.store.device
+        question = {"root": self.config.recordings, "device": device, "limits": vars(self.config.check), "survey": {k: survey[k] for k in ("id", "segments", "watched", "problems", "telemetry")}}
+        return await self.checking.ask((survey_id, device), question, again)
 
     # --- copying recordings -----------------------------------------------------------------------------------------
 
