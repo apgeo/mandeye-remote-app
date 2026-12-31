@@ -18,6 +18,6 @@ trap 'rm -rf "$work"' EXIT
 trap : INT TERM  # setup.sh gets these too, and puts back what was there before
 trap '' HUP
 tail -n +$begin "$0" | tar xz -C "$work" --no-same-owner
-code=0; sh "$work"/mandeye-remote-*/setup.sh "$@" || code=$?
+code=0; sh "$work"/mandeye-remote-*/setup.sh "$@" 8>&- || code=$?
 exit $code
 __ARCHIVE__

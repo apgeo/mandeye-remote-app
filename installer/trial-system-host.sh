@@ -10,7 +10,7 @@ ssh_() { ssh -q -p $port -i /cache/key -o StrictHostKeyChecking=no -o UserKnownH
 boot() {
   qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1536 -display none -serial file:$dir/console -daemonize -pidfile $dir/pid \
     -drive file="$1",if=virtio,cache=unsafe -drive file=/run/t/seed.iso,if=virtio,format=raw,readonly=on -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22 \
-    -virtfs local,path=/bundle,mount_tag=bundle,security_model=none,readonly=on ${old:+-virtfs local,path=/old/$old,mount_tag=old,security_model=none,readonly=on}
+    $([ "$1" = /cache/new.qcow2 ] || for d in bundle ${old:+old-$old}; do echo "-drive file=/run/t/$d.iso,if=virtio,format=raw,readonly=on"; done)
   answer
 }
 answer() { for _ in $(seq 120); do if ssh_ true 2>/dev/null; then return 0; fi; sleep 1; done; tail -5 $dir/console; say "FAIL: no answer from the virtual scanner"; exit 1; }
@@ -35,7 +35,7 @@ scenario() {  # NAME STEP... ; "reboot" is a step
   boot $dir/run.qcow2
   ssh_ 'cat > /root/inside.sh' < /inside.sh
   tar c -C / ctl livox_sim.py | ssh_ 'tar x -C /root'
-  for d in bundle ${old:+old}; do echo "$d /root/$d 9p trans=virtio,version=9p2000.L,ro,nofail,msize=262144 0 0"; done | ssh_ 'cat >> /etc/fstab; mkdir -p /root/bundle /root/old; mount /root/bundle; ! grep -q "^old " /etc/fstab || mount /root/old'
+  { echo "/dev/vdc /root/bundle iso9660 ro,nofail 0 0"; [ -z "${old:-}" ] || echo "/dev/vdd /root/old iso9660 ro,nofail 0 0"; } | ssh_ 'cat >> /etc/fstab; mkdir -p /root/bundle /root/old; mount /root/bundle; ! grep -q " /root/old " /etc/fstab || mount /root/old'
   ssh_ 'sh /root/inside.sh place'
   for step in "$@"; do
     if [ "$step" = gone ]; then
@@ -53,6 +53,8 @@ scenario() {  # NAME STEP... ; "reboot" is a step
   [ ! -f $dir/pid ] || off
   rm -f $dir/run.qcow2; return $code
 }
+genisoimage -quiet -R -D -o bundle.iso /bundle 2>/dev/null
+for v in ${OLDS:-}; do genisoimage -quiet -R -D -o "old-$v.iso" "/old/$v" 2>/dev/null; done
 n=0; jobs=
 start() {  # [OLD=version] ONLY=text in a name: only these
   case $1 in *"${ONLY:-}"*) ;; *) return 0;; esac
@@ -68,9 +70,10 @@ if [ -z "${OLDS:-}" ]; then
   start "terminal gone" reboot replace_unseen own_works reboot own_works uninstall old_works same
   start "power cut in the first installation" reboot cut_first came_back same old_works
 else
-  for v in $OLDS; do old=$v start "update from $v" reboot old_install recording own_works update_new own_works back own_works; done
-  old=$last start "interrupted later" reboot old_install recording update_new found_pending own_works ctrl_c_back own_works update_new cut_back came_back own_works
   last=${OLDS##* }; other=$(echo $OLDS | cut -d' ' -f1)
+  for v in $OLDS; do old=$v start "update from $v" reboot old_install recording own_works update_new own_works back own_works; done
+  middle=$(echo $OLDS | cut -d' ' -f2)  # with another recorder, when there are several
+  old=${middle:-$last} start "interrupted later" reboot old_install recording update_new found_pending own_works ctrl_c_back own_works update_new cut_back came_back own_works
   old=$last start "update from $last, old access point kept" reboot old_install_keep recording kept_works update_new kept_works reboot kept_works uninstall old_works same
   old=$other start "broken versions" reboot old_install recording broken_service broken_recorder broken_access_point own_works update_new own_works
   for at in begin files recorder waiting; do old=$other start "power cut: $at" reboot old_install recording "cut_$at" came_back own_works update_new own_works; done

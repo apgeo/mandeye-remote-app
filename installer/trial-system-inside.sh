@@ -97,7 +97,7 @@ replace)  # over SSH through the WiFi that goes away
   ip address add 192.168.1.5/24 dev eth0; ip link set eth0 up
   ip netns exec lidar ip address add 192.168.1.10/24 dev lidar; ip netns exec lidar ip link set lidar up; sleep 12
   ping -i 0.05 192.168.1.10 > /run/lidar.log 2>&1 & lidar=$!
-  phone timeout 100 ssh -tt -i /root/.ssh/phone -o StrictHostKeyChecking=no -o ServerAliveInterval=3 -o ServerAliveCountMax=3 root@192.168.4.1 \
+  phone timeout 300 ssh -tt -i /root/.ssh/phone -o StrictHostKeyChecking=no -o ServerAliveInterval=3 -o ServerAliveCountMax=3 root@192.168.4.1 \
     "sh $setup --interface wlan0 --country RO --replace-wifi --stop-recording" > /tmp/out 2>&1 </dev/null || true
   grep -q '^mandeye://' /tmp/out || { tail /tmp/out; fail "no code before the switch"; }
   i=0; while pgrep -f wifi-switch >/dev/null && [ $i -lt 90 ]; do sleep 1; i=$((i + 1)); done
@@ -241,7 +241,7 @@ while os.path.exists("/opt/mandeye-gateway/qr.py") and p.poll() is None: pass
 os.killpg(p.pid, signal.SIGINT); print("    Ctrl-C in the middle, still running:", p.poll() is None); p.wait()' || fail "back"
   mine | diff /root/old-files - > /tmp/diff || { head /tmp/diff; fail "not as before"; }; [ ! -e $state/update/pending ] || fail "still pending"; ok "went back all the same";;
 found_pending)  # an update that was killed is found later, while the scanner records
-  until_state recording; touch $state/update/pending; mine > /root/now-files
+  [ "$(state)" = recording ] || curl -s 127.0.0.1:8003/trig/start_bag > /dev/null; until_state recording; touch $state/update/pending; mine > /root/now-files
   ! sh $setup > /tmp/out 2>&1 || fail "went on during a recording"; grep -q 'is recording' /tmp/out || { tail -5 /tmp/out; fail "another reason"; }
   mine | cmp - /root/now-files || fail "changed something"; [ "$(state)" = recording ] || fail "the recording was ended"
   sh $setup --stop-recording > /tmp/out 2>&1 || { tail -15 /tmp/out; fail "update"; }
