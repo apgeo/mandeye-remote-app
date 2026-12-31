@@ -28,6 +28,10 @@ def base(survey):
     return f"{first['folder']}_{first['first']:04d}"
 
 
+def telemetry_path(survey, folder):
+    return f"{folder}/{base(survey)}_telemetry.csv"
+
+
 def as_text(survey):
     out = [survey["name"] or "Unnamed", ""]
     rows = [("Project", survey["project"]), ("Team", survey["team"]), ("Kind", KIND.get(survey["kind"])),

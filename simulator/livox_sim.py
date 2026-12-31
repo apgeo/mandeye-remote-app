@@ -245,13 +245,13 @@ def simulate(points_per_second, device_type, replay_file=None):
                 if fault not in ("silent", "no_points"):
                     lidar.sendto(data, (HOST, POINT_PORT + 1))
                 point_index += 1
-                next_point = max(next_point + period, now)
+                next_point = max(next_point + period, now - 1)  # late on a busy machine: a real one sends them all
             if now >= next_imu:
                 if fault not in ("silent", "no_imu"):
                     imu.sendto(data_packet(0, 1, 0, imu_index % 65536, 0, time.time_ns(), IMU),
                                (HOST, IMU_PORT + 1))
                 imu_index += 1
-                next_imu = max(next_imu + 0.005, now)
+                next_imu = max(next_imu + 0.005, now - 1)
 
 
 if __name__ == "__main__":

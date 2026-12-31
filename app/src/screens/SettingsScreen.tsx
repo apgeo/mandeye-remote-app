@@ -10,6 +10,7 @@ import { OdometrySettings } from './OdometrySettings.tsx';
 import { Scanners } from './Scanners.tsx';
 import { ScannerTools, ToolScreen } from './ScannerTools.tsx';
 import type { Tool, ToolProps } from './SwitchCard.tsx';
+import { TelemetryCard } from './TelemetryCard.tsx';
 import { Versions } from './Versions.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
 
@@ -49,6 +50,7 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
         </Card>
       )}
       {p.mode.kind !== 'none' && <ScannerTools info={p.info} online={p.online} onOpen={setTool} />}
+      {p.mode.kind !== 'none' && p.link && p.online && p.info?.can?.includes('telemetry') && <TelemetryCard link={p.link} state={p.status?.state} />}
       <Connect onConnection={(connection) => change({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
 

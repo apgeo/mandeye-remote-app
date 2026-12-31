@@ -13,6 +13,7 @@ from aiohttp import ClientPayloadError, web
 
 from .journal import PARTS, Left, Refused
 from .media import NAME, Incoming, looks_right
+from .telemetry import MODES
 
 IP_FREEBIND = 15  # allows listening before the access point has its address
 LENGTHS = {"name": 100, "project": 100, "team": 200, "note": 4000}
@@ -133,6 +134,7 @@ def build(service, token, page=WEB):
         queue = asyncio.Queue(maxsize=20)
         queue.put_nowait(("status", service.status()))
         service.listeners.add(queue)
+        service.telemetry.phone = request.remote
         streams.add(asyncio.current_task())
         try:
             while True:
@@ -142,6 +144,8 @@ def build(service, token, page=WEB):
             pass
         finally:
             service.listeners.discard(queue)
+            if not service.listeners:
+                service.telemetry.phone = None
             streams.discard(asyncio.current_task())
         return response
 
@@ -295,6 +299,25 @@ def build(service, token, page=WEB):
                     return error(409, *refused)
         return web.json_response(service.switches.all())
 
+    async def telemetry(request):
+        if request.method == "PUT":
+            mode = (await _body(request)).get("mode")
+            if mode not in MODES:
+                return error(400, "bad_mode", "mode must be off, next or always.")
+            try:
+                refused = service.telemetry.set(mode)
+            except OSError:
+                return error(503, "not_saved", "It counts now, but could not be stored: after the next start of the scanner it is as before.")
+            if refused:
+                return error(409, *refused)
+        return web.json_response(await service.telemetry_state())
+
+    async def check(request):
+        try:
+            return web.json_response(await service.check(request.match_info["id"]))
+        except Refused as e:
+            return error(e.status, e.code, e.message)
+
     def switched_off(name):
         state = service.switches.state(name)
         if state == "on":
@@ -357,12 +380,15 @@ def build(service, token, page=WEB):
     app.router.add_get("/v1/events", events)
     app.router.add_get("/v1/switches", switches)
     app.router.add_put("/v1/switches", switches)
+    app.router.add_get("/v1/telemetry", telemetry)
+    app.router.add_put("/v1/telemetry", telemetry)
     app.router.add_get("/v1/statistics", statistics)
     app.router.add_get("/v1/logs", log(log_part))
     app.router.add_get("/v1/logs/starts", log(log_starts))
     app.router.add_get("/v1/logs/lidar", log(log_lidar))
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", describe)
+    app.router.add_get("/v1/surveys/{id}/check", check)
     app.router.add_get("/v1/surveys/{id}/files", files)
     app.router.add_get("/v1/surveys/{id}/files/{path:[^/]+(?:/[^/]+){1,3}}", file)
     app.router.add_put("/v1/surveys/{id}/marks/{mark:[A-Za-z0-9-]{1,40}}", mark)
