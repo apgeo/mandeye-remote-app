@@ -7,7 +7,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
 import { followWay, placeAt } from './src/way';
 import { OdometryBanner } from './src/OdometryMessages.tsx';
-import { SoundBar } from './src/SoundBar.tsx';
+import { QuietBar, SoundsMoved } from './src/SoundBar.tsx';
 import { onOpened, opened } from './src/opened';
 import { Refused } from './src/calls.ts';
 import type { Connection } from './src/connect.ts';
@@ -194,7 +194,7 @@ export default function App() {
               <Text style={a.criticalMore}>Tap for details</Text>
             </Pressable>
           )}
-          <SoundBar />
+          <SoundsMoved />
           <OdometryBanner />
           {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
             recording={recording && current ? { page: book.running(current), at: () => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000) } : null}
@@ -213,6 +213,7 @@ export default function App() {
             )}
           </ScrollView>}
         </KeyboardAvoidingView>
+        <QuietBar />
         <View style={a.tabs} accessibilityRole="tablist">
           {TABS.map((t) => (
             <Pressable key={t} testID={`tab-${t}`} accessibilityRole="tab" accessibilityLabel={t} accessibilityState={{ selected: tab === t }} aria-selected={tab === t} style={a.tab} onPress={() => setTab(t)}>

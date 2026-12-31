@@ -3,30 +3,31 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import { sounds } from './sounds'; // without extension: sounds.web.ts takes its place in a browser
 import { TONE } from './ui.tsx';
 
-/** On every tab: ends a warning that sounds again and again, and says once after an update where sounds are set now. */
-export function SoundBar() {
+/** On every tab: ends a warning that sounds again and again. At the bottom, so that it does not move "Stop" under a finger. */
+export function QuietBar() {
   const [insisting, setInsisting] = useState(false);
-  const [moved, setMoved] = useState(false);
   useEffect(() => {
     const x = sounds();
     if (!x) return;
     setInsisting(x.insisting());
-    setMoved(x.moved());
     return x.watch(setInsisting);
   }, []);
+  if (!insisting) return null;
   return (
-    <>
-      {insisting && (
-        <Pressable testID="quiet" accessibilityRole="button" accessibilityLabel="Quiet" style={[b.bar, b.quiet]} onPress={() => sounds()?.quiet()}>
-          <Text style={b.quietText}>Quiet</Text>
-        </Pressable>
-      )}
-      {moved && (
-        <Pressable testID="sounds-moved" accessibilityRole="button" style={[b.bar, { backgroundColor: TONE.active.back }]} onPress={() => { sounds()?.movedRead(); setMoved(false); }}>
-          <Text style={b.text}>New: the sounds of warnings are set here in the app, in Settings under "Warnings", no longer in Android. Tap to close.</Text>
-        </Pressable>
-      )}
-    </>
+    <Pressable testID="quiet" accessibilityRole="button" accessibilityLabel="Quiet" style={[b.bar, b.quiet]} onPress={() => sounds()?.quiet()}>
+      <Text style={b.quietText}>Quiet</Text>
+    </Pressable>
+  );
+}
+
+/** Once after an update: where sounds are set now. */
+export function SoundsMoved() {
+  const [moved, setMoved] = useState(() => sounds()?.moved() ?? false);
+  if (!moved) return null;
+  return (
+    <Pressable testID="sounds-moved" accessibilityRole="button" style={[b.bar, { backgroundColor: TONE.active.back }]} onPress={() => { sounds()?.movedRead(); setMoved(false); }}>
+      <Text style={b.text}>New: the sounds of warnings are set here in the app, in Settings under "Warnings", no longer in Android. Tap to close.</Text>
+    </Pressable>
   );
 }
 
