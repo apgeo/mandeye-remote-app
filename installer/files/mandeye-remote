@@ -41,6 +41,7 @@ sys.exit(getattr(load(sys.argv[1]), sys.argv[2]).allowed is not (sys.argv[3] == 
     fi
     mv $new $settings
     [ $allowed = false ] || rm -f "/var/lib/mandeye-gateway/$1-off"
+    [ "$1 $allowed" != "telemetry false" ] || rm -f /var/lib/mandeye-gateway/telemetry-always /var/lib/mandeye-gateway/telemetry-next /var/lib/mandeye-gateway/telemetry-now
     systemctl try-restart mandeye-gateway.service
     echo "Done. The phone connects again by itself. A recording goes on."
     [ "$1 $allowed" != "telemetry true" ] || echo "When it is written, you choose in the app: Settings, Scanner.";;
