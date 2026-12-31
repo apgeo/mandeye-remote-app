@@ -180,16 +180,16 @@ class SoundPolicy(private val parts: (String, Boolean) -> List<Part>, private va
     return Step(stop, Run(next.key, sounds, next.loud, most), WATCH_MS)
   }
 
-  /** For [restore], after Android has ended the app and started it again. */
-  fun state(): String = JSONObject().also { all ->
+  /** For [restore], after Android has ended the app and started it again. @param boot how often the phone was switched on: its time begins anew then */
+  fun state(boot: Int): String = JSONObject().put("boot", boot).put("warnings", JSONObject().also { all ->
     for (w in warnings.values) all.put(w.key, JSONObject().put("at", w.at).put("used", w.spent).put("critical", w.critical).put("risk", w.risk).put("done", w.done).put("seen", w.seen))
-  }.toString()
+  }).toString()
 
-  fun restore(state: String?, now: Long) {
+  fun restore(state: String?, boot: Int) {
     restored = try {
-      val all = JSONObject(state ?: "{}")
+      val stored = JSONObject(state ?: "{}")
+      val all = if (stored.getInt("boot") == boot) stored.getJSONObject("warnings") else JSONObject()
       all.keys().asSequence().associateWith { all.getJSONObject(it).run { Before(getLong("at"), getLong("used"), null, getBoolean("critical"), getBoolean("risk"), getBoolean("done"), getBoolean("seen")) } }
-        .filterValues { it.at <= now } // else the phone was switched off meanwhile
     } catch (_: JSONException) {
       emptyMap()
     }

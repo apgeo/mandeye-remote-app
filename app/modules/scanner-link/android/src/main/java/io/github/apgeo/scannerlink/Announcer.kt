@@ -20,6 +20,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
@@ -61,6 +62,7 @@ object Announcer {
   private var focus: AudioFocusRequest? = null
   private val lengths = HashMap<Part, Long>()
   private var saved = ""
+  private var boot = 0
 
   private val prefs get() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -74,7 +76,8 @@ object Announcer {
     val now = SoundSettings(catalogue, prefs.getString(CHANGES, null))
     settings = now
     policy = SoundPolicy({ code, critical -> settings!!.parts(code, critical) }, { settings!!.onSilent }, ::length)
-    policy.restore(prefs.getString(STATE, null), SystemClock.elapsedRealtime())
+    boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+    policy.restore(prefs.getString(STATE, null), boot)
     handler = Handler(HandlerThread("sounds").apply { start() }.looper)
   }
 
@@ -198,7 +201,7 @@ object Announcer {
     }
     if (playing == null && (step.againMs ?: Long.MAX_VALUE) > SoundPolicy.PAUSE_MS) rest()
     step.againMs?.let { handler.postDelayed(looking, it) }
-    policy.state().let {
+    policy.state(boot).let {
       if (it != saved) prefs.edit().putString(STATE, it).apply()
       saved = it
     }

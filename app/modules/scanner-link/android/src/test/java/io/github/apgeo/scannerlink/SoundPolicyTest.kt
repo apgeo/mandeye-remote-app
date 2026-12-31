@@ -339,9 +339,9 @@ class SoundPolicyTest {
   }
 
   /** Android ends the app and starts it again. */
-  private fun Phone.restart(): Phone = Phone(length).also {
+  private fun Phone.restart(boot: Int = 7): Phone = Phone(length).also {
     it.now = now + 3_000
-    it.policy.restore(policy.state(), it.now)
+    it.policy.restore(policy.state(7), boot)
   }
 
   @Test fun `after a restart of the service, a warning goes on where it was`() {
@@ -384,14 +384,24 @@ class SoundPolicyTest {
     assertEquals(setOf("lidar_lost", "lidar_hot", "storage_very_low"), after.keys().toSet())
   }
 
-  @Test fun `a damaged state, or one from before the phone was switched off, changes nothing`() {
+  @Test fun `after the phone was switched off and on, an alert is new, however long that was ago`() {
+    phone.critical("lidar_lost")
+    phone.go(3_000)
+    phone.policy.quiet()
+    phone.go(3_000)
+    val after = phone.restart(boot = 8)
+    after.now += 3_600_000 // on for longer than before
+    after.critical("lidar_lost", began = phone.now - 6_000)
+    after.go(60_000)
+    assertTrue(after.heard.size > 1)
+  }
+
+  @Test fun `a damaged state changes nothing`() {
     phone.critical("lidar_lost")
     phone.go(30_000)
-    val state = phone.policy.state()
-    for (text in listOf(null, "", "{", "[]", "{\"lidar_lost\": 3}", "{\"lidar_lost\": {\"at\": \"x\"}}", state)) {
+    for (text in listOf(null, "", "{", "[]", "{\"lidar_lost\": 3}", "{\"boot\": 7}", "{\"boot\": 7, \"warnings\": {\"lidar_lost\": {\"at\": \"x\"}}}")) {
       val after = Phone()
-      after.now = 5_000 // just switched on
-      after.policy.restore(text, after.now)
+      after.policy.restore(text, 7)
       after.critical("lidar_lost")
       after.go(60_000)
       assertTrue("$text", after.heard.size > 1)
