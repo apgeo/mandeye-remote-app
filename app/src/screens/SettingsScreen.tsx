@@ -9,6 +9,7 @@ import { MapSettings } from './MapSettings.tsx';
 import { OdometrySettings } from './OdometrySettings.tsx';
 import { Scanners } from './Scanners.tsx';
 import { ScannerTools, ToolScreen } from './ScannerTools.tsx';
+import { SoundSettings } from './SoundSettings.tsx';
 import type { Tool, ToolProps } from './SwitchCard.tsx';
 import { Versions } from './Versions.tsx';
 import { WorkflowSettings } from './WorkflowSettings.tsx';
@@ -20,13 +21,15 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
   workflow: Workflow; onWorkflow: (w: Workflow) => void;
   scanners: Connection[]; info: Info | null; infoCurrent: boolean; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
-  asked: Mode | null; onAsk: (m: Mode | null) => void; // a change that waits for a second press
+  asked: Mode | null; onTop: () => void; onAsk: (m: Mode | null) => void; // a change that waits for a second press
 }) {
   const scanner = p.mode.kind === 'scanner' ? p.mode.connection : null;
   const { asked, onAsk } = p;
   const [tool, setTool] = useState<Tool | null>(null);
+  const [sounds, setSounds] = useState(false);
   const change = (mode: Mode) => (scanner && p.busy ? onAsk(mode) : p.onMode(mode));
   if (tool && !asked && p.mode.kind !== 'none') return <ToolScreen key={scanner?.url ?? 'demo'} tool={tool} link={p.link} online={p.online} info={p.info} status={p.status} name={scanner?.name ?? 'Demo'} onBack={() => setTool(null)} />;
+  if (sounds && !asked) return <SoundSettings onBack={() => setSounds(false)} />;
   return (
     <>
       <Text style={s.heading}>Scanner</Text>
@@ -58,10 +61,10 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
 
       <MapSettings />
 
-      <Text style={s.heading}>Alerts</Text>
+      <Text style={s.heading}>Warnings</Text>
       {Platform.OS === 'web'
         ? <Text testID="no-alerts" style={s.text}>Alerts need the Android app. This page shows problems only while it is open in front of you, and is silent when the phone is locked.</Text>
-        : <Alerts {...p} />}
+        : <><Alerts {...p} /><Button testID="sounds" label="Sounds and voice" onPress={() => { setSounds(true); p.onTop(); }} /></>}
 
       <Versions info={p.info} status={p.status} current={p.infoCurrent} />
     </>

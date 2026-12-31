@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, PermissionsAndroid, Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 // Without extension: in a browser link.web.ts, opened.web.ts and way.web.ts take the place of these three.
 import { connect, demo, type ScannerLink, type Snapshot } from './src/link';
 import { followWay, placeAt } from './src/way';
 import { OdometryBanner } from './src/OdometryMessages.tsx';
+import { SoundBar } from './src/SoundBar.tsx';
 import { onOpened, opened } from './src/opened';
 import { Refused } from './src/calls.ts';
 import type { Connection } from './src/connect.ts';
@@ -47,6 +48,7 @@ export default function App() {
   const [infoCurrent, setInfoCurrent] = useState(false); // asked for since the recording program answers
   const [offAt, setOffAt] = useState<number | null>(null);
   const [asked, setAsked] = useState<Mode | null>(null);
+  const page = useRef<ScrollViewInstance>(null);
   const used = useRef(link);
   used.current = link;
   const [typed, setTyped] = useState<Record<string, Partial<Filled>>>({});
@@ -192,18 +194,19 @@ export default function App() {
               <Text style={a.criticalMore}>Tap for details</Text>
             </Pressable>
           )}
+          <SoundBar />
           <OdometryBanner />
           {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
             recording={recording && current ? { page: book.running(current), at: () => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000) } : null}
             onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} followed={!!followed} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())}
-            rest={now.status?.lidar_rest ?? null} onWake={link && info?.can?.includes('wake') ? () => link.wake() : undefined} /> : <ScrollView contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
+            rest={now.status?.lidar_rest ?? null} onWake={link && info?.can?.includes('wake') ? () => link.wake() : undefined} /> : <ScrollView ref={page} contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
             {mode?.kind === 'demo' && tab === 'Scanner' && <Text style={a.demo}>DEMO</Text>}
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} book={book} workflow={workflow} remembered={remembered}
               onRemember={(r) => { setRemembered(r); if (mode?.kind === 'scanner') store('remembered', r); }} drafts={drafts} checking={checking} finished={finished} onFinished={setFinished} onDetails={(key) => { setOpen(key); setTab('Surveys'); }}
               canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={(at) => { if (link === used.current) setOffAt(at); }} />}
             {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
             {tab === 'Settings' && mode && (
-              <SettingsScreen mode={mode} onMode={onMode} link={link} online={now.link === 'online'} status={now.status} scanners={scanners} info={info} infoCurrent={infoCurrent} busy={isBusy(now.status)} asked={asked} onAsk={setAsked} onRename={onRename}
+              <SettingsScreen mode={mode} onMode={onMode} link={link} online={now.link === 'online'} status={now.status} scanners={scanners} info={info} infoCurrent={infoCurrent} busy={isBusy(now.status)} asked={asked} onTop={() => page.current?.scrollTo({ y: 0, animated: false })} onAsk={setAsked} onRename={onRename}
                 onRemove={(c) => keepScanners(known.current.filter((x) => !sameScanner(x, c)))} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
                 workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />

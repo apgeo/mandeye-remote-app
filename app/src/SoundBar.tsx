@@ -1,0 +1,38 @@
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
+import { sounds } from './sounds'; // without extension: sounds.web.ts takes its place in a browser
+import { TONE } from './ui.tsx';
+
+/** On every tab: ends a warning that sounds again and again, and says once after an update where sounds are set now. */
+export function SoundBar() {
+  const [insisting, setInsisting] = useState(false);
+  const [moved, setMoved] = useState(false);
+  useEffect(() => {
+    const x = sounds();
+    if (!x) return;
+    setInsisting(x.insisting());
+    setMoved(x.moved());
+    return x.watch(setInsisting);
+  }, []);
+  return (
+    <>
+      {insisting && (
+        <Pressable testID="quiet" accessibilityRole="button" accessibilityLabel="Quiet" style={[b.bar, b.quiet]} onPress={() => sounds()?.quiet()}>
+          <Text style={b.quietText}>Quiet</Text>
+        </Pressable>
+      )}
+      {moved && (
+        <Pressable testID="sounds-moved" accessibilityRole="button" style={[b.bar, { backgroundColor: TONE.active.back }]} onPress={() => { sounds()?.movedRead(); setMoved(false); }}>
+          <Text style={b.text}>New: the sounds of warnings are set here in the app, in Settings under "Warnings", no longer in Android. Tap to close.</Text>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
+const b = StyleSheet.create({
+  bar: { padding: 12, alignItems: 'center', justifyContent: 'center' },
+  quiet: { minHeight: 84, backgroundColor: TONE.warning.back },
+  quietText: { fontSize: 28, fontWeight: '700', color: TONE.warning.text },
+  text: { fontSize: 16, lineHeight: 22, textAlign: 'center', color: TONE.active.text },
+});
