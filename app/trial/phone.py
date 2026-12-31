@@ -1139,6 +1139,7 @@ def sounds(s):
         time.sleep(8)
         said, _ = heard(since)
         assert any(x == "not heard: lidar_no_power" for _, x in said) and not plays(said, "lidar_no_power"), said
+        assert '"Quiet" -> ' in adb("shell", "dumpsys", "notification", "--noredact")  # for when a recording begins
         well("no_power", "The lidar has no power")
 
         wait("All checks fine", 30)
@@ -1160,18 +1161,27 @@ def sounds(s):
         note["on silent and locked"] = f"{len(times)} times in {times[-1] - times[0]:.0f} s"
         well("no_imu", "no motion data")
 
-        def ended(code):
-            """Nothing more of it, although it goes on and its 20 seconds have not passed."""
-            time.sleep(0.7)
-            count = len(plays(heard(since)[0], code))
-            time.sleep(9)
-            assert len(plays(heard(since)[0], code)) == count <= 2, heard(since)[0]
+        every = lambda: [x for x in heard(since)[0] if x[1].startswith("plays")]  # noqa: E731
 
-        # opening the app ends it; a full disk is several warnings at once
+        def ended():
+            """Nothing of it any more, although the problem goes on; what is new meanwhile may sound. Its 20 seconds must not have passed."""
+            time.sleep(0.7)
+            count = every()
+            assert count[-1][0] < 17, count
+            time.sleep(9)
+            assert not {x for _, x in count} & {x for _, x in every()[len(count):]}, heard(since)[0]
+
+        # that the screen goes on with the app does not end it, as nobody may have seen it; a touch does. A full disk is several warnings at once
         fault("full_disk", "save_failed")
+        before = {x for _, x in every()}
+        count = len(every())
         awake()
         wait("Saving failed", 10)
-        ended("save_failed")
+        until("one of them again with the app on the screen", lambda: any(x in before for _, x in every()[count:]), 14)
+        wait("Quiet", 1)
+        tap("Saving failed")
+        wait("Quiet", 3, gone=True)
+        ended()
         well("full_disk", "Saving failed")
 
         # with the app open, by its large button
@@ -1180,7 +1190,7 @@ def sounds(s):
         shot("sounds-quiet")
         tap("quiet")
         wait("Quiet", 3, gone=True)
-        ended("lidar_lost")
+        ended()
         well("silent", "The lidar sends no data")
 
         # by the button of the notification, without opening the app
@@ -1193,7 +1203,7 @@ def sounds(s):
         time.sleep(1)
         shot("sounds-notification")
         tap("Quiet")
-        ended("lidar_no_power")
+        ended()
         notice("The lidar has no power", 2)
         adb("shell", "cmd", "statusbar", "collapse")
         well("no_power", "The lidar has no power")
@@ -1222,6 +1232,15 @@ def sounds(s):
         assert not plays(heard(since)[0], "imu_lost"), heard(since)[0]
         note["app ended by Android"] = "not told again"
         well("no_imu", "no motion data")
+
+        # tapping the notification, which has to open the app anew
+        fault("silent", "lidar_lost")
+        adb("shell", "cmd", "statusbar", "expand-notifications")
+        time.sleep(1)
+        tap("The lidar sends no data.")
+        wait("Lidar silent", 15)
+        ended()
+        well("silent", "The lidar sends no data")
     finally:
         ring("NORMAL")
         hang_up()
@@ -1277,6 +1296,7 @@ def sound_settings(s):
     said, players = heard(began)
     assert any(x.startswith("cannot play Own(file=own-lidar_dirty") for _, x in said) and players[-2:] == ["USAGE_NOTIFICATION"] * 2, (said, players)
     tap("as-group")
+    swipe(up=False)
     wait("Lidar window dirty: as its group", 5)
     for _ in range(4):
         swipe(up=False)
