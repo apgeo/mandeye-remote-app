@@ -16,7 +16,7 @@ lidar ──> recording (unchanged) ──> USB stick
 | Calculation, settings, checks, invented cave | `odometry/src` (C++), HDMapping's files unchanged from a fixed commit (`odometry/fetch.sh`, licences in `THIRD_PARTY.md`) |
 | PC program and its tests | `odometry/tool`, `odometry/tests` |
 | Data from the scanner | `gateway/mandeye_gateway/chunks.py`; its first lines describe the format |
-| Phone | `Odometry.kt` (data, calculation, events), `Teller.kt` (sound, vibration, notification), `Follow.kt` (per recording), `TrialService.kt` in `app/modules/scanner-link` |
+| Phone | `Odometry.kt` (data, calculation, events), `Teller.kt` (notification; sound and vibration through `Announcer.kt`), `Follow.kt` (per recording), `TrialService.kt` in `app/modules/scanner-link` |
 | Screens | `OdometrySettings.tsx`, `SpeedTrial.tsx`, `OdometryMessages.tsx`, `StillHint.tsx`, `LoopPanel.tsx`, `EarlierMap.tsx`; interface for other screens: `odometry.ts`, types in `odometryTypes.ts` |
 
 ## When it runs
