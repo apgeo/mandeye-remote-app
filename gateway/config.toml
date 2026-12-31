@@ -75,7 +75,9 @@ every_s = 10.0                              # so long the lines wait in memory; 
 
 [check]                                     # when the check of a recording says that something is wrong. Seen in 9.5 hours of a Mid-360L:
 missing_s = 0.1                             # points or motion data in one file: below 0.013
-missing_bad_s = 1.0                         # together: 0
+missing_bad_s = 1.0                         # together, in such files: 0
+missing_share = 0.001                       # of the whole recording, however little it is in each file: below 0.00005
+missing_bad_share = 0.01                    # the same, for "bad"
 jump_s = 0.05                               # of the lidar's clock: 0.004
 wrong_times = 10                            # single motion readings with a wrong time: 1 in 4 of 14 recordings
 drift_ppm = 200.0                           # between the clocks of lidar and scanner: 36 to 46

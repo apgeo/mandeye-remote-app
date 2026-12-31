@@ -82,11 +82,12 @@ Settings, Scanner. Nothing is gathered in advance: the scanner reads something o
 
 - **"Check the recording"** in the summary and in the details of a survey: the scanner goes through all files and says whether they are complete, whether
   the lidar sent everything (points and motion data), and whether the clocks ran evenly. Only while nothing is recorded; about a second per hour of recording
-  on a PC. What cannot be known is said to be unknown. The limits are in `[check]` of the settings of the service. By hand, also on a PC with a copy of the files:
+  on a PC. What cannot be known is said to be unknown: newer recorders leave out points without an echo, often more than half, so whether any
+  were lost in the first file of a recording nobody can say. The limits are in `[check]` of the settings of the service. By hand, also on a PC with a copy of the files:
 
       cd gateway && python3 -m mandeye_gateway.check /media/usb/continousScanning_0003        # --files: a line for each file, --json
 - **Telemetry** (Settings, Scanner; off, the next recording only, or always; off as delivered): one line per second of a recording in
-  `notes/<recording>_telemetry.csv` on the stick, about 0.5 MB per hour. The names of the columns contain the units. Three clocks: `time_utc`,
+  `notes/<recording>_<id>_telemetry.csv` on the stick, about 0.5 MB per hour. The names of the columns contain the units. Three clocks: `time_utc`,
   `lidar_time_s` (the times in the point and motion files) and `since_start_s`; `file` is the number of the point file being filled. Together they lead from a bend in the map
   to what happened at that moment. The oldest of these files go when they exceed `[telemetry] most_mb`; nothing is written when the stick is almost full.
   `sudo mandeye-remote telemetry off` forbids it for every phone.

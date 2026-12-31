@@ -674,6 +674,10 @@ def recording_check(b, s):
     b.id("check-verdict").scroll_into_view_if_needed()
     b.shot("check-good")
     assert not telemetry(), "telemetry although it is off"
+    subprocess.run(["docker", "exec", s.name, "sh", "-c", "f=$(ls /data/continousScanning_*/lidar*.laz | tail -2 | head -1); : > $f"], check=True)  # the result was kept, so only a new look finds this
+    b.tap("check-again")
+    b.see("1 file without points", 20)
+    b.see("repeating", 1, "check-verdict")
     b.tap("summary-done")
 
     b.tap("tab-Settings")

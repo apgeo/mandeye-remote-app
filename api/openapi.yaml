@@ -283,9 +283,10 @@ paths:
       description: |
         The first request begins the check, and the following ones tell how far it is, until it is done; ask about once per second. It ends by
         itself when nobody asks any more, and when a recording begins. It reads with the lowest priority and writes nothing. The result is
-        kept in the memory of the service. Offered with `check` in `can`.
+        kept in the memory of the service, but not when the stick did not give every file. Offered with `check` in `can`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: again, in: query, schema: { type: boolean }, description: Forget what was found before. Only until the first answer }
       responses:
         '200':
           description: OK
@@ -660,7 +661,7 @@ components:
             files: { type: [integer, 'null'] }
             duration_s: { type: [number, 'null'] }
             points: { type: [integer, 'null'] }
-            points_percent: { type: [number, 'null'], description: Of what the lidar should have sent }
+            points_percent: { type: [number, 'null'], description: 'Of what the lidar should have sent, in the files where this is known' }
             motion_percent: { type: [number, 'null'] }
             between_files_s: { type: [number, 'null'], description: The longest }
             save_s: { type: [number, 'null'], description: The slowest }

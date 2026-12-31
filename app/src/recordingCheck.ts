@@ -10,12 +10,13 @@ type Reason = NonNullable<RecordingCheck['reasons']>[number];
 const EVERY_MS = 1000;
 const PATIENCE = 5; // answers that may be missing one after the other; the scanner gives up after 15 s without a question
 
-/** Asks until it is done. @param open whether somebody still waits. Nobody: null, and the scanner stops by itself */
-export async function checked(ask: () => Promise<RecordingCheck>, onShare: (share: number) => void, open: () => boolean, pause = EVERY_MS): Promise<RecordingCheck | null> {
-  for (let missing = 0; open();) {
+/** Asks until it is done. @param ask is told whether nothing was answered yet. open: whether somebody still waits. Nobody: null, and the scanner stops by itself */
+export async function checked(ask: (first: boolean) => Promise<RecordingCheck>, onShare: (share: number) => void, open: () => boolean, pause = EVERY_MS): Promise<RecordingCheck | null> {
+  for (let missing = 0, first = true; open();) {
     try {
-      const x = await ask();
+      const x = await ask(first);
       missing = 0;
+      first = false;
       if (x.state === 'done') return x;
       onShare(x.share ?? 0);
     } catch (e) {

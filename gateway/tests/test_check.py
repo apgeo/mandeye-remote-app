@@ -4,11 +4,12 @@ import json
 import os
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from unittest import mock
 
 from made import RATE, Recording
-from mandeye_gateway import check
+from mandeye_gateway import check, notes
 from schema import check as fits
 
 FOLDER = "continousScanning_0000"
@@ -22,7 +23,7 @@ class Verdicts(unittest.TestCase):
         if write:
             recording.write(self.root, kind)
         numbers = [f["number"] for f in recording.files]
-        survey = {"segments": [{"folder": kind, "first": numbers[0], "last": numbers[-1]}], "watched": watched, "problems": list(problems), "telemetry": telemetry}
+        survey = {"id": "0123456789ab", "segments": [{"folder": kind, "first": numbers[0], "last": numbers[-1]}], "watched": watched, "problems": list(problems), "telemetry": telemetry}
         self.result, self.files = check.check(self.root, survey, check.Limits(**limits))
         fits("RecordingCheck", {"state": "done", "share": 1, **self.result})
         return self.result["verdict"], [(r["level"], r["code"]) for r in self.result["reasons"]]
@@ -93,7 +94,7 @@ class Verdicts(unittest.TestCase):
         verdict, reasons = self.judge(r, kind="continousScanning_0001")
         self.assertEqual(("bad", True), (verdict, ("bad", "motion_files_missing") in reasons))
         os.mkdir(os.path.join(self.root, "continousScanning_0001", check.OTHER_MOTION))  # a scanner with a sensor of its own for that
-        self.assertEqual(("unknown", [("unknown", "rate")]), self.judge(r, kind="continousScanning_0001", write=False))
+        self.assertEqual(("unknown", [("unknown", "points_unknown"), ("unknown", "rate")]), self.judge(r, kind="continousScanning_0001", write=False))
 
     def test_motion_data_cut_by_a_full_disk(self):
         r = Recording(12)
@@ -122,6 +123,37 @@ class Verdicts(unittest.TestCase):
         r = Recording(12)
         r.later(6, points=-round(0.5 * RATE))
         self.assertEqual(("look", [("look", "points_missing")]), self.judge(r))
+
+    def test_a_little_lost_in_every_file(self):
+        for number, (rate, verdict) in enumerate(((1.00003, "good"), (0.99995, "good"), (0.995, "look"), (0.981, "bad"))):
+            with self.subTest(rate):
+                found = self.judge(Recording(100, rate=rate * RATE), kind=f"continousScanning_{number:04d}")
+                self.assertEqual((verdict, [] if verdict == "good" else [(verdict, "points_missing"), ("unknown", "points_unknown")]), found)
+        self.assertIn("a little again and again, together 9.4 s", self.reason("points_missing")["text"])
+        self.assertEqual(98.1, self.result["values"]["points_percent"])
+        for number, (left_out, verdict) in enumerate(((slice(400, 414), "bad"), (slice(None, None, 2), "bad"), (slice(400, 1000, 50), "bad"), (slice(400, 402), "look"))):
+            with self.subTest(left_out):
+                r = Recording(60)
+                for f in r.files:
+                    del f["motion"][left_out]
+                self.assertEqual((verdict, [(verdict, "motion_missing")]), self.judge(r, kind=f"continousScanning_{10 + number:04d}"))
+
+    def test_without_an_echo(self):
+        """Newer recorders do not store such points, and that can be a few or more than half"""
+        for number, share in enumerate((0.006, 0.02, 0.04, 0.5)):
+            for files, verdict, code in ((20, "good", "points_unknown"), (1, "unknown", "rate")):
+                with self.subTest(f"{share} {files}"):
+                    r = Recording(files)
+                    for f in r.files:
+                        f["points"] = f["status"]["lastLazStatus"]["points_count"] = round(f["points"] * (1 - share))
+                    self.assertEqual((verdict, [("unknown", code)]), self.judge(r, kind=f"continousScanning_{number:02d}{files:02d}"))
+        self.judge(r := Recording(20))
+        r.files[0]["points"] = r.files[0]["status"]["lastLazStatus"]["points_count"] = 400_000
+        self.judge(r)
+        self.assertIn("in 1 file: some had no echo, or were lost. At 0:00:00, file 0000.", self.reason("points_unknown")["text"])
+
+    def test_a_lidar_that_is_a_little_slower_than_its_data_sheet(self):
+        self.assertEqual(("unknown", [("unknown", "rate")]), self.judge(Recording(30, model=9, rate=1.975 * RATE)))
 
     def test_half_of_the_points_all_the_time(self):
         self.assertEqual("bad", self.judge(Recording(12, rate=RATE / 2))[0])  # of a lidar that was measured
@@ -160,6 +192,17 @@ class Verdicts(unittest.TestCase):
                 r.later(6, by)
                 self.assertEqual((verdict, [(verdict, "lidar_clock_jumped")]), self.judge(r, kind=f"continousScanning_{number:04d}"))
                 self.assertEqual(6, self.reason("lidar_clock_jumped")["file"])
+
+    def test_the_lidars_clock_is_set_during_the_recording(self):
+        """Before, it counts from the moment when it was switched on"""
+        r = Recording(12)
+        for f in r.files[:3]:
+            f["motion"] = [(a - 1_699_999_000, b) for a, b in f["motion"]]
+            f["status"]["lidar"]["LivoxLidarInfo"].update(timestamp=f["status"]["lidar"]["LivoxLidarInfo"]["timestamp"] - 1_699_999_000 * 10 ** 9, m_time_diff=1_699_999_000.0)
+        self.assertEqual(("bad", [("bad", "lidar_clock_jumped")]), self.judge(r))
+        self.assertEqual("The lidar's clock was set during the recording. The map may break there. At 0:00:15, file 0003.", self.reason("lidar_clock_jumped")["text"])
+        self.assertAlmostEqual(60, self.result["values"]["duration_s"], 0)
+        self.assertEqual((100.0, 5.0), (self.result["values"]["points_percent"], self.result["values"]["between_files_s"]))
 
     def test_somebody_sets_the_scanners_clock(self):
         r = Recording(140)
@@ -274,7 +317,7 @@ class Verdicts(unittest.TestCase):
         for i, f in enumerate(r.files):
             f["status"]["lidar"]["multi"]["LivoxLidarInfo"] = [{"dev_type": 41, "point_packets": round((i + 1) * 5 * RATE), "imu_packets": (i + 1) * 1000},
                                                                {"dev_type": 41, "point_packets": round((i + 1) * 5 * RATE) - (300 if i > 5 else 0), "imu_packets": (i + 1) * 1000}]
-        self.assertEqual(("look", [("look", "points_missing")]), self.judge(r))
+        self.assertEqual(("look", [("look", "points_missing"), ("unknown", "points_unknown")]), self.judge(r))  # in the first file: which lidar sent how many is not counted
 
     # --- parts --------------------------------------------------------------------------------------------------------
 
@@ -293,6 +336,106 @@ class Verdicts(unittest.TestCase):
         r = Recording(6)
         r.files[-2]["status"]["state"] = "STOPPING"
         self.assertEqual(("good", []), self.judge(r))
+
+    def test_the_counters_begin_again_within_a_recording(self):
+        """As when the lidar was without power for a moment"""
+        for number, (seconds, verdict) in enumerate(((2, "bad"), (0.3, "look"))):
+            with self.subTest(seconds):
+                r = Recording(12)
+                for f in r.files[6:]:
+                    f["motion"] = [(a + seconds, b + seconds) for a, b in f["motion"]]
+                r.later(6, seconds, points=-40_000, motion=-7_000)
+                found = self.judge(r, kind=f"continousScanning_{number:04d}")
+                self.assertEqual((verdict, True), (found[0], (verdict, "motion_missing") in found[1]))
+                self.assertEqual(6, self.reason("motion_missing")["file"])
+
+    # --- a stick that does not give everything --------------------------------------------------------------------------
+
+    def survey(self, folder=FOLDER, last=11, **more):
+        return {"id": "0123456789ab", "segments": [{"folder": folder, "first": 0, "last": last}], "watched": "full", "problems": [], "telemetry": None, **more}
+
+    def test_a_file_that_cannot_be_read_is_not_missing_or_damaged(self):
+        real = open
+        for number, name in enumerate(("lidar0005.laz", "imu0005.csv", "status0005.json")):
+            with self.subTest(name):
+                def broken(path, *args, **more):
+                    if str(path).endswith(name):
+                        raise OSError(5, "Input/output error")
+                    return real(path, *args, **more)
+
+                r = Recording(20)
+                r.write(self.root, f"continousScanning_{number:04d}")
+                with mock.patch("builtins.open", broken):
+                    found = self.judge(r, kind=f"continousScanning_{number:04d}", write=False)
+                self.assertEqual(("look", True), (found[0], ("look", "files_unreadable") in found[1]))
+                self.assertFalse({"files_missing", "files_empty", "files_damaged", "motion_files_missing", "points_missing", "motion_missing"} & {code for _, code in found[1]})
+                self.assertEqual([5], [f.number for f in self.files if f.unreadable])
+
+    def test_the_stick_is_pulled_or_changed(self):
+        Recording(12).write(self.root)
+        device = os.stat(self.root).st_dev
+        self.assertEqual("good", check.check(self.root, self.survey(), device=device)[0]["verdict"])
+        with self.assertRaises(check.Gone):  # before
+            check.check(self.root, self.survey(), device=device + 1)
+        with self.assertRaises(OSError):  # with its folder
+            check.check(self.root, self.survey(), progress=lambda _: os.rename(self.root, self.root + "-away") if os.path.exists(self.root) else None)
+        os.rename(self.root + "-away", self.root)
+        with self.assertRaises(check.Gone), mock.patch.object(check, "_stick", side_effect=[(1, True), (1, False)]):  # the folder is still there
+            check.check(self.root, self.survey())
+
+    # --- the list of surveys is a file on the stick ---------------------------------------------------------------------
+
+    def test_nothing_outside_is_read(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            Recording(12).write(elsewhere)
+            os.symlink(os.path.join(elsewhere, FOLDER), os.path.join(self.root, "continousScanning_0009"))
+            for folder in (f"../{os.path.basename(elsewhere)}/{FOLDER}", os.path.join(elsewhere, FOLDER), "continousScanning_0009"):
+                with self.subTest(folder), self.assertRaises(ValueError):
+                    check.check(self.root, self.survey(folder))
+            Recording(12).write(self.root)
+            place = os.path.join(self.root, FOLDER)
+            for name in ("lidar0003.laz", "imu0004.csv"):
+                os.unlink(os.path.join(place, name))
+                os.symlink(os.path.join(elsewhere, FOLDER, name), os.path.join(place, name))
+            os.unlink(os.path.join(place, "status0005.json"))
+            os.mkfifo(os.path.join(place, "status0005.json"))  # reading it would never end
+            self.assertEqual("bad", check.check(self.root, self.survey())[0]["verdict"])
+        with self.assertRaises(ValueError):
+            check.check(self.root, self.survey(last=10 ** 12))
+
+    def test_which_telemetry_is_read(self):
+        Recording(12).write(self.root)
+        os.mkdir(os.path.join(self.root, "notes"))
+        text = "since_start_s,lidar_time_s,low_voltage\n" + "".join(f"{i},{i},1\n" for i in range(5))
+        own = notes.telemetry_path(self.survey(), "notes")
+
+        def found(path, begin=text):
+            with open(os.path.join(self.root, path), "w") as f:
+                f.write(begin)
+            return "under_voltage" in {r["code"] for r in check.check(self.root, self.survey(telemetry=path))[0]["reasons"]}
+
+        self.assertTrue(found(own))
+        for path in ("notes/continousScanning_0000_0000_telemetry.csv", own.replace("0123456789ab", "ba9876543210"), "notes/list.csv", FOLDER + "/" + os.path.basename(own), "list.csv"):
+            with self.subTest(path):
+                self.assertFalse(found(path))
+        os.unlink(os.path.join(self.root, own))
+        os.symlink("list.csv", os.path.join(self.root, own))
+        self.assertFalse("under_voltage" in {r["code"] for r in check.check(self.root, self.survey(telemetry=own))[0]["reasons"]})
+        os.unlink(os.path.join(self.root, own))
+        with mock.patch.object(check, "TELEMETRY_BYTES", 40):
+            self.assertFalse(found(own))
+
+    def test_a_day_of_telemetry_needs_little_memory(self):
+        path = os.path.join(self.root, "a.csv")
+        with open(path, "w") as f:
+            f.write("since_start_s,lidar_time_s,lidar1_points_packets,low_voltage," + ",".join(f"more_{i}" for i in range(20)) + "\n")
+            f.writelines(f"{i},{i},1041,{int(i in (7, 8))}" + ",12.5" * 20 + "\n" for i in range(86_400))
+            f.write("9" * 3_000_000)  # and nonsense without an end
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        found = check.read_telemetry(path)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 1_000_000)
+        self.assertEqual({"low_voltage": (7, 2), "slowed_down": None, "no_link": None, "points": (86_399, [1041 * 86_399])}, found)
 
     def test_two_recordings_in_one_folder(self):
         Recording(6).write(self.root)

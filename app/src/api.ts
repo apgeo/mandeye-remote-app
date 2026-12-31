@@ -275,7 +275,7 @@ export interface paths {
          * Is this recording complete, and did the lidar send everything? (since 1.7.0)
          * @description The first request begins the check, and the following ones tell how far it is, until it is done; ask about once per second. It ends by
          *     itself when nobody asks any more, and when a recording begins. It reads with the lowest priority and writes nothing. The result is
-         *     kept in the memory of the service. Offered with `check` in `can`.
+         *     kept in the memory of the service, but not when the stick did not give every file. Offered with `check` in `can`.
          */
         get: operations["checkSurvey"];
         put?: never;
@@ -586,7 +586,7 @@ export interface components {
                 files?: number | null;
                 duration_s?: number | null;
                 points?: number | null;
-                /** @description Of what the lidar should have sent */
+                /** @description Of what the lidar should have sent, in the files where this is known */
                 points_percent?: number | null;
                 motion_percent?: number | null;
                 /** @description The longest */
@@ -1291,7 +1291,10 @@ export interface operations {
     };
     checkSurvey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Forget what was found before. Only until the first answer */
+                again?: boolean;
+            };
             header?: never;
             path: {
                 id: string;

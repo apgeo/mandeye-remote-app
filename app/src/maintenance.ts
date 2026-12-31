@@ -20,8 +20,8 @@ export interface Maintenance {
   starts(): Promise<LogStarts>;
   log(part: LogPart, start: number, warningsOnly: boolean): Promise<Log>;
   lidarEvents(start: number): Promise<LidarEvents>;
-  /** How far the check of a recording is, or what it found. It goes on only while it is asked again */
-  check(survey: string): Promise<RecordingCheck>;
+  /** How far the check of a recording is, or what it found. It goes on only while it is asked again. again: not what it found before */
+  check(survey: string, again?: boolean): Promise<RecordingCheck>;
   telemetry(): Promise<Telemetry>;
   /** For every phone */
   setTelemetry(mode: TelemetryMode): Promise<Telemetry>;
@@ -38,7 +38,7 @@ export const maintenance = (ask: Ask): Maintenance => ({
   starts: () => ask('GET', '/v1/logs/starts'),
   log: (part, start, warningsOnly) => ask('GET', `/v1/logs?part=${part}&start=${start}&level=${warningsOnly ? 'warnings' : 'all'}`),
   lidarEvents: (start) => ask('GET', `/v1/logs/lidar?start=${start}`),
-  check: (survey) => ask('GET', `/v1/surveys/${encodeURIComponent(survey)}/check`),
+  check: (survey, again) => ask('GET', `/v1/surveys/${encodeURIComponent(survey)}/check${again ? '?again=true' : ''}`),
   telemetry: () => ask('GET', '/v1/telemetry'),
   setTelemetry: (mode) => ask('PUT', '/v1/telemetry', { mode }),
   async newestStatusFile() {

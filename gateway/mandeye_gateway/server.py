@@ -314,7 +314,7 @@ def build(service, token, page=WEB):
 
     async def check(request):
         try:
-            return web.json_response(await service.check(request.match_info["id"]))
+            return web.json_response(await service.check(request.match_info["id"], request.query.get("again") == "true"))
         except Refused as e:
             return error(e.status, e.code, e.message)
 

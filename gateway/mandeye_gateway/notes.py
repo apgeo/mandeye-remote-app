@@ -5,9 +5,11 @@ Never inside such a folder: HDMapping reads every .csv there as motion data.
 import csv
 import io
 import os
+import re
 from html import escape
 from urllib.parse import quote
 
+TELEMETRY = re.compile(r"(continousScanning|stopScans)_\d+_\d+(_[0-9a-f]{12})?_telemetry\.csv")
 KIND = {"continuous": "Recording", "still": "Still scan"}
 
 
@@ -29,7 +31,8 @@ def base(survey):
 
 
 def telemetry_path(survey, folder):
-    return f"{folder}/{base(survey)}_telemetry.csv"
+    """With what is unique, because a stick that was emptied begins with the same numbers again."""
+    return f"{folder}/{base(survey)}_{survey['id']}_telemetry.csv"
 
 
 def as_text(survey):

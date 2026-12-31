@@ -13,13 +13,13 @@ import re
 import time
 from datetime import datetime, timezone
 
+from . import notes
 from .media import inside
 from .stats import cores
 
 log = logging.getLogger("mandeye_gateway")
 MODES = ("off", "next", "always")
 FILES = ("always", "next", "now")  # now: the recording that "next" was meant for is running
-OURS = re.compile(r"(continousScanning|stopScans)_\d+_\d+_telemetry\.csv")
 LINE_S = 0.9  # the service looks once per second, and more often while it waits for the recorder
 MOST_WAITING = 900  # lines; 15 minutes of a stick that does not answer
 COLUMNS = ("time_utc", "lidar_time_s", "since_start_s", "part", "file", "state")
@@ -59,6 +59,7 @@ class Telemetry:
         self.stopped = None
         self._wifi = None
         self._run = None
+        self._seen = None  # id of the recording that was running a second ago
         self._mode = next((m for m in FILES if config.switches and os.path.exists(self._file(m))), "off")
 
     # --- the switch ---------------------------------------------------------------------------------------------------
@@ -88,7 +89,7 @@ class Telemetry:
             return "not_allowed", "This is forbidden in the settings of the scanner itself."
         if mode == "off" and self._run:
             self._end()
-        if mode != self.mode:
+        if mode != self._mode:  # "next" while the one it was meant for is running: the following one too
             self._keep(mode)
         return None
 
@@ -100,6 +101,8 @@ class Telemetry:
 
     def look(self, sample, survey, started, now):
         """Never waits for anything. @param survey the running one, or None"""
+        begins = survey is not None and survey["id"] != self._seen
+        self._seen = survey and survey["id"]
         if self._mode == "off" and self._run is None or not self.settings.allowed:
             return
         run = self._run
@@ -110,12 +113,12 @@ class Telemetry:
             run = None
         if run and run.over and not self.stopped and not self.writing:  # switched off meanwhile, and perhaps on again
             run = self._run = None
-        if survey is None or not survey.get("telemetry"):
+        if survey is None or not survey.get("telemetry") or survey["telemetry"] != notes.telemetry_path(survey, self.config.notes.folder):
             if self._mode == "now" and sample.state != "offline":  # this service was started again, and that recording is over
                 self._forget_now()
             return
         if run is None:
-            if self._mode == "off":
+            if self._mode == "off" or self._mode == "next" and not begins:  # chosen during a recording: the following one is meant
                 return
             if self._mode == "next":
                 try:
@@ -167,6 +170,11 @@ class Telemetry:
         """Lines of a recording that is over are still on their way to the stick."""
         return bool(self._run and self._run.over and self._run.task and not self._run.task.done())
 
+    @property
+    def waiting(self):
+        """There are lines that are not on the stick yet."""
+        return bool(self._run and (self._run.rows or self._run.task and not self._run.task.done()))
+
     def _begin_writing(self, run):
         if run.rows and (run.task is None or run.task.done()):
             run.task = asyncio.create_task(self._drain(run))
@@ -209,7 +217,7 @@ class Telemetry:
         """In a thread. @return whether this file alone is more than all may be"""
         root = self.config.recordings
         device = os.stat(root).st_dev
-        if run.device not in (None, device) or not inside(root, run.path):
+        if run.device not in (None, device) or not notes.TELEMETRY.fullmatch(os.path.basename(run.path)) or not inside(root, run.path):
             raise OSError("this is another stick")
         run.device = device
         path = os.path.join(root, run.path)
@@ -249,7 +257,7 @@ class Telemetry:
         """@return [(changed, name, bytes)], oldest first"""
         try:
             with os.scandir(os.path.join(self.config.recordings, self.config.notes.folder)) as entries:
-                return sorted((e.stat(follow_symlinks=False).st_mtime, e.name, e.stat(follow_symlinks=False).st_size) for e in entries if OURS.fullmatch(e.name) and e.is_file(follow_symlinks=False))
+                return sorted((e.stat(follow_symlinks=False).st_mtime, e.name, e.stat(follow_symlinks=False).st_size) for e in entries if notes.TELEMETRY.fullmatch(e.name) and e.is_file(follow_symlinks=False))
         except OSError:
             return []
 
