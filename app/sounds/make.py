@@ -1,8 +1,8 @@
 """Makes the sounds of the warnings: the built-in ones by calculation, the sentences of messages.json with a speech program.
 
-usage: make.py [--piper FOLDER_OF_PIPER VOICE.onnx]        needs numpy and av
+usage: make.py [--piper FOLDER_OF_PIPER VOICE.onnx [MESSAGE ...]]        needs numpy and av
 
-Without --piper only the built-in sounds are made. The sentences were made with
+Without --piper only the built-in sounds are made; with messages, such as lidar_lost, only their sentences. The sentences were made with
   piper 2023.11.14-2 (MIT)       https://github.com/rhasspy/piper/releases/tag/2023.11.14-2
   the voice en_US-ljspeech-high  https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high
 The voice is in the public domain and was trained from nothing but recordings in the public domain, see THIRD-PARTY-NOTICES.md.
@@ -78,8 +78,9 @@ def loud(x, rms):
 
 
 def spoken(program, voice, text):
+    # "lie-dar": otherwise it sounds like "lighter"
     raw = subprocess.run([program / "piper", "--model", voice, "--output_raw", "--length_scale", "1.08", "--noise_scale", "0.5", "--sentence_silence", "0.25"],
-                         input=text.encode(), capture_output=True, check=True).stdout
+                         input=text.replace("lidar", "lie-dar").encode(), capture_output=True, check=True).stdout
     x = np.frombuffer(raw, "<i2") / 32768
     n = len(x) * RATE // 22050
     spectrum = np.fft.rfft(x)
@@ -105,10 +106,12 @@ def write(name, x, bits):
 
 
 if __name__ == "__main__":
-    for name, x in built_in().items():
-        write(name, x / np.abs(x).max() * 0.95, 48000)
-    if len(sys.argv) == 4 and sys.argv[1] == "--piper":
-        for code, message in json.loads((SOUNDS / "messages.json").read_text())["messages"].items():
-            write(f"say/{code}", spoken(pathlib.Path(sys.argv[2]), sys.argv[3], message["say"]), 32000)
-    elif len(sys.argv) > 1:
+    speech = len(sys.argv) >= 4 and sys.argv[1] == "--piper"
+    if len(sys.argv) > 1 and not speech:
         sys.exit(__doc__)
+    only = sys.argv[4:]
+    for name, x in built_in().items() if not only else ():
+        write(name, x / np.abs(x).max() * 0.95, 48000)
+    messages = json.loads((SOUNDS / "messages.json").read_text())["messages"] if speech else {}
+    for code in only or messages:
+        write(f"say/{code}", spoken(pathlib.Path(sys.argv[2]), sys.argv[3], messages[code]["say"]), 32000)
