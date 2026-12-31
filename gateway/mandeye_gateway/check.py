@@ -219,10 +219,13 @@ def _difference(new, old, key):
     return [y - x for x, y in zip(a, b)] if a and len(a) == len(b) and None not in a + b else None
 
 
-def _same_run(old, new):
-    """Is this the next file of the same recording? The counters begin again with the program, and the session with the recording."""
-    grown = [_difference(new, old, key) for key in ("points", "motion")]
-    return old["state"] not in ("STOPPING", "STOPING_STOP_SCAN") and old["begun"] == new["begun"] and not any(g is not None and min(g) < 0 for g in grown)
+def _same_run(before, file):
+    """Is this the next file of the same recording? The counters and the session begin again with the program."""
+    old, new = before.status, file.status
+    if old["begun"] != new["begun"] or any(g is not None and min(g) < 0 for g in (_difference(new, old, key) for key in ("points", "motion"))):
+        return False
+    # Stop while a file is being written: that one says so too, and then comes the last one, without a gap
+    return old["state"] not in ("STOPPING", "STOPING_STOP_SCAN") or bool(before.motion and file.motion and 0 <= file.motion["first"][0] - before.motion["last"][0] <= 0.1)
 
 
 def _rates(files):
@@ -230,7 +233,7 @@ def _rates(files):
     models = next((f.status["models"] for f in files if f.status), [])
     seen = []
     for old, new in zip(files, files[1:]):
-        if old.status and new.status and new.number == old.number + 1 and _same_run(old.status, new.status):
+        if old.status and new.status and new.number == old.number + 1 and _same_run(old, new):
             seconds, points = _seconds(old.status, new.status), _difference(new.status, old.status, "points")
             if seconds and seconds > 1 and points:
                 seen.append([p / seconds for p in points])
@@ -253,7 +256,7 @@ def compare(files, rates):
     at, before, last = 0.0, None, None  # last: the one before with motion data
     for f in files:
         f.at_s, s, old = at, f.status, before.status if before else None
-        f.new = before is None or before.folder != f.folder or bool(s and old and not _same_run(old, s))
+        f.new = before is None or before.folder != f.folder or bool(s and old and not _same_run(before, f))
         window, last = None, None if f.new else last
         if s and old and not f.new:
             points, window = _difference(s, old, "points"), _seconds(old, s)
@@ -459,10 +462,11 @@ def judge(files, watched="none", problems=(), telemetry=None, limits=None):
     _saving(kept, out, limits)
     _conditions(kept, out, limits, watched, problems, telemetry)
     most = lambda key, pick=max: pick((f.status[key] for f in kept if f.status and f.status[key] is not None), default=None)  # noqa: E731
-    came = [(f.seconds, f.points_lost_s, f.motion_lost_s) for f in kept if f.seconds and 0 < f.seconds < 600 and not f.jump_s]
+    nothing = [f for f in kept if not f.points and (f is not kept[-1] or len(kept) == 1)]  # what the lidar sent then is not there
+    came = [(f.seconds, None if f in nothing else f.points_lost_s, f.motion_lost_s) for f in kept if f.seconds and 0 < f.seconds < 600 and not f.jump_s]
 
     def share(i):
-        known = [(x[0], x[i]) for x in came if x[i] is not None]
+        known = [(x[0], x[i]) for x in came if x[i] is not None] + [(FILE_S, FILE_S)] * (len(nothing) if i == 1 else 0)
         return min(100.0, round(100 * (1 - sum(lost for _, lost in known) / sum(seconds for seconds, _ in known)), 1)) if known else None
 
     return _result(out, {

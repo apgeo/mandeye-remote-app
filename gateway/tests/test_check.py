@@ -81,6 +81,7 @@ class Verdicts(unittest.TestCase):
         self.assertEqual((5, 25.0), (self.reason("files_missing")["file"], self.reason("files_missing")["at_s"]))
         self.assertEqual(9, self.reason("files_damaged")["file"])
         self.assertIn("2 files", self.reason("files_empty")["text"])
+        self.assertAlmostEqual(80, self.result["values"]["points_percent"], delta=2)  # 4 of 20 have none
 
     def test_no_motion_data(self):
         r = Recording(12)
@@ -286,6 +287,12 @@ class Verdicts(unittest.TestCase):
         survey = {"segments": [{"folder": FOLDER, "first": 0, "last": 5}, {"folder": "continousScanning_0001", "first": 0, "last": 5}], "watched": "full", "problems": []}
         result, _ = check.check(self.root, survey)
         self.assertEqual(("look", ["parts"]), (result["verdict"], [r["code"] for r in result["reasons"]]))
+
+    def test_stop_while_a_file_is_being_written(self):
+        """That file says so in its status already, and then comes the last one"""
+        r = Recording(6)
+        r.files[-2]["status"]["state"] = "STOPPING"
+        self.assertEqual(("good", []), self.judge(r))
 
     def test_two_recordings_in_one_folder(self):
         Recording(6).write(self.root)
