@@ -5,7 +5,8 @@ usage: make.py [--piper FOLDER_OF_PIPER VOICE.onnx [MESSAGE ...]]        needs n
 Without --piper only the built-in sounds are made; with messages, such as lidar_lost, only their sentences. The sentences were made with
   piper 2023.11.14-2 (MIT)       https://github.com/rhasspy/piper/releases/tag/2023.11.14-2
   the voice en_US-ljspeech-high  https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high
-The voice is in the public domain and was trained from nothing but recordings in the public domain, see THIRD-PARTY-NOTICES.md.
+The model card of the voice names nothing but recordings with the licence "public domain". The program contains espeak-ng (GPL-3.0), which is used only
+while the files are made: nothing of it is in the app or in this repository. See THIRD-PARTY-NOTICES.md.
 Speech comes out a little different each time. After changing a sentence, listen to it.
 """
 import json
