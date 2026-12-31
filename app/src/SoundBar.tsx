@@ -22,7 +22,7 @@ export function QuietBar() {
 
 /** Where a recording is started. */
 export function Unheard() {
-  const [unheard, setUnheard] = useState(false);
+  const [unheard, setUnheard] = useState(() => sounds()?.unheard() ?? false);
   useEffect(() => {
     const x = sounds();
     if (!x) return;

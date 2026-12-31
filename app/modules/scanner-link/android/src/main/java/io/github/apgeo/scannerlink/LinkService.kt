@@ -81,7 +81,7 @@ class LinkService : Service() {
     }
     if (worker == null || !target.isSame(Link.target)) {
       disconnect()
-      connect(target, intent == null && prefs.getBoolean(BUSY, false))
+      connect(target, intent == null && prefs.getBoolean(BUSY, false), prefs.getBoolean(LOST_TOLD, false))
     } else {
       policy.linkLostAfterMs = target.linkLostAfterMs
       // "Try again", or chosen again after Android had not joined the WiFi. What is known about a recording stays.
@@ -93,9 +93,9 @@ class LinkService : Service() {
     return START_STICKY
   }
 
-  /** @param busy a recording ran when Android ended the process. Perhaps nothing is heard of the scanner any more. */
-  private fun connect(target: Target, busy: Boolean) {
-    policy = AlertPolicy(target.linkLostAfterMs, busy)
+  /** @param busy a recording ran when Android ended the process. Perhaps nothing is heard of the scanner any more.  @param lostTold and that was announced */
+  private fun connect(target: Target, busy: Boolean, lostTold: Boolean) {
+    policy = AlertPolicy(target.linkLostAfterMs, busy, lostTold)
     storeBusy()
     Link.target = target
     Odometry.onTarget(target)
@@ -308,7 +308,8 @@ class LinkService : Service() {
 
   private fun storeBusy() {
     val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-    if (prefs.getBoolean(BUSY, false) != policy.isBusy) prefs.edit().putBoolean(BUSY, policy.isBusy).apply()
+    if (prefs.getBoolean(BUSY, false) != policy.isBusy || prefs.getBoolean(LOST_TOLD, false) != policy.isLostTold)
+      prefs.edit().putBoolean(BUSY, policy.isBusy).putBoolean(LOST_TOLD, policy.isLostTold).apply()
   }
 
   private fun apply(notices: List<Notice>) {
@@ -381,6 +382,7 @@ class LinkService : Service() {
     const val TARGET = "target"
     const val AGAIN = "again"
     private const val BUSY = "busy"
+    private const val LOST_TOLD = "lost_told"
     const val PREFS = "scanner_link"
     private const val ANSWER_MS = 1500
     private const val JOIN_MS = 90_000 // Android does not always tell that its window was closed
