@@ -64,6 +64,19 @@ Settings, Scanner. Nothing is gathered in advance: the scanner reads something o
 - "Save everything" makes one text file on the phone for somebody who helps. Look through it before you give it away, see [SECURITY.md](SECURITY.md).
 - Both can be switched off there, for every phone. `sudo mandeye-remote statistics off` and `logs off` on the scanner forbid them, so that the app cannot allow them.
 
+## Check of a recording, telemetry
+
+- **"Check the recording"** in the summary and in the details of a survey: the scanner goes through all files and says whether they are complete, whether
+  the lidar sent everything (points and motion data), and whether the clocks ran evenly. Only while nothing is recorded; about a second per hour of recording
+  on a PC. What cannot be known is said to be unknown. The limits are in `[check]` of the settings of the service. By hand, also on a PC with a copy of the files:
+
+      cd gateway && python3 -m mandeye_gateway.check /media/usb/continousScanning_0003        # --files: a line for each file, --json
+- **Telemetry** (Settings, Scanner; off, the next recording only, or always; off as delivered): one line per second of a recording in
+  `mandeye-remote/notes/<recording>_telemetry.csv` on the stick, about 0.6 MB per hour. The names of the columns contain the units. Three clocks: `time_utc`,
+  `lidar_time_s` (the times in the point and motion files) and `since_start_s`; `file` is the number of the point file being filled. Together they lead from a bend in the map
+  to what happened at that moment. The oldest of these files go when they exceed `[telemetry] most_mb`; nothing is written when the stick is almost full.
+  `sudo mandeye-remote telemetry off` forbids it for every phone.
+
 ## Web version
 
 The same screens in a browser, with the live view and the map drawn by WebGL 2. The gateway serves the page itself, so it works without internet.

@@ -24,6 +24,7 @@ make a backup of the scanner first.
 | `sudo mandeye-remote usb2 off` | A USB 3 stick is no longer changed to USB 2 when the scanner starts; `on` does it again |
 | `sudo mandeye-remote statistics off` | No phone may read statistics, whatever is chosen in the app; `on` allows it again |
 | `sudo mandeye-remote logs off` | The same for the logs of the scanner |
+| `sudo mandeye-remote telemetry off` | No phone may switch on the telemetry of recordings; `on` allows it again (it stays off until somebody chooses it in the app) |
 | `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
 
 What it changes:
