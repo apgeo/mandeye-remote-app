@@ -118,6 +118,17 @@ class SoundPolicyTest {
     assertFalse(phone.policy.isInsisting)
   }
 
+  @Test fun `a touch of the app does not end a second warning that has only just come`() {
+    phone.critical("lidar_lost")
+    phone.go(5_000)
+    phone.critical("save_failed")
+    phone.go(100)
+    phone.policy.touched(phone.now)
+    phone.go(60_000)
+    assertEquals(listOf("lidar_lost") + List(3) { "save_failed" }, phone.heard.map { it.key })
+    assertEquals(4_000, phone.heard[1].ms)
+  }
+
   @Test fun `a touch of the app does not cut off what sounds only once`() {
     phone.warning("hot")
     phone.go(2_000)
