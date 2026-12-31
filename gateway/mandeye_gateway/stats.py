@@ -59,6 +59,17 @@ def _share(new, old, seconds, most=None):
     return share if most is None else min(share, most)
 
 
+def cores(proc):
+    """@return {"cpu", "cpu0", ...: (seconds at work, all seconds)}"""
+    found = {}
+    for line in _text(f"{proc}/stat").splitlines():
+        name, *values = line.split() or [""]
+        if name.startswith("cpu") and len(values) >= 5:
+            times = [_int(v) or 0 for v in values[:8]]
+            found[name] = sum(times) - times[3] - times[4], sum(times)  # without idle and waiting for a disk
+    return found
+
+
 class Statistics:
     def __init__(self, config, proc="/proc", sys="/sys", ask=_ask):
         self.config, self.proc, self.sys, self.ask = config, proc, sys, ask
@@ -107,13 +118,7 @@ class Statistics:
     # --- one look ---------------------------------------------------------------------------------------------------
 
     def _look(self):
-        cores = {}
-        for line in _text(f"{self.proc}/stat").splitlines():
-            name, *values = line.split() or [""]
-            if name.startswith("cpu") and len(values) >= 5:
-                times = [_int(v) or 0 for v in values[:8]]
-                cores[name] = sum(times) - times[3] - times[4], sum(times)  # without idle and waiting for a disk
-        look = {"cores": cores, "disk": self._disk(), "processes": self._processes(), "services": {}, "at": time.monotonic()}
+        look = {"cores": cores(self.proc), "disk": self._disk(), "processes": self._processes(), "services": {}, "at": time.monotonic()}
         for name, units in SERVICES.items():
             for unit in units:
                 folder = f"{self.sys}/fs/cgroup/system.slice/{unit}"
@@ -152,7 +157,7 @@ class Statistics:
 
     def _compare(self, old, new):
         seconds = new["at"] - old["at"]
-        cores = {name: _share(busy, old["cores"][name][0], total - old["cores"][name][1], 100) for name, (busy, total) in new["cores"].items() if name in old["cores"]}
+        shares = {name: _share(busy, old["cores"][name][0], total - old["cores"][name][1], 100) for name, (busy, total) in new["cores"].items() if name in old["cores"]}
         memory = {m[1]: int(m[2]) // 1024 for m in re.finditer(r"^(\w+): +(\d+) kB", _text(f"{self.proc}/meminfo"), re.M)}
         swap = memory.get("SwapTotal"), memory.get("SwapFree")
         disk = [_share(b, a, seconds) for a, b in zip(old["disk"], new["disk"])] if old["disk"] and new["disk"] else [None] * 3
@@ -162,7 +167,7 @@ class Statistics:
         others.sort(key=lambda p: (-(p["cpu"] or 0), -p["memory_mb"]))
         return {
             "seconds": round(seconds, 1),
-            "cpu": {"load": cores.get("cpu"), "cores": [share for name, share in cores.items() if name != "cpu"], **self._speed(), "fan_rpm": self._fan()},
+            "cpu": {"load": shares.get("cpu"), "cores": [share for name, share in shares.items() if name != "cpu"], **self._speed(), "fan_rpm": self._fan()},
             "memory": {"total_mb": memory.get("MemTotal"), "available_mb": memory.get("MemAvailable"), "swap_used_mb": swap[0] - swap[1] if None not in swap else None},
             "stick": {"read_mb_per_s": disk[0] and round(disk[0] / 1e8, 2), "write_mb_per_s": disk[1] and round(disk[1] / 1e8, 2), "busy": disk[2] and min(100, disk[2])},
             "internal": self._internal(), "services": services, "processes": others[:OTHERS]}
@@ -219,10 +224,10 @@ class Statistics:
         key = "wifi", phone
         if phone and self._old(key, WIFI_S):
             self._rare = {k: v for k, v in self._rare.items() if isinstance(k, str) or time.monotonic() - v[0] < 60}  # phones that are gone
-            self._keep(key, self._station(phone))
+            self._keep(key, self.station(phone))
         return self._known(key)
 
-    def _station(self, phone):
+    def station(self, phone):
         for line in _text(f"{self.proc}/net/arp").splitlines()[1:]:
             values = line.split()
             if len(values) == 6 and values[0] == phone and re.fullmatch(r"[0-9a-f:]{17}", values[3]) and re.fullmatch(r"[\w.-]{1,15}", values[5]) \

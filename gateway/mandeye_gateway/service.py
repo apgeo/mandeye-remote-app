@@ -1,5 +1,6 @@
 """Joins controller, health rules and survey list, once per second."""
 import asyncio
+import json
 import logging
 import os
 import re
@@ -7,12 +8,14 @@ import time
 from datetime import datetime, timezone
 
 from . import API_VERSION, __version__, media, stats, system
+from .checking import RECORDING, Checking
 from .health import Monitor, Rest
-from .journal import Journal
+from .journal import Journal, Refused
 from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
 from .surveys import Store, Tracker, inside
 from .switches import Switches
+from .telemetry import Telemetry
 
 log = logging.getLogger("mandeye_gateway")
 TICK_S = 1.0
@@ -50,6 +53,8 @@ class Service:
         self.switches = Switches(config.switches, {"statistics": config.statistics.allowed, "logs": config.logs.allowed})
         self.journal = Journal(config.logs, [config.token])
         self._statistics = stats.Statistics(config)
+        self.telemetry = Telemetry(config, signal=self._statistics.station)
+        self.checking = Checking(self._records)
         self._off_at = None
         self._alerts = []  # as of the tick before
         self._sent = (None, 0.0)
@@ -58,11 +63,14 @@ class Service:
     async def open(self):
         await self.controller.open()
         self.tracker = await asyncio.to_thread(lambda: Tracker(Store(self.config.recordings), time.time, self.config.notes))
+        self.tracker.wants_telemetry = self.telemetry.wanted
         await self.tick()
         self._task = asyncio.create_task(self._run())
 
     async def close(self):
         self._task.cancel()
+        self.checking.close()
+        await self.telemetry.close()
         await self.controller.close()
 
     async def _run(self):
@@ -117,6 +125,11 @@ class Service:
         if raised or cleared or was != (sample.state, sample.lidar_rest) or now - self._sent[1] >= 1.9:
             self._sent = (None, now)
             self._send("status", self.status())
+        try:
+            self.telemetry.look(sample, self.tracker.active, self.tracker.started, now)  # last: the alerts come first
+        except Exception:  # a mistake there must not reach the watching
+            log.exception("telemetry failed")
+            self.telemetry.failed()
 
     def _count_files(self, sample):
         active = self.tracker.active
@@ -132,7 +145,7 @@ class Service:
             count[3] += sample.last_file_points or 0
 
     def _keep_flushed(self, sample):
-        if is_busy(sample.state) or sample.state in ("starting", "offline") or self.receiving:
+        if is_busy(sample.state) or sample.state in ("starting", "offline") or self.receiving or self.telemetry.writing:
             self._flushed = False
         elif not self._flushed and (self._flush_task is None or self._flush_task.done()):
             async def flush():
@@ -154,7 +167,7 @@ class Service:
                                "lidar_sdk": None},
                 "features": self.controller.features, "lidar_rest_after_s": c.get("lidar_rest_after_s"),
                 "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True),
-                                                ("statistics", True), ("logs", self.journal.there())) if yes]}
+                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True)) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -318,6 +331,23 @@ class Service:
     async def lidar_events(self, start, gone):
         interface = re.fullmatch(r"/sys/class/net/([\w.-]+)/carrier", self.config.lidar_link_file)
         return await self.journal.about_lidar(start, interface[1] if interface else "eth0", gone, self._records)
+
+    async def telemetry_state(self):
+        try:
+            there = await self._on_disk_or_wait(self.telemetry.sizes)
+        except TimeoutError:
+            there = None
+        return self.telemetry.state(there)
+
+    async def check(self, survey_id):
+        """@return how far the check of a recording is, or what it found"""
+        if self._records():
+            raise RECORDING
+        survey = await self._on_disk_or_wait(self.tracker.one, survey_id)
+        if survey is None:
+            raise Refused(404, "not_found", "There is no such survey.")
+        question = {"root": self.config.recordings, "limits": vars(self.config.check), "survey": {k: survey[k] for k in ("segments", "watched", "problems", "telemetry")}}
+        return await self.checking.ask(json.dumps([survey_id, self.tracker.store.device, question["survey"]]), question)
 
     # --- copying recordings -----------------------------------------------------------------------------------------
 

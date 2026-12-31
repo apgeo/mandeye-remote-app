@@ -26,7 +26,7 @@ SAVE_PROBLEMS_S = 10  # a loose cable must not make the stick busy with the list
 
 def new_fields():
     """What lists written by older versions lack."""
-    return {"project": None, "team": None, "note": None, "marks": [], "problems": [], "notes_files": [], "watched": "none"}
+    return {"project": None, "team": None, "note": None, "marks": [], "problems": [], "notes_files": [], "watched": "none", "telemetry": None}
 
 
 def utc(timestamp):
@@ -113,6 +113,7 @@ class Tracker:
         self._to_delete = []  # pictures and voice notes
         self.started = None  # monotonic
         self.expected = None  # (details, phone_time, until) from a command
+        self.wants_telemetry = lambda: False  # asked when a recording begins
         self._closed = None  # (survey, when), for problems that are noticed with the end of a recording
         self._problems_saved_at = None  # None: nothing to save
         self._gone_since = self._back_at = None
@@ -192,6 +193,8 @@ class Tracker:
             "phone_started_at": phone_time, "duration_s": None, "active": True, "interrupted": False,
             "watched": "limited" if sample.limited else "full",
             "segments": [{"folder": self._folder(sample, kind), "first": last_number(sample.folders.values()) + 1, "last": None}]}
+        if self.settings and self.wants_telemetry():
+            self.active["telemetry"] = notes.telemetry_path(self.active, self.settings.folder)
         self.started = now
         self._gone_since = self._back_at = None
         self.store.surveys.append(self.active)
@@ -445,9 +448,13 @@ class Tracker:
                 missing += max(0, s["last"] - s["first"] + 1 - found)
         return {**survey, "files": files, "bytes": size, "empty_files": empty, "missing_files": missing}
 
+    def one(self, survey_id):
+        """@return the survey, also one that was only found on the disk, or None"""
+        return next((s for s in self.store.surveys + self._unlisted() if s["id"] == survey_id), None)
+
     def files(self, survey_id):
         """@return {path below the root: bytes} of everything that belongs to a survey; None if there is no such survey"""
-        survey = next((s for s in self.store.surveys + self._unlisted() if s["id"] == survey_id), None)
+        survey = self.one(survey_id)
         if survey is None:
             return None
         found = {}
@@ -455,7 +462,7 @@ class Tracker:
             if s["last"] is not None and inside(self.store.root, s["folder"]):
                 found.update({f"{s['folder']}/{name}": length for n, name, length in sorted(_sizes(os.path.join(self.store.root, s["folder"])))
                               if s["first"] <= n <= s["last"]})
-        for path in survey["notes_files"] + [x["path"] for m in survey["marks"] for x in m["media"]]:
+        for path in survey["notes_files"] + [x["path"] for m in survey["marks"] for x in m["media"]] + ([survey["telemetry"]] if survey.get("telemetry") else []):
             if not inside(self.store.root, path):
                 continue
             try:
