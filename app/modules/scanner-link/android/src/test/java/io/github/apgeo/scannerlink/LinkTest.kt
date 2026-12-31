@@ -3,6 +3,7 @@ package io.github.apgeo.scannerlink
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,6 +16,16 @@ class LinkTest {
     }))
 
   private fun keys(notices: List<Notice>) = notices.map { (if (it is Notice.Show) "+" else "-") + it.key }
+
+  @Test fun `the app was ended in a recording, and the scanner is not heard any more`() {
+    val again = AlertPolicy(60_000, busy = true)
+    assertTrue(again.isBusy && again.isAtRisk)
+    assertEquals(emptyList<Notice>(), again.onLost(1_000))
+    assertEquals(listOf("+link_lost"), keys(again.onLost(61_000)))
+    assertEquals(emptyList<Notice>(), policy.onLost(1_000) + policy.onLost(61_000)) // nothing ran
+    assertEquals(listOf("-link_lost"), keys(again.onStatus(status("idle"))))
+    assertFalse(again.isBusy || again.isAtRisk)
+  }
 
   @Test fun `every state has a label and no notice`() {
     for (state in AlertPolicy.LABELS.keys) {
