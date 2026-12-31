@@ -46,11 +46,17 @@ export function messageName(code: string): string {
   return (code.startsWith('way_') ? KINDS[code.slice(4) as Kind]?.name : ALERT_TEXT[code as Alert['code']]?.text) ?? code;
 }
 
-export function described(x: { how: How | null; sound: string | null; title: string | null }): string {
-  if (!x.how && !x.sound) return 'as its group';
-  if (x.how === 'silent') return 'silent';
+/** How a group or message is really told; null: a message that differs in nothing from its group */
+export function howTold(x: { group?: string; how: How | null; sound: string | null }, now: Pick<SoundsNow, 'groups'>): How | null {
+  return x.how ?? (x.sound ? now.groups.find((g) => g.id === x.group)?.how ?? 'spoken' : null);
+}
+
+export function described(x: { group?: string; how: How | null; sound: string | null; title: string | null }, now: Pick<SoundsNow, 'groups' | 'voice'>): string {
+  const how = howTold(x, now);
+  if (!how) return 'as its group';
+  if (how === 'silent') return 'silent';
   const sound = x.sound === 'own' ? 'own recording' : x.sound === 'phone' ? (x.title ?? 'sound of the phone') : x.sound ? BUILT_IN[x.sound] ?? x.sound : 'sound of its group';
-  return x.how === 'spoken' ? `${sound}, then spoken` : sound;
+  return how === 'spoken' && now.voice ? `${sound}, then spoken` : sound;
 }
 
 /** The changes with these values for a group or message; null: as delivered, for a message as its group. */

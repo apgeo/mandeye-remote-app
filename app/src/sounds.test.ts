@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BUILT_IN, changed, described, messageName } from './soundTypes.ts';
+import { BUILT_IN, changed, described, type How, howTold, messageName } from './soundTypes.ts';
 
 const folder = new URL('../modules/scanner-link/android/src/main/', import.meta.url);
 
@@ -22,12 +22,18 @@ test('a change keeps the others, and null takes one back', () => {
   assert.deepEqual(JSON.parse(changed('', 'messages', 'hot', null)), { messages: {} });
 });
 
-test('in one line', () => {
-  const x = { how: null, sound: null, title: null };
-  assert.equal(described(x), 'as its group');
-  assert.equal(described({ ...x, how: 'silent', sound: 'horn' }), 'silent');
-  assert.equal(described({ ...x, how: 'spoken', sound: 'horn' }), 'Horn, then spoken');
-  assert.equal(described({ ...x, how: 'spoken' }), 'sound of its group, then spoken');
-  assert.equal(described({ ...x, how: 'sound', sound: 'phone', title: 'Argon' }), 'Argon');
-  assert.equal(described({ ...x, sound: 'own' }), 'own recording');
+test('in one line, what is really heard', () => {
+  const x = { group: 'lidar', how: null, sound: null, title: null };
+  const now = (how: How, voice = true) => ({ voice, groups: [{ id: 'lidar', name: 'Lidar', how, sound: 'two_tones', title: null, vibrate: true }] });
+  assert.equal(described(x, now('silent')), 'as its group');
+  assert.equal(described({ ...x, how: 'silent', sound: 'horn' }, now('spoken')), 'silent');
+  assert.equal(described({ ...x, how: 'spoken', sound: 'horn' }, now('silent')), 'Horn, then spoken');
+  assert.equal(described({ ...x, how: 'spoken', sound: 'horn' }, now('spoken', false)), 'Horn');
+  assert.equal(described({ ...x, how: 'spoken' }, now('sound')), 'sound of its group, then spoken');
+  assert.equal(described({ ...x, how: 'sound', sound: 'phone', title: 'Argon' }, now('spoken')), 'Argon');
+  assert.equal(described({ ...x, sound: 'own' }, now('spoken')), 'own recording, then spoken');
+  assert.equal(described({ ...x, sound: 'own' }, now('sound')), 'own recording');
+  assert.equal(described({ ...x, sound: 'own' }, now('silent')), 'silent');
+  assert.equal(howTold({ ...x, sound: 'own' }, now('silent')), 'silent'); // the button that is lit
+  assert.equal(howTold(x, now('silent')), null);
 });
