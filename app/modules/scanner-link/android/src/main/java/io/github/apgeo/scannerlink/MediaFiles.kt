@@ -26,7 +26,7 @@ object MediaFiles {
     @Volatile var endedMs = 0L // reached the longest time by itself
   }
 
-  private var voice: Voice? = null
+  @Volatile private var voice: Voice? = null
   private var player: MediaPlayer? = null
 
   fun file(context: Context, name: String): File {
@@ -86,10 +86,14 @@ object MediaFiles {
     return picture
   }
 
-  @Synchronized fun startVoice(context: Context, name: String) {
+  /** Whether somebody is talking into this phone just now: then it must not sound. */
+  val isTalking get() = voice?.let { it.endedMs == 0L } ?: false
+
+  fun startVoice(context: Context, name: String) = startVoice(context, file(context, name), LONGEST_MS)
+
+  @Synchronized fun startVoice(context: Context, file: File, longestMs: Int) {
     stopVoice()
     silence()
-    val file = file(context, name)
     val part = File("$file.part")
     @Suppress("DEPRECATION")
     val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
@@ -100,7 +104,7 @@ object MediaFiles {
       recorder.setAudioChannels(1)
       recorder.setAudioSamplingRate(44100)
       recorder.setAudioEncodingBitRate(64_000)
-      recorder.setMaxDuration(LONGEST_MS)
+      recorder.setMaxDuration(longestMs)
       recorder.setOutputFile(part.path)
       recorder.prepare()
       recorder.start()

@@ -7,6 +7,7 @@ The code in this repository is under the MIT licence (see `LICENSE`), except whe
 | Part | From | Licence |
 |---|---|---|
 | `simulator/livox_sim.py` | [dlubom/mandeye_controller](https://github.com/dlubom/mandeye_controller), changed | MIT, Copyright (c) 2023 JanuszBedkowski and contributors |
+| Spoken sentences, `say/*.ogg` in `app/modules/scanner-link/android/src/main/assets/sounds` | Made with [Piper](https://github.com/rhasspy/piper) and its voice [en_US-ljspeech-high](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high), trained by Bryce Beattie from nothing but the [LJ Speech](https://keithito.com/LJ-Speech-Dataset/) recordings (read by Linda Johnson for LibriVox) | Voice and recordings: public domain. Piper: MIT, Copyright (c) 2022 Michael Hansen. Neither the program nor the voice file is contained here |
 | Skeleton of `app/` | Expo project template | MIT, Copyright (c) 2015-present 650 Industries, Inc. (aka Expo) |
 
 ## In the app file (APK)

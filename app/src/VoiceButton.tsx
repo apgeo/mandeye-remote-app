@@ -5,8 +5,9 @@ import { s, TONE } from './ui.tsx';
 
 const FAR = { top: 400, bottom: 400, left: 400, right: 400 }; // the finger may move while it holds the button
 
-/** Records as long as it is held. What was said is kept, also when the app leaves the screen meanwhile. */
-export function VoiceButton(p: { name: () => string; onVoice: (name: string, voice: { bytes: number; seconds: number }) => Promise<void>; onProblem: (text: string | null) => void }) {
+/** Records as long as it is held. What was said is kept, also when the app leaves the screen meanwhile. recorder: for something else than voice notes */
+export function VoiceButton(p: { name: () => string; onVoice: (name: string, voice: { bytes: number; seconds: number }) => Promise<void>; onProblem: (text: string | null) => void;
+  recorder?: { start: (name: string) => Promise<void>; stop: () => Promise<{ bytes: number; seconds: number } | null> } }) {
   const [talking, setTalking] = useState(false);
   const held = useRef(false);
   const running = useRef<{ name: string; keep: typeof p.onVoice } | null>(null);
@@ -18,7 +19,7 @@ export function VoiceButton(p: { name: () => string; onVoice: (name: string, voi
     running.current = null;
     setTalking(false);
     try {
-      const voice = await mediaFiles.stopVoice();
+      const voice = await (p.recorder?.stop ?? mediaFiles.stopVoice)();
       if (voice) await mine.keep(mine.name, voice);
       else p.onProblem('Too short. Hold the button while you talk.');
     } catch (e) {
@@ -33,11 +34,11 @@ export function VoiceButton(p: { name: () => string; onVoice: (name: string, voi
       if (!(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO))) {
         held.current = false; // Android's question takes the finger off the button
         const answer = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-        return p.onProblem(answer === 'granted' ? 'Now hold the button while you talk.' : 'Voice notes need the microphone. Allow it in the settings of Android.');
+        return p.onProblem(answer === 'granted' ? 'Now hold the button while you talk.' : 'This needs the microphone. Allow it in the settings of Android.');
       }
       if (!held.current) return p.onProblem('Too short. Hold the button while you talk.');
       const mine = { name: p.name(), keep: p.onVoice };
-      await mediaFiles.startVoice(mine.name);
+      await (p.recorder?.start ?? mediaFiles.startVoice)(mine.name);
       running.current = mine;
       setTalking(true);
       Vibration.vibrate(40); // felt also with gloves: talk now
