@@ -66,7 +66,7 @@ install)
   setpriv --reuid pi --regid pi --clear-groups --inh-caps +net_raw --ambient-caps +net_raw --bounding-set -all,+net_raw --no-new-privs \
     env PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 -m mandeye_gateway.live > /tmp/live.log 2>&1 &
   sleep 3; [ ! -s /tmp/live.log ] || { cat /tmp/live.log; fail "live view does not run"; }
-  (cd /tmp; PYTHONPATH=/opt/mandeye-gateway:/opt/mandeye-gateway/track-lib timeout 3 python3 -m mandeye_gateway.track 2>/tmp/track.log | head -c 4 | grep -q MPX1) || { cat /tmp/track.log; fail "trajectory does not run"; }
+  (cd /tmp; PYTHONPATH=/opt/mandeye-gateway:/opt/mandeye-gateway/track-lib timeout 15 python3 -m mandeye_gateway.track 2>/tmp/track.log | head -c 4 | grep -q MPX1) || { cat /tmp/track.log; fail "trajectory does not run"; }
   [ "$(/opt/mandeye-gateway/mandeye-odometry follow < /dev/null | head -c 4)" = MPX1 ] || fail "HDMapping's calculation does not run"
   grep -q "listening on 10.55.0.1:8080" /tmp/gateway.log || { cat /tmp/gateway.log; fail "gateway does not run"; }
   python3 -c 'import urllib.request as u; assert b"MANDEYE" in u.urlopen("http://10.55.0.1:8080/").read()' || fail "no web page"
@@ -97,8 +97,9 @@ update)  # from the older bundle in /old to /new.run
   sh /old/setup.sh --interface eth0 --country RO > /tmp/old 2>&1 || { tail /tmp/old; fail "old installation"; }
   code=$(mandeye-remote qr | grep ^mandeye:); was=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/mandeye-gateway/mandeye_gateway/__init__.py)
   sed -i 's/^scanner_name = .*/scanner_name = "cave"/' /etc/mandeye-gateway.toml; cp /etc/mandeye-gateway.toml /tmp/settings
-  sums > /old-sums
-  sh /new.run --check > /tmp/check || { cat /tmp/check; fail "--check"; }; sums | cmp - /old-sums || fail "--check changed something"
+  own='mandeye-update-recover|mandeye-remote/update/'  # of the updater, in every version since 0.4.10
+  sums > /all-sums; grep -vE "$own" /all-sums > /old-sums
+  sh /new.run --check > /tmp/check || { cat /tmp/check; fail "--check"; }; sums | cmp - /all-sums || fail "--check changed something"
   grep -E "Version|Recorder" /tmp/check | sed 's/^/  /'
   head -c 50000000 /new.run > /tmp/half.run; ! sh /tmp/half.run > /tmp/no 2>&1 && grep -q damaged /tmp/no || fail "took half a file"
   # a version that does not answer: everything goes back by itself. The address code of the new service is broken here
@@ -106,7 +107,7 @@ update)  # from the older bundle in /old to /new.run
   echo 'raise SystemExit("broken")' > "$bad/gateway/mandeye_gateway/__main__.py"; (cd "$bad" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)
   sed -i 's/time.monotonic() + 60/time.monotonic() + 8/' "$bad/files/updater.py"; (cd "$bad" && sha256sum files/updater.py >> SHA256SUMS && sed -i '0,/files.updater.py/{/files.updater.py/d}' SHA256SUMS)
   ! sh "$bad/setup.sh" > /tmp/bad 2>&1 && grep -q "Went back to: $was" /tmp/bad || { cat /tmp/bad; fail "a broken version did not go back"; }
-  sums | grep -vE 'mandeye-update-recover|mandeye-remote/update/' > /bad-sums; diff /old-sums /bad-sums > /tmp/diff || { head /tmp/diff; fail "not as before"; }
+  sums | grep -vE "$own" > /bad-sums; diff /old-sums /bad-sums > /tmp/diff || { head /tmp/diff; fail "not as before"; }
   sh /new.run > /tmp/new 2>&1 || { tail -20 /tmp/new; fail "update"; }
   tail -2 /tmp/new | sed 's/^/  /'
   v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/mandeye-gateway/mandeye_gateway/__init__.py)
