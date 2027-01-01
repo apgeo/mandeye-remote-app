@@ -10,10 +10,12 @@ import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.request
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
@@ -724,6 +726,68 @@ def recording_check(b, s):
     return f"{len(lines) - 1} lines of telemetry, silent for up to {silent} s"
 
 
+def map_method(b, s):
+    """The method on the scanner: explained, chosen, asked about during a recording; the map begins again by itself."""
+    kept = lambda: s.call("GET", "/v1/map-method")["method"]  # noqa: E731
+    b.open()
+    b.see("Safe to switch off", name="safe")
+    b.tap("tab-Settings")
+    b.see("Method on the scanner", 10)
+    assert kept() == "hdmapping"
+    b.tap("map-about")
+    b.see("What this is about", 3, "map-about-text")
+    assert "this phone" not in b.id("map-about-text").inner_text(), "speaks of what a browser cannot do"
+    b.id("map-about").scroll_into_view_if_needed()
+    b.shot("map-about")
+    b.tap("map-about")
+    assert not b.id("map-about-text").count()
+
+    stream = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s.live}/v1/map?large=1", headers={"X-Mandeye-Token": TOKEN}), timeout=20)
+
+    def until(kind, limit=15):
+        """The next message of this kind that says something: a map with a number, a place that is followed"""
+        end = time.time() + limit
+        while time.time() < end:
+            name, size = struct.unpack("<4sI", stream.read(8))
+            body = stream.read(size)
+            if name == kind and (kind != b"MPP1" or body[8] in (1, 2)):
+                return body
+        raise AssertionError(f"no {kind} in {limit} s")
+
+    first = until(b"MPX2")[:4]
+    until(b"MPP1")
+    b.tap("map-method-rko")
+    assert until(b"MPX2")[:4] != first and kept() == "rko"
+    until(b"MPP1")
+    assert "mandeye_gateway.track" in subprocess.run(["docker", "exec", s.name, "ps", "-eo", "args"], capture_output=True, text=True).stdout
+
+    s.command("start")
+    b.tap("tab-Scanner")
+    b.see("Recording", 10, "state")
+    b.tap("tab-Settings")
+    b.tap("map-method-hdmapping")
+    b.see("It goes on unchanged", 3)
+    b.id("map-method-change").scroll_into_view_if_needed()
+    b.shot("map-method-asks")
+    b.tap("map-method-keep")
+    assert kept() == "rko"
+    b.tap("map-method-hdmapping")
+    b.tap("map-method-change")
+    until(b"MPX2")
+    until(b"MPP1")
+    assert kept() == "hdmapping"
+    assert "mandeye-odometry follow" in subprocess.run(["docker", "exec", s.name, "ps", "-eo", "args"], capture_output=True, text=True).stdout
+    b.tap("tab-Scanner")
+    b.see("Recording", 3, "state")
+    s.command("stop")
+    b.see("Ready", 20, "state")
+    b.clean()
+    b.page.route("**/v1/info", lambda route: route.fulfill(json={**s.call("GET", "/v1/info"), "can": ["statistics"]}))
+    b.page.reload()
+    b.tap("tab-Settings")
+    b.see("It always uses RKO-LIO", 10, "map-method-hint")
+
+
 def picture(b):
     """Share of the view that is drawn on, and the number of white pixels (the way)"""
     image = Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB")
@@ -1135,7 +1199,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check, map_method)}
 
 
 def one(name, ctl):

@@ -20,8 +20,8 @@ export function explanation(phone: boolean): Section[] {
       'Phone: the scanner sends thinned points, and this phone calculates. Only so can it warn you, for example of a poor view or a tilted map, and straighten the map when you come back to a place. It takes more battery and a better WiFi link. After a gap in the WiFi the phone fetches what it missed, up to 2 minutes.',
       'Both: each calculates by itself, and the app tells you when they disagree. It takes the most power. Useful to find out how far the map can be trusted.'] }] : []),
     { title: 'Method on the scanner', text: [
-      `HDMapping: the usual choice. ${phone ? 'It is what the phone calculates with, too, and' : 'It'} belongs to the program that makes the exact map later. On five test recordings it was typically 2 to 3 cm off after 10 m of way. It uses more points, and more of the scanner's processor in very large rooms.`,
-      'RKO-LIO: another method, with fewer points. On the same recordings it was typically 4 to 7 cm off after 10 m. Try it in a place where HDMapping loses the way.',
+      `HDMapping: the usual choice. ${phone ? 'It is what the phone calculates with, too, and' : 'It'} belongs to the program that makes the exact map later. On five test recordings the live way was typically 2 to 3 cm off the exact one after 10 m. It uses more points, and more of the scanner's processor in very large rooms.`,
+      'RKO-LIO: another method, with fewer points. On the same recordings it was typically 4 to 7 cm off. Try it in a place where HDMapping loses the way.',
       'This is a setting of the scanner. It holds for every phone, and stays when the scanner is switched off. Changing it begins a new map.',
       ...(phone ? ['With "Both", choose RKO-LIO here. Otherwise phone and scanner calculate in the same way, and may agree even where both are wrong.'] : [])] },
     ...(phone ? [{ title: 'Quality', text: [
