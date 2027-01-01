@@ -243,6 +243,11 @@ rm -rf /opt/mandeye-gateway; mkdir -p /opt/mandeye-gateway
 # --- gateway ----------------------------------------------------------------------------------------------------------
 cp -r "$here/gateway/." /opt/mandeye-gateway/
 if [ -d "$here/track/$python" ]; then cp -r "$here/track/$python" /opt/mandeye-gateway/track-lib; fi
+odometry=/opt/mandeye-gateway/mandeye-odometry
+if [ -f $odometry ] && ! $odometry settings > /dev/null 2>&1; then
+  say "Note:        HDMapping's calculation does not run on this system, so the map is calculated with RKO-LIO."
+  rm -f $odometry
+fi
 [ -f "$state/token" ] || (umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$state/token")
 [ -f "$state/password" ] || (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-16 > "$state/password")
 address=10.55.0.1

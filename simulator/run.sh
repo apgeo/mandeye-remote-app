@@ -8,6 +8,7 @@
 #   DATA=dir         recording folder                   DISK_MB=n   memory disk of n MB instead, for full-disk trials
 #   REPLAY=file      play a file from make_replay.py instead of random points
 #   LIVE_PORT=8081   with GATEWAY_PORT: also run the live view process, on 127.0.0.1:LIVE_PORT
+#                    Its map is calculated with HDMapping if gateway/lib/mandeye-odometry is there (odometry/build-tool.sh amd64 gateway/lib), else with RKO-LIO
 #   COPY_MB_PER_S=1.0   slow copying, to try what happens in between
 #   NAME, TOKEN, TSAN=1 (for a tsan build)
 set -e

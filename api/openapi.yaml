@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.7.0
+  version: 1.8.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -132,6 +132,39 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Error' }  # not_allowed: forbidden in the settings of the scanner itself
         '503': { $ref: '#/components/responses/Error' }  # not_saved: it counts only until the next start
+  /v1/map-method:
+    get:
+      operationId: getMapMethod
+      summary: How the scanner calculates the way and the map that it sends to the phones (since 1.8.0)
+      description: It only concerns what is shown live, never what is recorded. Offered with `map-method` in `can`.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MapMethod' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: putMapMethod
+      summary: For every phone. If a map is being calculated, a new one begins within a few seconds
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { type: string, enum: [hdmapping, rko] }
+      responses:
+        '200':
+          description: As it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MapMethod' }
+        '400': { $ref: '#/components/responses/Error' }  # bad_method: also when it is not in `methods`
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Error' }  # not_saved: nothing has changed
   /v1/telemetry:
     get:
       operationId: getTelemetry
@@ -615,7 +648,7 @@ components:
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry] }
+          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry, map-method] }
         lidar_rest_after_s: { type: [number, 'null'], description: 'So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that' }
     Switches:
       type: object
@@ -624,6 +657,13 @@ components:
       properties:
         statistics: { type: string, enum: ['on', 'off', never] }
         logs: { type: string, enum: ['on', 'off', never] }
+    MapMethod:
+      type: object
+      description: 'hdmapping (default): lidar odometry of HDMapping, the same that the phone can calculate; rko: RKO-LIO'
+      required: [method, methods]
+      properties:
+        method: { type: string, enum: [hdmapping, rko] }
+        methods: { type: array, items: { type: string, enum: [hdmapping, rko] }, description: What this scanner can use }
     Telemetry:
       type: object
       required: [mode, writing, stopped, files, bytes, most_bytes]

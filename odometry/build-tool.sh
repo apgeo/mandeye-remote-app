@@ -1,0 +1,19 @@
+#!/bin/sh
+# Builds mandeye-odometry for 64 bit Debian and Raspberry Pi OS (Bookworm or newer) in the image mandeye-builder-arm64, and puts the licences beside it.
+# usage: build-tool.sh arm64|amd64 OUT_DIR
+set -eu
+arch=$1; mkdir -p "$2"; out=$(cd "$2" && pwd); top=$(cd "$(dirname "$0")/.." && pwd)
+sh "$top/odometry/fetch.sh"
+[ "$arch" = arm64 ] && tools="-DCMAKE_TOOLCHAIN_FILE=/src/simulator/arm64.cmake" || tools=
+docker run --rm --cpus "${CPUS:-8}" -v "$top:/src:ro" -v "$out:/out" -e OWNER="$(id -u):$(id -g)" mandeye-builder-arm64 sh -c "
+  set -e
+  mkdir /b && cp -r /src/odometry /b/odometry # fetch.sh wants to write beside the sources
+  cmake -S /b/odometry -B /b/build -G Ninja $tools -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc' > /dev/null
+  ninja -C /b/build -j ${CPUS:-8} mandeye-odometry > /b/log || { tail -n 40 /b/log; exit 1; }
+  if [ $arch = arm64 ]; then aarch64-linux-gnu-strip /b/build/mandeye-odometry; else strip /b/build/mandeye-odometry; fi
+  cp /b/build/mandeye-odometry /out/ && chown -R \$OWNER /out"
+mkdir -p "$out/odometry-licences"
+cp "$top/odometry/THIRD_PARTY.md" "$out/odometry-licences/"
+for p in "$top"/odometry/third_party/*/; do
+  for f in "$p"LICENSE* "$p"COPYING* "$p"LICENSES/*; do [ ! -f "$f" ] || cp "$f" "$out/odometry-licences/$(basename "$p")-$(basename "$f")"; done
+done

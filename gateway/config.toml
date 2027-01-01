@@ -17,7 +17,7 @@ throttled_file = ""                         # default: ask vcgencmd
 temperature_file = "/sys/class/thermal/thermal_zone0/temp"
 lidar_link_file = "/sys/class/net/eth0/carrier"  # the network port of the lidar
 power_off_file = "/run/mandeye-gateway/power-off"  # asks the service mandeye-poweroff to switch the scanner off; "": not from the app
-switches = "/var/lib/mandeye-gateway"       # here it remembers that somebody switched statistics or logs off in the app; "": until it starts again
+switches = "/var/lib/mandeye-gateway"       # here it remembers what was chosen in the app for every phone: statistics, logs, how the map is calculated; "": until it starts again
 
 [limits]                                    # first guesses, to be adjusted with the real scanner
 no_new_file_s = 15.0                        # the controller saves a file every 5 s
@@ -51,7 +51,7 @@ media_reserve_mb = 500.0                    # stays free for recordings
 
 [chunks]                                    # points and motion data for a phone that calculates the way itself
 keep_s = 120.0                              # how long a WiFi gap may last without losing data
-keep_mb = 64.0                              # at most; the live view may use 400 MB together with the calculation on the scanner
+keep_mb = 64.0                              # at most; the live view may use 800 MB together with the calculation on the scanner
 linger_s = 300.0                            # how long to go on collecting when no phone listens
 
 [copies]                                    # copying recordings to a phone; they always stay on the stick

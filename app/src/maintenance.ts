@@ -1,5 +1,6 @@
 // Statistics and logs of the scanner: what is asked, and how it is said. No React here, so it can be checked directly.
 import { alertTitle, duration, type Info, minutes, type Schemas, size, type Status, type Survey } from './view.ts';
+import type { MapMethod, Method } from './mapMethod.ts';
 import type { RecordingCheck, Telemetry, TelemetryMode } from './recordingCheck.ts';
 
 export type Statistics = Schemas['Statistics'];
@@ -25,6 +26,9 @@ export interface Maintenance {
   telemetry(): Promise<Telemetry>;
   /** For every phone */
   setTelemetry(mode: TelemetryMode): Promise<Telemetry>;
+  mapMethod(): Promise<MapMethod>;
+  /** For every phone. The map begins again within a few seconds */
+  setMapMethod(method: Method): Promise<MapMethod>;
   /** The newest status file that the recorder wrote beside a recording, without places. null: there is none */
   newestStatusFile(): Promise<{ path: string; content: unknown } | null>;
 }
@@ -41,6 +45,8 @@ export const maintenance = (ask: Ask): Maintenance => ({
   check: (survey, again) => ask('GET', `/v1/surveys/${encodeURIComponent(survey)}/check${again ? '?again=true' : ''}`),
   telemetry: () => ask('GET', '/v1/telemetry'),
   setTelemetry: (mode) => ask('PUT', '/v1/telemetry', { mode }),
+  mapMethod: () => ask('GET', '/v1/map-method'),
+  setMapMethod: (method) => ask('PUT', '/v1/map-method', { method }),
   async newestStatusFile() {
     const { surveys } = await ask<{ surveys: Survey[] }>('GET', '/v1/surveys');
     const newest = surveys.find((x) => !x.active);

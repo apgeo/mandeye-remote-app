@@ -165,7 +165,7 @@ class Chunks:
         self.size = 0
         self.fresh = asyncio.Event()
         self.chunker = self.ending = None
-        self.readers = 0
+        self.wishes = []  # cell and samples of every reader
 
     def keep(self, number, message):
         now = time.monotonic()
@@ -186,12 +186,18 @@ class Chunks:
         if self.chunker is None:
             self.chunker = Chunker(self.keep)
             self.live.tap(self.packet)
-        self.chunker.cell, self.chunker.samples = cell, samples  # from the next chunk on
-        self.readers += 1
+        self.wishes.append((cell, samples))
+        self.settle()
 
-    def leave(self):
-        self.readers -= 1
-        if not self.readers and self.chunker:
+    def settle(self):
+        """All get the same, from the next chunk on: the most points that anybody wants, for that one may be a phone and another the scanner itself"""
+        self.chunker.cell, self.chunker.samples = min(cell for cell, _ in self.wishes), self.wishes[-1][1]
+
+    def leave(self, cell, samples):
+        self.wishes.remove((cell, samples))
+        if self.wishes and self.chunker:
+            self.settle()
+        elif self.chunker:
             self.ending = asyncio.get_running_loop().call_later(self.limits.linger_s, self.end)
 
     def end(self):

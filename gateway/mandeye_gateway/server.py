@@ -299,6 +299,20 @@ def build(service, token, page=WEB):
                     return error(409, *refused)
         return web.json_response(service.switches.all())
 
+    async def map_method(request):
+        """How the scanner calculates the way and the map, for every phone"""
+        if request.method == "PUT":
+            method = (await _body(request)).get("method")
+            if method not in service.methods.there():
+                return error(400, "bad_method", "method must be " + " or ".join(service.methods.there()) + ".")
+            try:
+                if not service.methods.can_choose():
+                    raise OSError
+                service.methods.set(method)
+            except OSError:
+                return error(503, "not_saved", "The scanner could not store it, so nothing has changed.")
+        return web.json_response(service.methods.state())
+
     async def telemetry(request):
         if request.method == "PUT":
             mode = (await _body(request)).get("mode")
@@ -382,6 +396,8 @@ def build(service, token, page=WEB):
     app.router.add_put("/v1/switches", switches)
     app.router.add_get("/v1/telemetry", telemetry)
     app.router.add_put("/v1/telemetry", telemetry)
+    app.router.add_get("/v1/map-method", map_method)
+    app.router.add_put("/v1/map-method", map_method)
     app.router.add_get("/v1/statistics", statistics)
     app.router.add_get("/v1/logs", log(log_part))
     app.router.add_get("/v1/logs/starts", log(log_starts))

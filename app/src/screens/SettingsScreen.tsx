@@ -59,7 +59,7 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
 
       <WorkflowSettings value={p.workflow} onChange={p.onWorkflow} />
 
-      <OdometrySettings />
+      <OdometrySettings scanner={{ link: p.mode.kind === 'none' ? null : p.link, online: p.online, info: p.info, recording: !!p.status?.recording }} />
 
       <MapSettings />
 

@@ -79,6 +79,7 @@ class Telemetry:
 @dataclass
 class Map:
     points_most: int = 4_000_000
+    program: str = "/opt/mandeye-gateway/mandeye-odometry"  # HDMapping's calculation
 
 
 @dataclass

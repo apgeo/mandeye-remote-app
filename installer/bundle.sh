@@ -16,6 +16,7 @@ cp "$here/../gateway/config.toml" "$out/gateway.toml"
 [ -f "$here/../gateway/web/index.html" ] || "$here/../app/build-web.sh"  # the web version of the app
 cp -r "$here/../gateway/web" "$out/gateway/web"
 mkdir -p "$out/gateway/mandeye_gateway"; cp "$here"/../gateway/mandeye_gateway/*.py "$out/gateway/mandeye_gateway/"
+"$here/../odometry/build-tool.sh" "$arch" "$out/gateway"  # HDMapping's calculation of the map
 machine=aarch64; [ "$arch" = arm64 ] || machine=x86_64
 for python in 311 313; do  # for the trajectory; setup.sh installs the one that fits
   "$here/../gateway/fetch-lib.sh" $python $machine

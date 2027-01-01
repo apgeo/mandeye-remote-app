@@ -133,6 +133,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/map-method": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How the scanner calculates the way and the map that it sends to the phones (since 1.8.0)
+         * @description It only concerns what is shown live, never what is recorded. Offered with `map-method` in `can`.
+         */
+        get: operations["getMapMethod"];
+        /** For every phone. If a map is being calculated, a new one begins within a few seconds */
+        put: operations["putMapMethod"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/telemetry": {
         parameters: {
             query?: never;
@@ -525,7 +546,7 @@ export interface components {
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry")[];
+            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry" | "map-method")[];
             /** @description So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that */
             lidar_rest_after_s?: number | null;
         };
@@ -535,6 +556,13 @@ export interface components {
             statistics: "on" | "off" | "never";
             /** @enum {string} */
             logs: "on" | "off" | "never";
+        };
+        /** @description hdmapping (default): lidar odometry of HDMapping, the same that the phone can calculate; rko: RKO-LIO */
+        MapMethod: {
+            /** @enum {string} */
+            method: "hdmapping" | "rko";
+            /** @description What this scanner can use */
+            methods: ("hdmapping" | "rko")[];
         };
         Telemetry: {
             /**
@@ -1075,6 +1103,57 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getMapMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapMethod"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putMapMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    method: "hdmapping" | "rko";
+                };
+            };
+        };
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapMethod"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
             503: components["responses"]["Error"];
         };
     };

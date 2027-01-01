@@ -1,6 +1,7 @@
 // Invented statistics and logs, for the scanner that exists only in the app.
 import { Refused } from './calls.ts';
 import type { LidarEvent, Maintenance, Statistics, Switches } from './maintenance.ts';
+import type { MapMethod } from './mapMethod.ts';
 import type { RecordingCheck, Telemetry } from './recordingCheck.ts';
 import type { Status } from './view.ts';
 
@@ -12,6 +13,7 @@ export function demoMaintenance(status: () => Status): Maintenance {
   const event = (s: number, kind: LidarEvent['kind'], level: LidarEvent['level'], text: string, times = 1): LidarEvent => ({ at: at(s), until: times > 1 ? at(s + times) : null, times, kind, level, text });
   const check = (what: keyof Switches) => { if (allowed[what] !== 'on') throw new Error('This is switched off on the scanner.'); };
   const telemetry: Telemetry = { mode: 'off', writing: false, stopped: null, files: 2, bytes: 840_000, most_bytes: 50e6 };
+  const map: MapMethod = { method: 'hdmapping', methods: ['hdmapping', 'rko'] };
   let asked = 0;
   return {
     async check(): Promise<RecordingCheck> {
@@ -25,6 +27,10 @@ export function demoMaintenance(status: () => Status): Maintenance {
     telemetry: async () => ({ ...telemetry, writing: telemetry.mode !== 'off' && !!status().recording }),
     async setTelemetry(mode) {
       return { ...telemetry, mode: telemetry.mode = mode };
+    },
+    mapMethod: async () => ({ ...map }),
+    async setMapMethod(method) {
+      return { ...map, method: map.method = method };
     },
     switches: async () => ({ ...allowed }),
     async allow(what, on) {

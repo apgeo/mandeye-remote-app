@@ -14,6 +14,7 @@ from .sample import Sample
 from .states import STILL, STILL_TOTAL_S, is_busy
 from .surveys import Store, Tracker, inside
 from .switches import Switches
+from .methods import Methods
 from .telemetry import Telemetry
 
 log = logging.getLogger("mandeye_gateway")
@@ -52,6 +53,7 @@ class Service:
         self.switches = Switches(config.switches, {"statistics": config.statistics.allowed, "logs": config.logs.allowed})
         self.journal = Journal(config.logs, [config.token])
         self._statistics = stats.Statistics(config)
+        self.methods = Methods(config.switches, config.map.program)
         self.telemetry = Telemetry(config, signal=self._statistics.station)
         self.checking = Checking(self._may_record)
         self._off_at = None
@@ -166,7 +168,7 @@ class Service:
                                "lidar_sdk": None},
                 "features": self.controller.features, "lidar_rest_after_s": c.get("lidar_rest_after_s"),
                 "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True),
-                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True)) if yes]}
+                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True), ("map-method", self.methods.can_choose())) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()

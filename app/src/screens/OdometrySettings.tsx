@@ -4,6 +4,7 @@ import { odometry } from '../odometry'; // without extension: odometry.web.ts ta
 import { KINDS, type Kind, type Quality, set, type Where } from '../odometryTypes.ts';
 import { share } from '../share';
 import { Button, Card, color, Group, s } from '../ui.tsx';
+import { AboutMap, MapMethodChoice, type ScannerMap } from './MapMethod.tsx';
 import { SpeedTrial } from './SpeedTrial.tsx';
 
 const WHERE: [Where, string][] = [['scanner', 'Scanner'], ['phone', 'Phone'], ['both', 'Both']];
@@ -11,17 +12,17 @@ const QUALITY: [Quality, string][] = [['automatic', 'Automatic'], ['fast', 'Fast
 const WAYS = [['show', 'On the screen'], ['sound', 'Sound'], ['vibrate', 'Vibration'], ['notify', 'When locked']] as const;
 
 /** Where and how the way and the map are calculated, and which problems are told. */
-export function OdometrySettings() {
+export function OdometrySettings({ scanner }: { scanner: ScannerMap }) {
   const [o] = useState(odometry);
   const [now, setNow] = useState(() => o?.settings());
   const [kind, setKind] = useState<Kind | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [said, setSaid] = useState('');
-  if (!o || !now) return null;
-  if (!o.state().available) return (
+  if (!o || !now || !o.state().available) return (
     <>
-      <Text style={s.heading}>Way and map</Text>
-      <Text testID="no-odometry" style={s.text}>This phone cannot calculate the way itself. The scanner does it.</Text>
+      <AboutMap phone={false} />
+      {o && <Text testID="no-odometry" style={s.text}>This phone cannot calculate the way itself. The scanner does it.</Text>}
+      <MapMethodChoice {...scanner} both={false} />
     </>
   );
   const use = (changes: string) => {
@@ -39,14 +40,15 @@ export function OdometrySettings() {
   const { all } = now;
   return (
     <>
-      <Text style={s.heading}>Way and map</Text>
+      <AboutMap phone />
       <Group>
         <Text style={s.label}>Calculated by</Text>
-        <Text style={s.dim}>"Both" compares two methods and tells when they disagree. Changing this or the quality begins a new map.</Text>
+        <Text style={s.dim}>"Both" compares the two and tells when they disagree. Changing this or the quality begins a new map.</Text>
         <View style={s.buttons}>
           {WHERE.map(([w, name]) => <Button key={w} testID={`where-${w}`} label={name} tone={all.where === w ? 'active' : 'quiet'} onPress={() => put(['where'], w)} />)}
         </View>
       </Group>
+      {all.where !== 'phone' && <MapMethodChoice {...scanner} both={all.where === 'both'} />}
       {all.where === 'scanner' ? <Text style={s.dim}>The messages about the way need the calculation on the phone.</Text> : (
         <>
           <Group>

@@ -1,7 +1,7 @@
 # Programs of others in the live odometry
 
 `fetch.sh` fetches them, unchanged and each at a fixed commit, into `third_party/`. They are compiled into the app's
-`libmandeyeodometry.so`. The licence texts are in the fetched folders. An app that is given to others has to show them.
+`libmandeyeodometry.so` and the scanner's `mandeye-odometry`. The licence texts are in the fetched folders. An app that is given to others has to show them.
 
 | Project | Used for | Licence |
 |---|---|---|

@@ -24,6 +24,7 @@ The calculation of the way and the map on the phone (`libmandeyeodometry.so`) co
 | Livox SDK2, with changes by mandeye_controller | MIT, and others for its parts: see its `LICENSE.txt` |
 | LASzip | Apache-2.0 |
 | [RKO-LIO](https://github.com/PRBonn/rko_lio) | MIT |
+| `mandeye-odometry`: the same calculation as on the phone, with HDMapping and others | See [odometry/THIRD_PARTY.md](odometry/THIRD_PARTY.md). The texts are in the folder `odometry-licences` |
 | NumPy | BSD-3-Clause, and others for its parts |
 | Debian packages, unchanged (hostapd, dnsmasq, nftables, iw, qrencode, Python, aiohttp, ZeroMQ and what they need) | Various, some of them GPL. Texts: `usr/share/doc/<package>/copyright` in each package. Source code: [snapshot.debian.org](https://snapshot.debian.org) |
 
