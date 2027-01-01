@@ -18,7 +18,7 @@ const char* const DEFAULTS = R"({
                   "wide_from": 7800, "wide_points": 10000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
     "balanced": { "thin_m": 0.10, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4,
                   "wide_from": 7800, "wide_points": 6000, "wide_near_m": 0.6, "wide_far_m": 1.0 },
-    "fast":     { "thin_m": 0.20, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 15, "good_enough": 1e-4,
+    "fast":     { "thin_m": 0.20, "grid_near_m": 0.2, "grid_far_m": 0.5, "repetitions": 6, "good_enough": 1e-3,
                   "wide_from": 5000, "wide_points": 3000, "wide_near_m": 1.0, "wide_far_m": 2.0 }
   },
   "automatic": {
