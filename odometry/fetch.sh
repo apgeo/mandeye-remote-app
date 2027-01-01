@@ -36,10 +36,11 @@ one() { # folder, address, commit, paths...
   echo "$want" > "$to/$name.done"
 }
 
-# HDMapping 0.110, upstream main. The other commits are the ones it names as its submodules.
-one hdmapping https://github.com/MapsHD/HDMapping.git 6d89f4dca5df6980bc8df14930ee793241c1a031 \
+# HDMapping after 0.110, upstream main of 2027-01-01. The other commits are the ones it names as its submodules.
+one hdmapping https://github.com/MapsHD/HDMapping.git 01199539a16e36de85beef1b14f0537e320458a5 \
   /LICENSE /apps/lidar_odometry_step_1/*.h /apps/lidar_odometry_step_1/*.hpp /apps/lidar_odometry_step_1/lidar_odometry_utils.cpp \
   /apps/lidar_odometry_step_1/lidar_odometry_utils_optimizers.cpp /apps/lidar_odometry_step_1/pose_chain_solver.cpp /apps/lidar_odometry_step_1/points_global_spill.cpp \
+  /apps/lidar_odometry_step_1/sum_lidar_hessian.cpp /core/src/lidar_hessian.cpp \
   /core/include/ /core/src/hash_utils.cpp /core/src/imu_preintegration.cpp /shared/include/ /3rdparty/csv.hpp
 one eigen https://github.com/sailfishos-mirror/eigen.git 8401a241cbadab4e6f73773604a6df984695c28c /Eigen/ /unsupported/Eigen/ '/COPYING.*' /LICENSE
 one oneTBB https://github.com/oneapi-src/oneTBB.git 3df32aa46d277f1e97d729abe5c3489bc1576d6f \

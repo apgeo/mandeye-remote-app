@@ -317,3 +317,23 @@ The cave is a narrow passage with 100,000 points per second, of which thinning t
 case, for 20 seconds. Its time is taken off the 30 minutes. Below 1 times real time there means that the phone falls behind in large chambers and catches up afterwards.
 
 "Balanced" should be at least twice as fast as real time for 30 minutes without the phone getting hot. Then "Phone" is a sensible setting.
+
+### The same on the scanner
+
+`odometry/scanner-speed/build.sh` makes `dist/scanner-speed-arm64.tar.gz`, a folder to copy to the scanner: the same trial as a program without installation, to see whether a
+Raspberry Pi could calculate the way with step 1 itself. It writes speed, error, temperature and clock speed, and ends itself when a recording begins or at 80 degrees. Its `README.txt` says how.
+
+### Newer HDMapping
+
+Since 26 December 2026 HDMapping calculates the same way in less time. It skips map lookups that cannot change, computes only what the solver uses, keeps sums that stay the same, and
+since 1 January 2027 keeps two tables of 8 MB instead of making them anew for every chunk. Invented cave, three runs each, times real time by processor time of one core of the PC:
+
+| | `6d89f4dc`, 26 Dec | `c0139a53`, 31 Dec | | `c0139a53`, 31 Dec | `01199539`, 1 Jan | way off, all |
+|---|---|---|---|---|---|---|
+| `precise` | 2.1 | 2.8 | | 6.0 | 7.0 | 2.1 cm |
+| `balanced` | 3.0 | 4.1 | | 7.8 | 9.8 | 2.9 cm |
+| `fast` | 5.3 | 6.1 | | 11.2 | 16.1 | 3.4 cm |
+| large chamber | 0.9 | 1.3 | | 2.7 | 2.7 | 1.6 to 1.8 cm |
+
+The left pair was measured while the PC was very busy, the right pair later with less load, both versions at the same time. So compare within a pair only.
+All other speeds on this page were measured with the oldest of the three.
