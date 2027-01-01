@@ -325,13 +325,15 @@ Raspberry Pi could calculate the way with step 1 itself. It writes speed, error,
 
 ### Newer HDMapping
 
-HDMapping's commit of 31 December 2026 calculates the same way in less time. Processor time of one core of a busy PC, invented cave, three runs each, times real time:
+Since 26 December 2026 HDMapping calculates the same way in less time. It skips map lookups that cannot change, computes only what the solver uses, keeps sums that stay the same, and
+since 1 January 2027 keeps two tables of 8 MB instead of making them anew for every chunk. Invented cave, three runs each, times real time by processor time of one core of the PC:
 
-| | commit `6d89f4dc` | commit `c0139a53` | way off, both |
-|---|---|---|---|
-| `precise` | 2.1 | 2.8 | 2.1 cm |
-| `balanced` | 3.0 | 4.1 | 2.9 cm |
-| `fast` | 5.3 | 6.1 | 3.4 cm |
-| large chamber | 0.9 | 1.3 | 1.6 to 1.8 cm |
+| | `6d89f4dc`, 26 Dec | `c0139a53`, 31 Dec | | `c0139a53`, 31 Dec | `01199539`, 1 Jan | way off, all |
+|---|---|---|---|---|---|---|
+| `precise` | 2.1 | 2.8 | | 6.0 | 7.0 | 2.1 cm |
+| `balanced` | 3.0 | 4.1 | | 7.8 | 9.8 | 2.9 cm |
+| `fast` | 5.3 | 6.1 | | 11.2 | 16.1 | 3.4 cm |
+| large chamber | 0.9 | 1.3 | | 2.7 | 2.7 | 1.6 to 1.8 cm |
 
-All other speeds on this page were measured with the older one.
+The left pair was measured while the PC was very busy, the right pair later with less load, both versions at the same time. So compare within a pair only.
+All other speeds on this page were measured with the oldest of the three.

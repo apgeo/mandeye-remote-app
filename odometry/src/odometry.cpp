@@ -36,8 +36,9 @@ using Eigen::Vector3d;
 
 constexpr double DEGREES = 180.0 / M_PI;
 
-//! HDMapping asks for two tables of 8 MB for every chunk. By default they go back to the system each time and come back
-//! page by page, which takes a third of the whole calculation (measured on the PC: 33 instead of 22 ms).
+//! Large blocks go back to the system each time by default and come back page by page. That took a third of the whole
+//! calculation (PC: 33 instead of 22 ms) while HDMapping asked for two tables of 8 MB for every chunk. Since January 2027
+//! it keeps them.
 void keep_memory()
 {
 #ifdef __ANDROID__
@@ -598,8 +599,11 @@ struct Odometry::Inside
 
         int repetition = 0;
         double change = 0, damping = 1;
+        // It writes how well the walls hold this chunk into the list at the place of the chunk's number, and uses the number for nothing else.
+        // Number 0 and a list of one keep the memory the same in a long recording.
+        p.lidar_hessians.resize(1);
         process_worker_step_lidar_odometry_core(
-            now, before, before2, p, pause, count, false, lookups, false, none_count, none, none, 3, progress, none, points, repetition, change, damping,
+            now, before, before2, p, pause, 0, false, lookups, false, none_count, none, none, 3, progress, none, points, repetition, change, damping,
             sums);
         out.repetitions = repetition + 1;
         out.settled = change < preset.good_enough;
