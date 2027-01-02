@@ -3,11 +3,11 @@ import { type Drawn, drawnText } from '../live/measuring.ts';
 import { Button, color, s } from '../ui.tsx';
 
 /** Over the lower edge of the map, so that the picture keeps its size: what is left out of it, and the way back when the scanner is not in the middle. */
-export function ViewNotes({ drawn, onFollow }: { drawn: Drawn | null; onFollow: () => void }) {
-  const text = drawn && drawnText(drawn);
+export function ViewNotes({ drawn, words, onFollow }: { drawn: Drawn | null; words: boolean; onFollow: () => void }) {
+  const text = words && drawn && drawnText(drawn);
   return (
     <View style={n.over} pointerEvents="box-none">
-      {drawn?.away && <View style={n.button}><Button testID="follow" label="To the scanner" onPress={onFollow} /></View>}
+      {drawn?.away && <View style={n.button}><Button testID="follow" icon="follow" label="To the scanner" onPress={onFollow} /></View>}
       {!!text && <Text testID="drawn" style={[s.dim, n.text]}>{text}</Text>}
     </View>
   );

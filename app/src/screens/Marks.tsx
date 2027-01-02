@@ -56,7 +56,7 @@ export function Marks(p: { book: Book; page: string; kinds: string[]; at: () => 
           <TextInput testID="mark-text" style={s.input} value={text} maxLength={500} placeholder="What is here? (optional)" placeholderTextColor={color.dim}
             onChangeText={setText} onSubmitEditing={keep} />
           <Attachments key={last.id} book={p.book} page={p.page} mark={last.id} media={sent} add />
-          <Button testID="mark-undo" tone={sure ? 'bad' : 'quiet'} label={sure ? 'Really remove it, with its pictures and voice notes?' : 'Remove this mark'} onPress={remove} />
+          <Button icon={sure ? undefined : 'remove'} testID="mark-undo" tone={sure ? 'bad' : 'quiet'} label={sure ? 'Really remove it, with its pictures and voice notes?' : 'Remove this mark'} onPress={remove} />
         </>
       )}
       <Text style={s.dim}>{p.count} {p.count === 1 ? 'mark' : 'marks'} so far{p.unsent ? `. ${p.unsent} on the phone, not yet on the scanner` : ''}</Text>

@@ -788,6 +788,193 @@ def map_method(b, s):
     b.see("It always uses RKO-LIO", 10, "map-method-hint")
 
 
+def files(b, s):
+    """Folders, texts and a picture of the stick; nothing opens during a recording."""
+    put = "mkdir -p '/data/notes/Höhle 1/media' /data/many && printf 'Höhle 1\\n' > '/data/notes/Höhle 1.txt' && cd /data/many && touch $(seq -f 'x%04.0f.csv' 1 450)"
+    subprocess.run(["docker", "exec", "-u", "0", s.name, "sh", "-c", put], check=True)
+    made = io.BytesIO()
+    Image.new("RGB", (300, 400), (200, 30, 30)).save(made, "JPEG")
+    subprocess.run(["docker", "exec", "-i", "-u", "0", s.name, "sh", "-c", "cat > '/data/notes/Höhle 1/media/a.jpg'"], input=made.getvalue(), check=True)
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("tab-Surveys")
+    b.tap("files")
+    b.see("USB stick", 5, "files-path")
+    b.tap("file-notes")
+    b.see("USB stick / notes", 5, "files-path")
+    b.shot("files")
+    b.tap("file-Höhle 1.txt")
+    b.see("Höhle 1", 5, "file-text")
+    b.shot("file-text")
+    b.tap("back")
+    b.tap("file-Höhle 1")
+    b.tap("file-media")
+    b.tap("file-a.jpg")
+    b.id("file-picture").wait_for(timeout=5000)
+    b.page.wait_for_function("[...document.images].some((i) => i.src.startsWith('data:image/jpeg') && i.naturalWidth === 300)", timeout=5000)
+    b.shot("file-picture")
+    for _ in range(4):
+        b.tap("back")
+    b.tap("file-many")
+    b.see("200 of 450", 5, "files-more")
+    b.tap("files-more")
+    b.see("400 of 450", 5, "files-more")
+    b.tap("files-more")
+    b.id("file-x0450.csv").wait_for(timeout=5000)
+    assert not b.id("files-more").count()
+    b.tap("back")
+    folder = b.page.locator("[data-testid^='file-continousScanning_']").first
+    folder.click()
+    laz = b.page.locator("[data-testid$='.laz']").first
+    laz.wait_for(timeout=5000)
+    laz.click(force=True)  # a recording is only listed
+    time.sleep(0.5)
+    assert not b.id("file-about").count()
+    s.command("start")
+    s.state("recording", 20)
+    b.page.locator("[data-testid$='.csv'], [data-testid$='.json']").first.click()
+    b.see("only while nothing is being recorded", 5, "files-message")
+    s.command("stop")
+    s.state("idle", 20)
+    b.tap("back")
+    b.tap("back")
+    b.id("files").wait_for(timeout=5000)
+    b.clean(r"409")
+
+
+def map_frames(b, s):
+    """The map without buttons and on the full screen. What is serious is still seen."""
+    b.page.set_viewport_size({"width": 360, "height": 740})
+    b.open()
+    b.see("Ready", 15, "state")
+    b.tap("start")
+    b.see("Recording", 15, "state")
+    b.tap("tab-View")
+    b.tap("source")
+    b.see("Following", 30, "live")
+    high = lambda: b.page.locator("canvas").bounding_box()["height"]  # noqa: E731
+    node = b.page.locator("canvas").element_handle()
+    gone = lambda *names: [n for n in names if b.id(n).count()] == []  # noqa: E731
+    usual = high()
+    b.shot("frame-all")
+    b.tap("buttons-off")
+    b.id("source").wait_for(state="detached", timeout=3000)
+    bare = high()
+    assert gone("from", "new", "mark", "measure", "take-picture", "drawn") and b.id("tab-View").is_visible()
+    b.shot("frame-bare")
+    b.tap("full")
+    b.id("tab-View").wait_for(state="detached", timeout=3000)
+    time.sleep(0.5)
+    full = high()
+    assert usual < bare < full and full > 735, (usual, bare, full)
+    assert gone("live", "buttons-off", "follow") and b.page.evaluate("!!document.fullscreenElement")
+    b.shot("frame-full")
+    s.fault("silent")
+    b.see("Lidar silent", 15, "critical")
+    b.shot("frame-full-critical")
+    s.fault("silent", "off")
+    b.id("critical").wait_for(state="detached", timeout=20_000)
+    s.freeze()
+    b.see("Link lost", 15, "live")
+    s.freeze(False)
+    b.id("live").wait_for(state="detached", timeout=30_000)
+    b.tap("full")  # back to where it was
+    b.id("tab-View").wait_for(timeout=3000)
+    assert gone("source") and not b.page.evaluate("!!document.fullscreenElement")
+    b.tap("full")
+    b.id("tab-View").wait_for(state="detached", timeout=3000)
+    time.sleep(0.5)
+    b.page.evaluate("document.exitFullscreen()")  # as with Esc
+    b.id("tab-View").wait_for(timeout=3000)
+    b.id("source").wait_for(timeout=3000)
+    assert abs(high() - usual) < 40 and b.page.evaluate("(x) => x.isConnected", node), (usual, high())  # the same view all the time
+    b.tap("measure")
+    assert gone("full", "buttons-off")  # the distances need their panel
+    b.tap("measure-end")
+    b.tap("full")
+    s.fault("silent")
+    b.tap("critical")
+    b.see("Lidar silent", 15)
+    b.id("tab-View").wait_for(timeout=3000)
+    b.tap("tab-View")
+    b.id("source").wait_for(timeout=3000)
+    b.clean(*GONE)
+    return f"map {usual:.0f}, {bare:.0f} and {full:.0f} of 740 pixels high"
+
+
+def icon_buttons(b, s):
+    """Icons instead of words: smaller, told when held, and a long hold does nothing except on Stop."""
+    b.page.set_viewport_size({"width": 360, "height": 740})
+    b.open()
+    b.see("Ready", 15, "state")
+    high = lambda: b.page.locator("canvas").bounding_box()["height"]  # noqa: E731
+
+    def hold(name, seconds):
+        box = b.id(name).bounding_box()
+        b.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        b.page.mouse.down()
+        time.sleep(seconds)
+        said = b.id("tip").inner_text() if b.id("tip").count() else None
+        if said:
+            tip = b.id("tip").bounding_box()
+            assert tip["x"] >= 0 and tip["y"] >= 0 and tip["x"] + tip["width"] <= 360, tip
+            assert tip["y"] + tip["height"] <= box["y"] or tip["y"] >= box["y"] + box["height"], (tip, box)
+        b.shot(f"icon-hold-{name}")
+        b.page.mouse.up()
+        return said
+
+    def at_map():
+        b.tap("tab-View")
+        b.tap("source")
+        b.see("Following", 30, "live")
+
+    b.tap("start")
+    b.see("Recording", 15, "state")
+    at_map()
+    words = high()
+    assert not hold("from", 0.4)  # with words there is nothing to tell
+    b.tap("tab-Settings")
+    b.tap("set-icons")
+    b.see("on", 3, "set-icons")
+    b.shot("icon-settings")
+    at_map()
+    icons = high()
+    assert icons > words + 60, (words, icons)
+    names = ("source", "from", "new", "mark", "measure", "take-picture")
+    boxes = no_overlap(b, *names, "tab-View", "tab-Settings")
+    assert all(r["width"] >= 48 and r["height"] >= 48 for r in boxes.values()), boxes
+    assert len({r["y"] for n, r in boxes.items() if n in names}) == 1, boxes  # one row
+    assert b.id("from").get_attribute("aria-label") == "From above" and not b.id("from").inner_text()
+    assert hold("from", 1) == "From above" and b.id("from").get_attribute("aria-label") == "From above"  # only looked at
+    b.id("tip").wait_for(state="detached", timeout=3000)
+    b.tap("from")
+    assert b.id("from").get_attribute("aria-label") == "From behind"
+    assert hold("source", 1) == "Show now" and hold("full", 1) == "Map on the full screen" and hold("tab-Settings", 1) == "Settings"
+    assert b.id("source").count(), "a tab was opened by looking at it"
+    b.tap("measure")
+    b.shot("icon-measure")
+    b.tap("measure-end")
+    b.tap("tab-Scanner")
+    b.shot("icon-recording")
+    assert hold("stop", 1) == "Stop"  # and it stops
+    b.see("Ready", 15, "state")
+    b.shot("icon-ready")
+    b.tap("tab-Surveys")
+    b.shot("icon-surveys")
+    b.page.locator("[data-testid^='survey-']").first.click()
+    b.id("rename").wait_for(timeout=5000)
+    b.shot("icon-details")
+    b.page.reload()
+    b.see("Ready", 15, "state")
+    assert b.id("start").get_attribute("aria-label") == "Start" and not b.id("start").inner_text()  # kept
+    b.tap("tab-Settings")
+    b.tap("set-icons")
+    b.tap("tab-Scanner")
+    b.see("Start", 3, "start")
+    b.clean()
+    return f"map {words:.0f} pixels high with words, {icons:.0f} with icons"
+
+
 def picture(b):
     """Share of the view that is drawn on, and the number of white pixels (the way)"""
     image = Image.open(io.BytesIO(b.page.locator("canvas").screenshot())).convert("RGB")
@@ -1199,7 +1386,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check, map_method)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check, map_method, files, map_frames, icon_buttons)}
 
 
 def one(name, ctl):

@@ -4,6 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import type { Book } from '../book.ts';
 import { mediaFiles } from '../mediaFiles'; // without extension: a browser takes mediaFiles.web.ts
 import { PictureButton } from '../PictureButton'; // like mediaFiles
+import { Tips } from '../icons.tsx';
 import { Button, color, s } from '../ui.tsx';
 import { duration, type Media } from '../view.ts';
 import { VoiceButton } from '../VoiceButton.tsx';
@@ -61,7 +62,7 @@ export function Attachments({ book, page, mark, media, add }: { book: Book; page
     setRemoving(null);
     book.media.remove(page, mark, name);
   };
-  const removeButton = (name: string) => <Button testID="media-remove" tone={removing === name ? 'bad' : 'quiet'} label={removing === name ? 'Really remove?' : 'Remove'} onPress={() => remove(name)} />;
+  const removeButton = (name: string) => <Button icon={removing === name ? undefined : 'remove'} testID="media-remove" tone={removing === name ? 'bad' : 'quiet'} label={removing === name ? 'Really remove?' : 'Remove'} onPress={() => remove(name)} />;
 
   return (
     <View style={a.all}>
@@ -83,7 +84,7 @@ export function Attachments({ book, page, mark, media, add }: { book: Book; page
       )}
       {voices.map((i) => (
         <View key={i.name} style={s.buttons}>
-          <Button testID="media-voice" tone={playing === i.name ? 'active' : 'quiet'} label={playing === i.name ? 'Stop playing' : `Play voice note, ${duration(Math.max(1, i.seconds ?? 1))}`} onPress={() => (playing === i.name ? silence() : play(i.name))} />
+          <Button icon={playing === i.name ? 'stop' : 'play'} short={duration(Math.max(1, i.seconds ?? 1))} testID="media-voice" tone={playing === i.name ? 'active' : 'quiet'} label={playing === i.name ? 'Stop playing' : `Play voice note, ${duration(Math.max(1, i.seconds ?? 1))}`} onPress={() => (playing === i.name ? silence() : play(i.name))} />
           {removeButton(i.name)}
         </View>
       ))}
@@ -94,8 +95,9 @@ export function Attachments({ book, page, mark, media, add }: { book: Book; page
         <SafeAreaProvider>
           <SafeAreaView style={a.screen}>
             {shown && uris[shown] && <Image accessibilityLabel="Picture of the marked place" source={{ uri: uris[shown]! }} style={a.large} resizeMode="contain" />}
-            {shown && <View style={[s.buttons, a.below]}>{removeButton(shown)}<Button testID="media-close" label="Close" onPress={() => setShown(null)} /></View>}
+            {shown && <View style={[s.buttons, a.below]}>{removeButton(shown)}<Button icon="close" testID="media-close" label="Close" onPress={() => setShown(null)} /></View>}
           </SafeAreaView>
+          <Tips />
         </SafeAreaProvider>
       </Modal>
     </View>

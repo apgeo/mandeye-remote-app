@@ -5,6 +5,7 @@ import type { Connection } from '../connect.ts';
 import { Button, Card, s } from '../ui.tsx';
 import type { Info, Status } from '../view.ts';
 import type { Workflow } from '../workflow.ts';
+import { ButtonSettings } from './ButtonSettings.tsx';
 import { MapSettings } from './MapSettings.tsx';
 import { OdometrySettings } from './OdometrySettings.tsx';
 import { Scanners } from './Scanners.tsx';
@@ -20,7 +21,7 @@ const WAITS = [30, 60, 180];
 
 export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> & {
   mode: Mode; onMode: (m: Mode) => void; lostAfter: number; onLostAfter: (s: number) => void; notifications: boolean; onNotifications: () => void;
-  workflow: Workflow; onWorkflow: (w: Workflow) => void;
+  workflow: Workflow; onWorkflow: (w: Workflow) => void; icons: boolean; onIcons: (on: boolean) => void;
   scanners: Connection[]; info: Info | null; infoCurrent: boolean; busy: boolean; onRename: (c: Connection, name: string) => void; onRemove: (c: Connection) => void; // busy: the scanner in use is recording
   asked: Mode | null; onTop: () => void; onAsk: (m: Mode | null) => void; // a change that waits for a second press
 }) {
@@ -56,6 +57,8 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
       {p.mode.kind !== 'none' && p.link && p.online && p.info?.can?.includes('telemetry') && <TelemetryCard link={p.link} state={p.status?.state} />}
       <Connect onConnection={(connection) => change({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
+
+      <ButtonSettings icons={p.icons} onIcons={p.onIcons} />
 
       <WorkflowSettings value={p.workflow} onChange={p.onWorkflow} />
 

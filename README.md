@@ -67,6 +67,15 @@ can differ from its group. To choose from: silent, eight built-in sounds, an own
 - The messages, their groups and the sentences are in `app/modules/scanner-link/android/src/main/assets/sounds/messages.json`. `app/sounds/make.py` makes the files from them.
   A new alert of the scanner needs an entry there; until then it sounds without words.
 
+## Map, buttons and files
+
+- **More room for the map:** two small buttons in the corner of the map. One hides the other buttons, so that only the tabs and warnings stay; the other fills the screen with the map.
+  There, only what is serious is still shown: a recording at risk, a lost link while recording, a lost way. Android's Back key leads out of both.
+- **Icons instead of words:** in the settings, off by default. Holding a button tells what it does, and then letting go does nothing. The large ones, such as Start and Stop, work after a long hold, too.
+  Questions such as "Really remove?", the kinds of marks and most settings keep their words.
+- **Files on the USB stick:** under "Surveys". Folders, texts (the first 64 kB) and pictures, only to look at. During a recording the folders can be seen, but no file is opened. `allowed = false` under `[copies]`
+  on the scanner also forbids opening them here.
+
 ## Logs and statistics
 
 Settings, Scanner. Nothing is gathered in advance: the scanner reads something only when the app asks, and stores nothing.
@@ -105,7 +114,7 @@ access code out of the address bar and remembers it in that browser until "Disco
 with the code, so on a computer that others use, open it in a private window.
 
 - **No alerts:** the page is not encrypted, so browsers give it neither notifications nor the camera. A locked phone stays silent. Alerts need the Android app.
-- Files with a version for the browser (`link`, `opened`, `measure`, `Connect`, `LiveView`) must be imported **without** extension; otherwise the bundler
+- Files with a version for the browser (`link`, `opened`, `measure`, `wholeScreen`, `Connect`, `LiveView`) must be imported **without** extension; otherwise the bundler
   silently takes the Android one. A check watches over this.
 - `python app/trial/web.py <controller> [NAME ...]` tries it in real browsers against the simulator, `REPLAY=cave.replay` for the map, `BROWSER=webkit` for the engine of Safari.
 - `http://10.55.0.1:8080/#measure` shows how fast a device draws; `python app/trial/measure.py` does it on this PC.

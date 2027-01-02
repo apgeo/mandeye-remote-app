@@ -8,6 +8,7 @@ The code in this repository is under the MIT licence (see `LICENSE`), except whe
 |---|---|---|
 | `simulator/livox_sim.py` | [dlubom/mandeye_controller](https://github.com/dlubom/mandeye_controller), changed | MIT, Copyright (c) 2023 JanuszBedkowski and contributors |
 | Spoken sentences, `say/*.ogg` in `app/modules/scanner-link/android/src/main/assets/sounds` | Made with [Piper](https://github.com/rhasspy/piper) and its voice [en_US-ljspeech-high](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/high), trained from nothing but the [LJ Speech](https://keithito.com/LJ-Speech-Dataset/) recordings | The [model card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/ljspeech/high/MODEL_CARD) of the voice gives "public domain" as the licence of the recordings. Piper: MIT. The program contains espeak-ng (GPL-3.0), which is used only while the files are made; nothing of the program or the voice file is in the app or in this repository |
+| Pictures of the buttons, `app/assets/icons` | [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers, and Google's icons in it; turned into white PNG files | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | Skeleton of `app/` | Expo project template | MIT, Copyright (c) 2015-present 650 Industries, Inc. (aka Expo) |
 
 ## In the app file (APK)

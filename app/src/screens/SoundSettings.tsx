@@ -29,7 +29,7 @@ export function SoundSettings({ onBack }: { onBack: () => void }) {
   );
   return (
     <>
-      <Button testID="back" label="Back to the settings" onPress={onBack} />
+      <Button icon="back" testID="back" label="Back to the settings" onPress={onBack} />
       <Text style={s.heading}>Sounds of warnings</Text>
       {now.blocked.length > 0 && (
         <Card>
@@ -110,7 +110,7 @@ function Choice({ place, value, now, said, onSaid, onTry, onChange }: {
               <VoiceButton name={() => place} recorder={{ start: x.record, stop: x.stop }} onProblem={onSaid} onVoice={async () => onChange({ sound: 'own' })} />
             </>
           )}
-          <Button testID="try" label="Try" onPress={onTry} />
+          <Button icon="play" testID="try" label="Try" onPress={onTry} />
         </>
       )}
       {!!said && <Text testID="sounds-said" accessibilityLiveRegion="polite" style={[s.text, { color: '#ffd180' }]}>{said}</Text>}

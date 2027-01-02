@@ -179,5 +179,16 @@ export function mapHint(info: LiveInfo, online: boolean, rest: Status['lidar_res
   return { text: `Following, ${Math.round(info.walked)} m walked.${broken}`, tone: broken ? 'warning' : 'good' };
 }
 
+/** How much there is around the map. bare: only the tabs and warnings. full: nothing but serious warnings */
+export type Frame = 'all' | 'bare' | 'full';
+
+/** The line above the map, or null. Without the other tabs in sight, a lost link has to be said here; an empty picture is always explained, except on the full screen. */
+export function worthSaying(frame: Frame, hint: { text: string; tone: Tone }, state: LiveInfo['state'], online: boolean, recording: boolean): { text: string; tone: Tone } | null {
+  if (frame === 'all') return hint;
+  if (!online && recording) return { text: 'Link lost. The recording continues on the scanner.', tone: 'bad' };
+  if (hint.tone === 'bad') return hint;
+  return frame === 'bare' && (hint.tone === 'warning' || state !== 'live') ? hint : null;
+}
+
 /** Marks of this recording that the map cannot show, so that nobody looks for them. */
 export const marksWithoutPlace = (n: number) => `${n} ${n === 1 ? 'mark is' : 'marks are'} not on this map. ${n === 1 ? 'It is' : 'They are'} kept in the list, with the time.`;

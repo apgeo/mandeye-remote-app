@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.media.RingtoneManager
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -60,6 +63,15 @@ class ScannerLinkModule : Module() {
       context.getSharedPreferences(LinkService.PREFS, Context.MODE_PRIVATE).edit().clear().apply()
       context.stopService(Intent(context, LinkService::class.java))
     }
+
+    /** The map without the bars of Android. A swipe from the edge shows them for a moment. */
+    AsyncFunction("wholeScreen") { on: Boolean ->
+      val window = appContext.currentActivity?.window ?: return@AsyncFunction
+      WindowInsetsControllerCompat(window, window.decorView).run {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+      }
+    }.runOnQueue(Queues.MAIN)
 
     // Copies of recordings on this phone. page: how the app knows a survey, see book.ts
     Function("copyState") { page: String -> Copier.state(context, page) }

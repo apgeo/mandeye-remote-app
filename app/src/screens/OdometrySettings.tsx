@@ -91,7 +91,7 @@ export function OdometrySettings({ scanner }: { scanner: ScannerMap }) {
             autoCapitalize="none" autoCorrect={false} placeholderTextColor={color.dim} />
           <View style={[s.buttons, { flexWrap: 'wrap' }]}>
             <Button testID="odometry-use" label="Use" tone="active" onPress={() => { if (use(text)) setText(null); }} />
-            <Button testID="odometry-share" label="Share all" onPress={() => share('MANDEYE way and map settings', now.text).catch(() => {})} />
+            <Button icon="share" testID="odometry-share" label="Share all" onPress={() => share('MANDEYE way and map settings', now.text).catch(() => {})} />
             <Button testID="odometry-default" label="Defaults" onPress={() => { if (use('{}')) setText('{}'); }} />
           </View>
         </Card>

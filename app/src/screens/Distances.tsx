@@ -42,9 +42,9 @@ export function DistancePanel(p: Pick<ReturnType<typeof useDistances>, 'picked' 
         {p.picked.length > 1 && <Text testID="preview" style={s.dim}>Only from the preview map, not a survey measurement.</Text>}
       </View>
       <View style={d.buttons}>
-        <Button testID="measure-undo" label="Undo" disabled={!p.picked.length} onPress={p.undo} />
-        <Button testID="measure-clear" label="Clear" disabled={!p.picked.length} onPress={p.clear} />
-        <Button testID="measure-end" tone="active" label="Done" onPress={p.end} />
+        <Button icon="undo" testID="measure-undo" label="Undo" disabled={!p.picked.length} onPress={p.undo} />
+        <Button icon="clear" testID="measure-clear" label="Clear" disabled={!p.picked.length} onPress={p.clear} />
+        <Button icon="done" testID="measure-end" tone="active" label="Done" onPress={p.end} />
       </View>
     </View>
   );

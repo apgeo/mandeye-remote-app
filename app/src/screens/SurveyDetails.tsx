@@ -55,7 +55,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
 
   return (
     <>
-      <Button testID="back" label="Back to the list" onPress={p.onBack} />
+      <Button icon="back" testID="back" label="Back to the list" onPress={p.onBack} />
       <SurveyName page={p.page} book={p.book} link={p.online ? p.link : null} onName={(name) => { if (form) p.drafts.set(p.page.key, { ...form, name }); setMessage(null); }} />
       <View style={[d.verdict, { backgroundColor: TONE[v.tone].back }]}><Text testID="verdict" style={[s.text, { color: TONE[v.tone].text }]}>{v.text}</Text></View>
       {!here && <Text style={s.dim}>From the phone, as last seen {new Date(p.page.seenAt).toLocaleString()}{p.page.scanner ? ` on ${p.page.scanner}` : ''}.</Text>}
@@ -94,9 +94,9 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
             <Attachments book={p.book} page={p.page.key} mark={m.id} media={m.media} add />
             {sure && <Text style={s.text}>Its pictures and voice notes are removed too.</Text>}
             <View style={s.buttons}>
-              <Button testID="mark-remove" label={sure ? 'Really remove?' : 'Remove'} tone="bad" onPress={() => remove(m)} />
-              <Button label="Cancel" onPress={() => setMark(null)} />
-              <Button label="Save" tone="good" onPress={() => change(mark, m.id)} />
+              <Button icon={sure ? undefined : 'remove'} testID="mark-remove" label={sure ? 'Really remove?' : 'Remove'} tone="bad" onPress={() => remove(m)} />
+              <Button icon="close" label="Cancel" onPress={() => setMark(null)} />
+              <Button icon="save" label="Save" tone="good" onPress={() => change(mark, m.id)} />
             </View>
           </View>
         ) : (
@@ -113,7 +113,7 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
       {can ? (
         <Card>
           <DetailsForm value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
-          <Button testID="save" label="Save" tone="good" disabled={!form} onPress={save} />
+          <Button icon="save" testID="save" label="Save" tone="good" disabled={!form} onPress={save} />
         </Card>
       ) : (survey.project || survey.team || survey.note) && (
         <Card>
@@ -124,10 +124,10 @@ export function SurveyDetails(p: { page: Page; book: Book; link: ScannerLink | n
       )}
       {!can && <Text style={s.dim}>Project, team and note can be changed while the scanner with this recording is connected.</Text>}
       {said && <Text testID="message" style={[s.text, { color: '#ffd180' }]}>{said}</Text>}
-      <Button testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
+      <Button icon="share" testID="share" label="Send the notes" onPress={() => share(survey.name ?? 'Survey', notesText(survey, followed)).catch((e) => setMessage(String(e?.message ?? e)))} />
       {!here && (forget
         ? <Button testID="forget-yes" tone="bad" label={onlyHere ? `Remove, with ${onlyHere} only here` : 'Remove from the phone now'} onPress={() => { p.book.forget(p.page.key); odometry()?.forgetMap(survey.id); p.onBack(); }} />
-        : <Button testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
+        : <Button icon="remove" testID="forget" label="Remove from the phone" onPress={() => setForget(true)} />)}
     </>
   );
 }

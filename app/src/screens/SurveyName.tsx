@@ -25,15 +25,15 @@ export function SurveyName({ page, book, link, onName }: { page: Page; book: Boo
       {text === null ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <Text testID="title" style={[s.heading, { flex: 1 }]}>{survey.name ?? 'Unnamed'}</Text>
-          <View><Button testID="rename" label="Rename" onPress={() => setText(survey.name ?? '')} /></View>
+          <View><Button icon="rename" testID="rename" label="Rename" onPress={() => setText(survey.name ?? '')} /></View>
         </View>
       ) : (
         <Card>
           <TextInput testID="rename-text" accessibilityLabel="Name" style={s.input} value={text} maxLength={100} autoFocus selectTextOnFocus placeholder="Name" placeholderTextColor={color.dim}
             onChangeText={setText} onSubmitEditing={() => { if (text.trim()) rename(); }} />
           <View style={s.buttons}>
-            <Button testID="rename-cancel" label="Cancel" onPress={() => setText(null)} />
-            <Button testID="rename-save" tone="good" label="Save the name" disabled={!text.trim()} onPress={rename} />
+            <Button icon="close" testID="rename-cancel" label="Cancel" onPress={() => setText(null)} />
+            <Button icon="save" testID="rename-save" tone="good" label="Save the name" disabled={!text.trim()} onPress={rename} />
           </View>
         </Card>
       )}

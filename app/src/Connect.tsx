@@ -34,10 +34,10 @@ export function Connect({ onConnection }: { onConnection: (c: Connection) => voi
           <View style={{ height: 320, borderRadius: 14, overflow: 'hidden' }}>
             <CameraView style={{ flex: 1 }} barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={({ data }) => use(data)} />
           </View>
-          <Button label="Cancel" onPress={() => setScanning(false)} />
+          <Button icon="close" label="Cancel" onPress={() => setScanning(false)} />
         </>
       ) : (
-        <Button testID="scan" tone="active" label="Scan the QR code of a scanner" onPress={scan} />
+        <Button icon="code" testID="scan" tone="active" label="Scan the QR code of a scanner" onPress={scan} />
       )}
       <TextInput testID="code" style={s.input} value={code} onChangeText={setCode} autoCapitalize="none" autoCorrect={false}
         placeholder="or paste its text: mandeye://…" placeholderTextColor={color.dim} onSubmitEditing={() => use(code)} />

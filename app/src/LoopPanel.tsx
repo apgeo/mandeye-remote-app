@@ -32,7 +32,7 @@ export function LoopPanel() {
       {!!loop.said && <Text testID="loop-said" accessibilityLiveRegion="polite" style={v.text}>{loop.said}</Text>}
       <View style={v.buttons}>
         {loop.gap_m > 0 && <Button testID="loop-straighten" tone="active" label="Straighten the map" onPress={() => o.loop('straighten')} />}
-        {loop.straightened > 0 && <Button testID="loop-undo" label="Undo straightening" onPress={() => o.loop('undo')} />}
+        {loop.straightened > 0 && <Button icon="undo" testID="loop-undo" label="Undo straightening" onPress={() => o.loop('undo')} />}
         <Button testID="loop-open" label={open ? 'Close' : 'Been here before?'} onPress={() => setOpen(!open)} />
         {open && <Button testID="loop-check" tone="active" label="Check this place" disabled={loop.checking} onPress={() => o.loop('check')} />}
         {open && <Button testID="loop-start" tone="active" label="I am at the start again" disabled={loop.checking} onPress={() => o.loop('start')} />}
