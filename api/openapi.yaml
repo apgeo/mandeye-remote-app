@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.8.0
+  version: 1.9.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -267,6 +267,40 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /v1/stick/folder:
+    get:
+      operationId: getStickFolder
+      summary: What is in a folder of the USB stick (since 1.9.0)
+      description: To look at only; nothing on the stick can be changed this way. Links are not followed. Offered with `files` in `can`.
+      parameters:
+        - { name: path, in: query, schema: { type: string, default: '' }, description: 'Below the stick, such as `notes/first_0000`. Empty: the stick itself' }
+        - { name: from, in: query, schema: { type: integer, minimum: 0, default: 0 }, description: How many entries to pass over. One answer has at most 200 }
+      responses:
+        '200':
+          description: OK, also during a recording
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StickFolder' }
+        '400': { $ref: '#/components/responses/Error' }  # bad_from
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }  # no_stick, disk_silent
+  /v1/stick/file:
+    get:
+      operationId: getStickFile
+      summary: The beginning of a text, or a picture, from the USB stick (since 1.9.0)
+      parameters:
+        - { name: path, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK. Of a file that is neither a text nor a picture, only its size is told
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StickFile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }  # recording, or not_allowed when copying is switched off on the scanner
+        '503': { $ref: '#/components/responses/Error' }  # no_stick, disk_silent
   /v1/surveys:
     get:
       operationId: listSurveys
@@ -648,7 +682,7 @@ components:
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry, map-method] }
+          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry, map-method, files] }
         lidar_rest_after_s: { type: [number, 'null'], description: 'So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that' }
     Switches:
       type: object
@@ -894,6 +928,34 @@ components:
             properties:
               path: { type: string, description: Folder and name }
               bytes: { type: integer }
+    StickFolder:
+      type: object
+      required: [path, count, from, entries]
+      properties:
+        path: { type: string }
+        count: { type: integer, description: Entries of the whole folder }
+        from: { type: integer }
+        entries:
+          type: array
+          description: Folders first, then by name
+          items:
+            type: object
+            required: [name, kind, bytes, changed_at]
+            properties:
+              name: { type: string }
+              kind: { type: string, enum: [folder, file, other], description: 'other: a link, or something that cannot be read' }
+              bytes: { type: [integer, 'null'], description: Of a file }
+              changed_at: { type: [string, 'null'], format: date-time }
+    StickFile:
+      type: object
+      required: [path, bytes, kind, text, picture, complete]
+      properties:
+        path: { type: string }
+        bytes: { type: integer }
+        kind: { type: string, enum: [text, picture, other] }
+        text: { type: [string, 'null'], description: At most the first 64 kB }
+        picture: { type: [string, 'null'], description: 'A `data:` address. Null when the picture is larger than 8 MB' }
+        complete: { type: boolean, description: Whether this is all of the file }
     Segment:
       type: object
       required: [folder, first, last]

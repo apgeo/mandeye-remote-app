@@ -251,6 +251,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stick/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is in a folder of the USB stick (since 1.9.0)
+         * @description To look at only; nothing on the stick can be changed this way. Links are not followed. Offered with `files` in `can`.
+         */
+        get: operations["getStickFolder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/stick/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The beginning of a text, or a picture, from the USB stick (since 1.9.0) */
+        get: operations["getStickFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/surveys": {
         parameters: {
             query?: never;
@@ -546,7 +583,7 @@ export interface components {
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry" | "map-method")[];
+            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry" | "map-method" | "files")[];
             /** @description So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that */
             lidar_rest_after_s?: number | null;
         };
@@ -794,6 +831,37 @@ export interface components {
                 path: string;
                 bytes: number;
             }[];
+        };
+        StickFolder: {
+            path: string;
+            /** @description Entries of the whole folder */
+            count: number;
+            from: number;
+            /** @description Folders first, then by name */
+            entries: {
+                name: string;
+                /**
+                 * @description other: a link, or something that cannot be read
+                 * @enum {string}
+                 */
+                kind: "folder" | "file" | "other";
+                /** @description Of a file */
+                bytes: number | null;
+                /** Format: date-time */
+                changed_at: string | null;
+            }[];
+        };
+        StickFile: {
+            path: string;
+            bytes: number;
+            /** @enum {string} */
+            kind: "text" | "picture" | "other";
+            /** @description At most the first 64 kB */
+            text: string | null;
+            /** @description A `data:` address. Null when the picture is larger than 8 MB */
+            picture: string | null;
+            /** @description Whether this is all of the file */
+            complete: boolean;
         };
         /** @description A run of files in one folder. The controller starts a new folder after every restart */
         Segment: {
@@ -1307,6 +1375,61 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getStickFolder: {
+        parameters: {
+            query?: {
+                /** @description Below the stick, such as `notes/first_0000`. Empty: the stick itself */
+                path?: string;
+                /** @description How many entries to pass over. One answer has at most 200 */
+                from?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, also during a recording */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StickFolder"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getStickFile: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. Of a file that is neither a text nor a picture, only its size is told */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StickFile"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];

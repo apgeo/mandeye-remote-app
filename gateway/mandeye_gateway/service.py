@@ -6,7 +6,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import API_VERSION, __version__, media, stats, system
+from . import API_VERSION, __version__, media, stats, stick, system
 from .checking import RECORDING, Checking
 from .health import Monitor, Rest
 from .journal import Journal, Refused
@@ -168,7 +168,7 @@ class Service:
                                "lidar_sdk": None},
                 "features": self.controller.features, "lidar_rest_after_s": c.get("lidar_rest_after_s"),
                 "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True),
-                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True), ("map-method", self.methods.can_choose())) if yes]}
+                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True), ("map-method", self.methods.can_choose()), ("files", True)) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -360,6 +360,19 @@ class Service:
         if not self.config.copies.while_recording and self._may_record():
             return "recording", "Files are copied only while nothing is being recorded."
         return None
+
+    async def stick_folder(self, path, begin):
+        """Also during a recording: it is no more work than the list of surveys. @return None if there is no such folder, "no_stick" without a stick"""
+        return await self._on_disk_or_wait(self._on_stick, stick.folder, path, begin)
+
+    async def stick_file(self, path):
+        return await self._on_disk_or_wait(self._on_stick, stick.file, path)
+
+    def _on_stick(self, look, *args):
+        root = self.config.recordings
+        if not os.path.isdir(root) or self.config.recordings_must_be_mounted and not os.path.ismount(os.path.realpath(root)):
+            return "no_stick"  # without it, the folder is on the SD card
+        return look(root, *args)
 
     def _may_record(self):
         """Also when the controller is silent since a recording: that may still go on."""

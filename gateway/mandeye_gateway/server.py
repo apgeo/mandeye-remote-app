@@ -187,6 +187,23 @@ def build(service, token, page=WEB):
             return error(404, "not_found", "There is no such survey.")
         return web.json_response({"bytes": sum(found.values()), "files": [{"path": p, "bytes": n} for p, n in found.items()]})
 
+    def on_stick(found, what):
+        if found == "no_stick":
+            return error(503, "no_stick", "The USB stick is missing.")
+        return error(404, "not_found", f"There is no such {what}.") if found is None else web.json_response(found)
+
+    async def stick_folder(request):
+        begin = request.query.get("from", "0")
+        if not re.fullmatch(r"\d{1,7}", begin, re.ASCII):
+            return error(400, "bad_from", "from must be a number.")
+        return on_stick(await service.stick_folder(request.query.get("path", ""), int(begin)), "folder")
+
+    async def stick_file(request):
+        refused = service.copy_refused()
+        if refused:
+            return error(409, refused[0], "Files can be opened only while nothing is being recorded." if refused[0] == "recording" else refused[1])
+        return on_stick(await service.stick_file(request.query.get("path", "")), "file")
+
     async def file(request):
         refused = service.copy_refused()
         if refused:
@@ -402,6 +419,8 @@ def build(service, token, page=WEB):
     app.router.add_get("/v1/logs", log(log_part))
     app.router.add_get("/v1/logs/starts", log(log_starts))
     app.router.add_get("/v1/logs/lidar", log(log_lidar))
+    app.router.add_get("/v1/stick/folder", stick_folder)
+    app.router.add_get("/v1/stick/file", stick_file)
     app.router.add_get("/v1/surveys", surveys)
     app.router.add_put("/v1/surveys/{id}", describe)
     app.router.add_get("/v1/surveys/{id}/check", check)
