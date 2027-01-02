@@ -1,4 +1,5 @@
 // Invented statistics and logs, for the scanner that exists only in the app.
+import type { Buzzer } from './buzzer.ts';
 import { Refused } from './calls.ts';
 import type { LidarEvent, Maintenance, Statistics, Switches } from './maintenance.ts';
 import type { MapMethod } from './mapMethod.ts';
@@ -14,6 +15,7 @@ export function demoMaintenance(status: () => Status): Maintenance {
   const check = (what: keyof Switches) => { if (allowed[what] !== 'on') throw new Error('This is switched off on the scanner.'); };
   const telemetry: Telemetry = { mode: 'off', writing: false, stopped: null, files: 2, bytes: 840_000, most_bytes: 50e6 };
   const map: MapMethod = { method: 'hdmapping', methods: ['hdmapping', 'rko'] };
+  let beeps: Buzzer = { enabled: true, volume: 100, interval_s: 0 };
   let asked = 0;
   return {
     async check(): Promise<RecordingCheck> {
@@ -28,6 +30,8 @@ export function demoMaintenance(status: () => Status): Maintenance {
     async setTelemetry(mode) {
       return { ...telemetry, mode: telemetry.mode = mode };
     },
+    buzzer: async () => beeps,
+    setBuzzer: async (change) => (beeps = { ...beeps, ...change }),
     mapMethod: async () => ({ ...map }),
     async setMapMethod(method) {
       return { ...map, method: map.method = method };

@@ -10,7 +10,11 @@ import zmq.asyncio
 from .sample import Sample, parse_status
 from .states import app_state
 
-PATHS = {"start": "/trig/start_bag", "stop": "/trig/stop_bag", "still": "/trig/stopscan", "wake": "/trig/wake_lidar"}
+PATHS = {"start": "/trig/start_bag", "stop": "/trig/stop_bag", "still": "/trig/stopscan", "wake": "/trig/wake_lidar", "buzzer": "/trig/reload_buzzer"}
+
+
+def sound(status):
+    return {"enabled": bool(status["buzzer"]), "volume": int(status["buzzer_volume"]), "interval_s": int(status["buzzer_interval_s"])}
 
 
 class Controller:
@@ -89,6 +93,10 @@ class Controller:
             self.folders = {}
         sample.folders = dict(self.folders)
         return sample
+
+    async def buzzer(self):
+        """What counts now. KeyError, TypeError, ValueError: this recorder does not tell"""
+        return sound(json.loads(await self._get("/json/status")))
 
     async def command(self, name):
         """@return True or False from a controller that tells, None from one that does not"""

@@ -11,6 +11,7 @@ import time
 
 from aiohttp import ClientPayloadError, web
 
+from . import buzzer as beeps
 from .journal import PARTS, Left, Refused
 from .media import NAME, Incoming, looks_right
 from .telemetry import MODES
@@ -330,6 +331,16 @@ def build(service, token, page=WEB):
                 return error(503, "not_saved", "The scanner could not store it, so nothing has changed.")
         return web.json_response(service.methods.state())
 
+    async def buzzer(request):
+        """How the recorder beeps, for every phone"""
+        wanted = None
+        if request.method == "PUT":
+            wanted = beeps.wanted(await _body(request))
+            if not wanted:
+                return error(400, "bad_buzzer", "Expected: enabled (true or false), volume (1 to 100) or interval_s (0 to 3600).")
+        settings, refused = await asyncio.shield(service.buzzer(wanted))
+        return error(*refused) if refused else web.json_response(settings)
+
     async def telemetry(request):
         if request.method == "PUT":
             mode = (await _body(request)).get("mode")
@@ -415,6 +426,8 @@ def build(service, token, page=WEB):
     app.router.add_put("/v1/telemetry", telemetry)
     app.router.add_get("/v1/map-method", map_method)
     app.router.add_put("/v1/map-method", map_method)
+    app.router.add_get("/v1/buzzer", buzzer)
+    app.router.add_put("/v1/buzzer", buzzer)
     app.router.add_get("/v1/statistics", statistics)
     app.router.add_get("/v1/logs", log(log_part))
     app.router.add_get("/v1/logs/starts", log(log_starts))

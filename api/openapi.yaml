@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.9.0
+  version: 1.10.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -132,6 +132,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Error' }  # not_allowed: forbidden in the settings of the scanner itself
         '503': { $ref: '#/components/responses/Error' }  # not_saved: it counts only until the next start
+  /v1/buzzer:
+    get:
+      operationId: getBuzzer
+      summary: How the recorder beeps (since 1.10.0)
+      description: Offered with `buzzer` in `can`. Kept in `mandeye_config.json` on the USB stick, so another stick can have other settings.
+      responses:
+        '200':
+          description: As it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Buzzer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }  # not_possible: this recorder has no such settings
+        '503': { $ref: '#/components/responses/Error' }  # no_reaction
+    put:
+      operationId: putBuzzer
+      summary: For every phone. It counts at once, also during a recording, and the recorder beeps twice with it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                enabled: { type: boolean }
+                volume: { type: integer, minimum: 1, maximum: 100 }
+                interval_s: { type: integer, minimum: 0, maximum: 3600 }
+      responses:
+        '200':
+          description: As it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Buzzer' }
+        '400': { $ref: '#/components/responses/Error' }  # bad_buzzer
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }  # not_possible; bad_file: the settings file on the stick has a mistake
+        '503': { $ref: '#/components/responses/Error' }  # not_saved, disk_silent, no_reaction: nothing has changed. not_applied: it counts from the next start
   /v1/map-method:
     get:
       operationId: getMapMethod
@@ -678,11 +716,11 @@ components:
         features:
           type: array
           description: Fixes found in the controller
-          items: { type: string, enum: [status-locking, save-errors, command-result, stop-holds, fault-codes, lidar-rest] }
+          items: { type: string, enum: [status-locking, save-errors, command-result, stop-holds, fault-codes, lidar-rest, buzzer-settings] }
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry, map-method, files] }
+          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry, map-method, files, buzzer] }
         lidar_rest_after_s: { type: [number, 'null'], description: 'So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that' }
     Switches:
       type: object
@@ -691,6 +729,13 @@ components:
       properties:
         statistics: { type: string, enum: ['on', 'off', never] }
         logs: { type: string, enum: ['on', 'off', never] }
+    Buzzer:
+      type: object
+      required: [enabled, volume, interval_s]
+      properties:
+        enabled: { type: boolean, description: 'false: no sound at all, not even for errors' }
+        volume: { type: integer, minimum: 0, maximum: 100, description: 'Below 100 the buzzer is switched on and off quickly. How much quieter it gets depends on the buzzer' }
+        interval_s: { type: integer, minimum: 0, description: 'Shortest time between two beeps for saved files, or two error signals. 0: each one' }
     MapMethod:
       type: object
       description: 'hdmapping (default): lidar odometry of HDMapping, the same that the phone can calculate; rko: RKO-LIO'

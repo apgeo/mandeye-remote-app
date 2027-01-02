@@ -788,6 +788,43 @@ def map_method(b, s):
     b.see("It always uses RKO-LIO", 10, "map-method-hint")
 
 
+def buzzer(b, s):
+    """The beeps of the scanner: changed during a recording, which goes on; other settings on the stick stay."""
+    kept = lambda: s.call("GET", "/v1/buzzer")  # noqa: E731
+    inside = lambda *a: subprocess.run(["docker", "exec", s.name, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    inside("sh", "-c", 'echo \'{"lidar_rest_after_s": 0, "buzzer": {"own": 1}}\' > /data/mandeye_config.json')
+    b.open()
+    b.see("Safe to switch off", name="safe")
+    s.command("start")
+    b.see("Recording", 10, "state")
+    b.tap("tab-Settings")
+    b.see("Beeps of the scanner", 10)
+    b.see("also when something goes wrong", 5, "buzzer-note")  # MANDEYE_DISABLE_BUZZER in the simulator
+    b.tap("buzzer-on")
+    b.tap("buzzer-volume-25")
+    b.tap("buzzer-every-60")
+    b.see("as little as once in 1 min", 5, "buzzer-note")
+    assert kept() == {"enabled": True, "volume": 25, "interval_s": 60}, kept()
+    b.id("buzzer-note").scroll_into_view_if_needed()
+    b.shot("buzzer")
+    b.tap("buzzer-off")
+    b.see("also when something goes wrong", 5, "buzzer-note")
+    assert not b.id("buzzer-volume-25").count() and kept()["enabled"] is False
+    b.tap("buzzer-on")
+    b.id("buzzer-volume-25").wait_for(timeout=5000)
+    assert json.loads(inside("cat", "/data/mandeye_config.json")) == {"lidar_rest_after_s": 0, "buzzer": {"own": 1, "volume": 25, "interval_s": 60, "enabled": True}}
+    b.tap("tab-Scanner")
+    b.see("Recording", 3, "state")
+    s.command("stop")
+    b.see("Ready", 20, "state")
+    b.clean()
+    inside("sh", "-c", "echo '{broken' > /data/mandeye_config.json")
+    b.tap("tab-Settings")
+    b.tap("buzzer-volume-50")
+    b.see("has a mistake", 5, "buzzer-message")
+    assert kept()["volume"] == 25 and inside("cat", "/data/mandeye_config.json") == "{broken\n"
+
+
 def files(b, s):
     """Folders, texts and a picture of the stick; nothing opens during a recording."""
     put = "mkdir -p '/data/notes/Höhle 1/media' /data/many && printf 'Höhle 1\\n' > '/data/notes/Höhle 1.txt' && cd /data/many && touch $(seq -f 'x%04.0f.csv' 1 450)"
@@ -1386,7 +1423,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check, map_method, files, map_frames, icon_buttons)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check, map_method, buzzer, files, map_frames, icon_buttons)}
 
 
 def one(name, ctl):

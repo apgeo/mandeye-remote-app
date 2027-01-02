@@ -6,7 +6,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import API_VERSION, __version__, media, stats, stick, system
+from . import API_VERSION, __version__, buzzer, media, stats, stick, system
 from .checking import RECORDING, Checking
 from .health import Monitor, Rest
 from .journal import Journal, Refused
@@ -44,6 +44,7 @@ class Service:
         self._flushed = False
         self._flush_task = None
         self._command_lock = asyncio.Lock()
+        self._buzzer_lock = asyncio.Lock()
         self._disk_call = None
         self._disk = (None, None, None)
         self._recording_files = None  # (first file seen, files, points)
@@ -168,7 +169,7 @@ class Service:
                                "lidar_sdk": None},
                 "features": self.controller.features, "lidar_rest_after_s": c.get("lidar_rest_after_s"),
                 "can": [name for name, yes in (("copy", self.config.copies.allowed), ("media", self.config.notes.media), ("power-off", self._can_power_off()), ("wake", self._can_wake()), ("way", True),
-                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True), ("map-method", self.methods.can_choose()), ("files", True)) if yes]}
+                                                ("statistics", True), ("logs", self.journal.there()), ("check", True), ("telemetry", True), ("map-method", self.methods.can_choose()), ("files", True), ("buzzer", self._can_buzz())) if yes]}
 
     def status(self):
         s, now = self.sample, time.monotonic()
@@ -237,6 +238,46 @@ class Service:
             except Exception:  # the answer matters more
                 log.exception("tick failed")
             return self._result("no_reaction", "The scanner did not react to the command.")
+
+    def _can_buzz(self):
+        return "buzzer-settings" in self.controller.features
+
+    async def buzzer(self, wanted=None):
+        """
+        How the recorder beeps. wanted: what to change, for every phone. It counts at once, also during a recording.
+        @return (settings, None) or (None, (status, code, message))
+        """
+        if not self._can_buzz():
+            return None, (409, "not_possible", "The recorder on this scanner has no settings for its beeps, or it does not answer.")
+        async with self._buzzer_lock:
+            try:
+                if wanted:
+                    refused = await self._change_buzzer(wanted)
+                    if refused:
+                        return None, refused
+                return await self.controller.buzzer(), None
+            except Exception as e:  # any failure of the recorder
+                log.warning("buzzer: %r", e)
+                return None, (503, "no_reaction", "The recorder does not answer.")
+
+    async def _change_buzzer(self, wanted):
+        if self.sample.writable is not True:
+            return 503, "not_saved", "The USB stick is missing or cannot be written, so nothing has changed."
+        try:
+            deadline = time.monotonic() + DISK_TIMEOUT_S
+            while not await self._on_disk(buzzer.write, self.config.recordings, wanted):  # the disk is asked one thing at a time
+                if time.monotonic() > deadline:
+                    return 503, "disk_silent", "The USB stick does not answer."
+                await asyncio.sleep(0.1)
+        except buzzer.Unreadable:
+            return 409, "bad_file", f"The file {buzzer.FILE} on the USB stick has a mistake in it. Correct or remove it on a computer first. Nothing has changed."
+        except OSError as e:
+            log.warning("buzzer settings not written: %r", e)
+            return 503, "not_saved", "The scanner could not store it, so nothing has changed."
+        self._flushed = False
+        if await self.controller.command("buzzer") is not True:
+            return 503, "not_applied", "It is stored, but the recorder did not take it over. It counts from the next start of the scanner."
+        return None
 
     def _can_wake(self):
         return "lidar-rest" in self.controller.features

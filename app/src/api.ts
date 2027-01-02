@@ -133,6 +133,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/buzzer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How the recorder beeps (since 1.10.0)
+         * @description Offered with `buzzer` in `can`. Kept in `mandeye_config.json` on the USB stick, so another stick can have other settings.
+         */
+        get: operations["getBuzzer"];
+        /** For every phone. It counts at once, also during a recording, and the recorder beeps twice with it */
+        put: operations["putBuzzer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/map-method": {
         parameters: {
             query?: never;
@@ -581,9 +602,9 @@ export interface components {
                 lidar_sdk?: string | null;
             };
             /** @description Fixes found in the controller */
-            features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest")[];
+            features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest" | "buzzer-settings")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry" | "map-method" | "files")[];
+            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry" | "map-method" | "files" | "buzzer")[];
             /** @description So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that */
             lidar_rest_after_s?: number | null;
         };
@@ -593,6 +614,14 @@ export interface components {
             statistics: "on" | "off" | "never";
             /** @enum {string} */
             logs: "on" | "off" | "never";
+        };
+        Buzzer: {
+            /** @description false: no sound at all, not even for errors */
+            enabled: boolean;
+            /** @description Below 100 the buzzer is switched on and off quickly. How much quieter it gets depends on the buzzer */
+            volume: number;
+            /** @description Shortest time between two beeps for saved files, or two error signals. 0: each one */
+            interval_s: number;
         };
         /** @description hdmapping (default): lidar odometry of HDMapping, the same that the phone can calculate; rko: RKO-LIO */
         MapMethod: {
@@ -1166,6 +1195,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Switches"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getBuzzer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Buzzer"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    putBuzzer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled?: boolean;
+                    volume?: number;
+                    interval_s?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Buzzer"];
                 };
             };
             400: components["responses"]["Error"];

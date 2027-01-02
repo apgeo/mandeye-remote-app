@@ -95,7 +95,7 @@ export class DemoScanner implements ScannerLink {
   private link = (): LinkState => (Date.now() - this.offAt > 2000 && Date.now() - this.offAt < 60_000 ? 'lost' : 'online');
 
   async info(): Promise<Info> {
-    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off', 'statistics', 'logs', 'check', 'telemetry', 'map-method', 'files'] };
+    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off', 'statistics', 'logs', 'check', 'telemetry', 'map-method', 'files', 'buzzer'] };
   }
 
   maintenance = demoMaintenance(() => this.status());

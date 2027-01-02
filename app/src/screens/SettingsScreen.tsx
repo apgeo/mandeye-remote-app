@@ -5,6 +5,7 @@ import type { Connection } from '../connect.ts';
 import { Button, Card, s } from '../ui.tsx';
 import type { Info, Status } from '../view.ts';
 import type { Workflow } from '../workflow.ts';
+import { BuzzerCard } from './BuzzerCard.tsx';
 import { ButtonSettings } from './ButtonSettings.tsx';
 import { MapSettings } from './MapSettings.tsx';
 import { OdometrySettings } from './OdometrySettings.tsx';
@@ -55,6 +56,7 @@ export function SettingsScreen(p: Pick<ToolProps, 'link' | 'online' | 'status'> 
       )}
       {p.mode.kind !== 'none' && <ScannerTools info={p.info} online={p.online} onOpen={setTool} />}
       {p.mode.kind !== 'none' && p.link && p.online && p.info?.can?.includes('telemetry') && <TelemetryCard link={p.link} state={p.status?.state} />}
+      {p.mode.kind !== 'none' && p.link && p.online && p.info?.can?.includes('buzzer') && <BuzzerCard link={p.link} />}
       <Connect onConnection={(connection) => change({ kind: 'scanner', connection })} />
       {p.mode.kind === 'none' && <Button testID="demo" label="Try the demo" onPress={() => p.onMode({ kind: 'demo' })} />}
 

@@ -2,10 +2,12 @@
 
 The app's own demo mode does the same on the phone. Say `fault` as the survey name to see a failed save.
 """
+import json
 import os
 import tempfile
 import time
 
+from .buzzer import FILE
 from .sample import LidarSample, Sample
 from .service import Service
 from .states import STILL_TOTAL_S
@@ -13,12 +15,13 @@ from .states import STILL_TOTAL_S
 
 class DemoController:
     capabilities = {"version": "demo", "hash": "", "hardware": "simulated"}
-    features = ["status-locking", "save-errors", "command-result", "stop-holds"]
+    features = ["status-locking", "save-errors", "command-result", "stop-holds", "buzzer-settings"]
 
     def __init__(self, root):
         self.root = root
         self.state, self.since, self.chunk, self.saved_at = "idle", time.monotonic(), 0, 0.0
         self.last_file = None
+        self.beeps = {}
         self.service = None
 
     async def open(self):
@@ -38,7 +41,14 @@ class DemoController:
         self.chunk += 1
         self.saved_at = time.monotonic()
 
+    async def buzzer(self):
+        return {"enabled": True, "volume": 100, "interval_s": 0, **self.beeps}
+
     async def command(self, name):
+        if name == "buzzer":
+            with open(os.path.join(self.root, FILE)) as f:
+                self.beeps = json.load(f)["buzzer"]
+            return True
         if name == "stop" and self.state == "recording":
             self._save("continousScanning_0000")
             self._go("saving")

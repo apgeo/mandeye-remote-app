@@ -1,5 +1,6 @@
 // Statistics and logs of the scanner: what is asked, and how it is said. No React here, so it can be checked directly.
 import { alertTitle, duration, type Info, minutes, type Schemas, size, type Status, type Survey } from './view.ts';
+import type { Buzzer } from './buzzer.ts';
 import type { MapMethod, Method } from './mapMethod.ts';
 import type { RecordingCheck, Telemetry, TelemetryMode } from './recordingCheck.ts';
 
@@ -26,6 +27,9 @@ export interface Maintenance {
   telemetry(): Promise<Telemetry>;
   /** For every phone */
   setTelemetry(mode: TelemetryMode): Promise<Telemetry>;
+  buzzer(): Promise<Buzzer>;
+  /** For every phone, at once. The scanner beeps twice with it */
+  setBuzzer(change: Partial<Buzzer>): Promise<Buzzer>;
   mapMethod(): Promise<MapMethod>;
   /** For every phone. The map begins again within a few seconds */
   setMapMethod(method: Method): Promise<MapMethod>;
@@ -45,6 +49,8 @@ export const maintenance = (ask: Ask): Maintenance => ({
   check: (survey, again) => ask('GET', `/v1/surveys/${encodeURIComponent(survey)}/check${again ? '?again=true' : ''}`),
   telemetry: () => ask('GET', '/v1/telemetry'),
   setTelemetry: (mode) => ask('PUT', '/v1/telemetry', { mode }),
+  buzzer: () => ask('GET', '/v1/buzzer'),
+  setBuzzer: (change) => ask('PUT', '/v1/buzzer', change),
   mapMethod: () => ask('GET', '/v1/map-method'),
   setMapMethod: (method) => ask('PUT', '/v1/map-method', { method }),
   async newestStatusFile() {
