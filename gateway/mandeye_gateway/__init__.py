@@ -1,2 +1,2 @@
-__version__ = "0.4.11"
+__version__ = "0.4.12"
 API_VERSION = "1.9.0"
