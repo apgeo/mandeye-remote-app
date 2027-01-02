@@ -5,7 +5,7 @@ fail() { echo "  FAIL: $*"; journalctl -b --no-pager -n 25 -u hostapd -u dnsmasq
 ok() { echo "  ok: $*"; }
 state=/var/lib/mandeye-remote
 setup=/root/bundle/setup.sh
-sums() { (cd / && find etc opt/mandeye usr/local -type f | grep -vE '^etc/(ld.so.cache|resolv.conf|group|passwd|shadow|gshadow|hosts|hostname|\.pwd.lock|.*-$)|^etc/(netplan|cloud|systemd/network|ssh)/' | sort | xargs -d '\n' sha256sum); }
+sums() { (cd / && find etc opt/mandeye usr/local -type f 2>/dev/null | grep -vE '^etc/modules-load.d/hwsim|^etc/(ld.so.cache|resolv.conf|group|passwd|shadow|gshadow|hosts|hostname|\.pwd.lock|.*-$)|^etc/(netplan|cloud|systemd/network|ssh)/' | sort | xargs -d '\n' sha256sum); }
 phone_stop() { ip netns pids phone 2>/dev/null | xargs -r kill 2>/dev/null || true; sleep 1; }
 # joins WiFi NAME PASSWORD like a phone and asks for an address
 phone_joins() {
@@ -69,6 +69,77 @@ prepare)
   printf '#!/bin/sh\n[ "$1" != bound ] || ip address replace "$ip/${mask:-24}" dev "$interface"\n' > /root/udhcpc; chmod +x /root/udhcpc
   ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/phone; cat /root/.ssh/phone.pub >> /root/.ssh/authorized_keys
   useradd -m pi || true;;
+prepare_bare)  # only what the trial itself needs, and no_resolved as on Raspberry Pi OS
+  export DEBIAN_FRONTEND=noninteractive
+  cloud-init status --wait >/dev/null || true
+  apt-get update -qq; apt-get install -y -qq network-manager wpasupplicant busybox curl wireless-regdb python3 >/dev/null 2>&1
+  modinfo mac80211_hwsim >/dev/null; echo 'options mac80211_hwsim radios=2' > /etc/modprobe.d/hwsim.conf
+  systemctl disable --now wpa_supplicant >/dev/null 2>&1; systemctl mask wpa_supplicant >/dev/null 2>&1
+  systemctl disable --now systemd-resolved >/dev/null 2>&1 || true; rm -f /etc/resolv.conf; echo nameserver 10.0.2.3 > /etc/resolv.conf
+  printf '#!/bin/sh\n[ "$1" != bound ] || ip address replace "$ip/${mask:-24}" dev "$interface"\n' > /root/udhcpc; chmod +x /root/udhcpc
+  useradd -m caver;;
+bare_place)
+  mkdir -p /etc/systemd/system/mandeye_controller.service.d /etc/systemd/system/mandeye-wifi-again.service.d
+  printf '[Service]\nEnvironment=MANDEYE_GPIO_SIM=1 MANDEYE_DISABLE_BUZZER=1 MANDEYE_LIDAR_SDK=LIVOX_SDK2 MANDEYE_LIVOX_LISTEN_IP=127.0.0.1\n' > /etc/systemd/system/mandeye_controller.service.d/trial.conf
+  printf '[Service]\nEnvironment=BUS=/\n' > /etc/systemd/system/mandeye-wifi-again.service.d/trial.conf  # the simulated adapter is on no bus
+  printf '[Service]\nExecStart=/usr/bin/python3 -I /root/livox_sim.py --points-per-second 20000 --device-type 41\nRestart=always\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/trial-lidar.service
+  systemctl daemon-reload; systemctl enable --now trial-lidar >/dev/null 2>&1; sums > /root/before; sync;;
+bare_install)
+  sums > /root/now
+  [ ! -e /opt/mandeye ] && ! ls /sys/class/net/wlan* >/dev/null 2>&1 || fail "not bare"
+  ! SUDO_USER=caver sh $setup --country RO > /tmp/out 2>&1 || fail "guessed the kind of scanner"; grep -q -- '--device' /tmp/out || { tail -3 /tmp/out; fail "another reason"; }
+  ! sh $setup --country RO --device mandeye-toaster > /tmp/out 2>&1 || fail "accepted an unknown device"
+  # a recorder that somebody runs in another way is left alone; a network with the lidar's addresses stops it
+  unit=/etc/systemd/system/mandeye_controller.service; printf '[Service]\nExecStart=/bin/sleep 9999\n' > $unit; systemctl daemon-reload
+  sh $setup --check | grep -q 'stays as it is: there is none at' || fail "would replace a recorder of another kind"; rm $unit; systemctl daemon-reload
+  port=$(ip -o route show default | sed 's/.* dev \([^ ]*\).*/\1/' | head -1); ip address add 192.168.1.55/24 dev "$port"
+  ! SUDO_USER=caver sh $setup --country RO --device mandeye-direct-cm5 > /tmp/out 2>&1 || fail "took the address of a network in use"; grep -q -- '--anyway' /tmp/out || { tail -3 /tmp/out; fail "another reason"; }
+  ip address del 192.168.1.55/24 dev "$port"
+  sums | cmp - /root/now || fail "changed something"
+  SUDO_USER=caver sh $setup --country RO --device mandeye-direct-cm5 > /tmp/out 2>&1 || { tail -15 /tmp/out; fail "installation"; }
+  grep -E 'Recorder|Note|network port|Restart' /tmp/out | sed 's/^/    /'
+  grep -q '^mandeye://.*ssid=mandeye-....&' /tmp/out || fail "no code"; code > /root/first-code
+  [ "$(systemctl show -p User --value mandeye_controller)" = caver ] || fail "another user"
+  nmcli -g ipv4.addresses,ipv4.link-local connection show mandeye-lidar 2>/dev/null | tr '\n' ' ' | grep -q '192.168.1.5/24 enabled' || { nmcli connection reload; nmcli -g ipv4.addresses,ipv4.link-local connection show mandeye-lidar; }
+  ok "installed on a bare $(. /etc/os-release; echo "$PRETTY_NAME")";;
+bare_records)
+  findmnt -n -o FSTYPE,SOURCE /media/usb | grep vfat || fail "the stick is not at /media/usb"
+  until_state recording; sleep 25; n=$(find /media/usb -name '*.laz' -size +1k | wc -l); [ "$n" -gt 0 ] || { ls -R /media/usb | head -20; fail "nothing recorded"; }
+  curl -s 127.0.0.1:8003/json/capabilities | grep -q "$(sed -n s/^recorder=//p /root/bundle/RELEASE)" || fail "another recorder"
+  system=$(findmnt -n -o SOURCE / | sed 's,/dev/,,'); mandeye-stick "$system" caver | grep -q 'belongs to the system' || fail "would mount the system's own partition"
+  disk=$(lsblk -n -o PKNAME "/dev/$system"); for p in /sys/class/block/$disk/$disk*; do mandeye-stick "${p##*/}" caver | grep -q 'belongs to the system' || fail "would mount ${p##*/}"; done
+  ok "records on the USB stick by itself ($n files with points)";;
+bare_own_build)  # somebody put in another recorder: it is not deleted
+  (cat /opt/mandeye/control_program; echo) > /opt/mandeye/own; chmod 755 /opt/mandeye/own; mv /opt/mandeye/own /opt/mandeye/control_program; sum=$(sha256sum < /opt/mandeye/control_program); mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }
+  [ "$sum" = "$(sha256sum < /opt/mandeye/control_program)" ] || fail "the other recorder is gone"; grep -o 'The controller was changed.*stays as it is' /tmp/un; rm -r /opt/mandeye; ok "another recorder stays";;
+bare_fault)  # everything goes away again
+  packed; printf 'raise SystemExit("broken")\n' > /root/bad/gateway/mandeye_gateway/__main__.py; sed -i 's/time.monotonic() + 60/time.monotonic() + 8/' /root/bad/files/updater.py; sealed
+  ! SUDO_USER=caver sh /root/bad/setup.sh --country RO --device mandeye-direct-cm5 > /tmp/out 2>&1 || fail "a broken version was installed"
+  grep -q "Went back to: none" /tmp/out || { tail -15 /tmp/out; fail "did not go back"; }; [ ! -e /opt/mandeye/control_program ] && [ ! -e /opt/mandeye-gateway ] || fail "something is left"; ok "went back to nothing";;
+no_wifi_yet)  # the original recorder, no access point and no adapter
+  systemctl disable --now hostapd dnsmasq >/dev/null 2>&1; rm -f /etc/modules-load.d/hwsim.conf; sed -i "/^interface wlan0/,\$d" /etc/dhcpcd.conf; modprobe -r mac80211_hwsim || true
+  mkdir -p /etc/systemd/system/mandeye-wifi-again.service.d; printf '[Service]\nEnvironment=BUS=/\n' > /etc/systemd/system/mandeye-wifi-again.service.d/trial.conf
+  sums > /root/before; sync;;
+by_cable)
+  until_state recording; ! ls /sys/class/net/wlan* >/dev/null 2>&1 || fail "an adapter is there"
+  ! sh $setup --stop-recording > /tmp/out 2>&1 || fail "installed without a country"; grep -q country /tmp/out || fail "another reason"
+  sh $setup --country RO --stop-recording > /tmp/out 2>&1 || { tail /tmp/out; fail "installation"; }
+  grep -q 'no WiFi adapter yet' /tmp/out && grep -q '^mandeye://.*ssid=mandeye-....&' /tmp/out || { tail /tmp/out; fail "no code"; }; code > /root/first-code
+  ! cmp -s /root/ctl/control_program /opt/mandeye/control_program || fail "recorder not replaced"; until_state recording; ok "installed without an adapter";;
+by_cable_again) sh $setup --stop-recording > /tmp/out 2>&1 || { tail /tmp/out; fail "second installation"; }; code | cmp - /root/first-code || fail "another code"; ok "installed again without an adapter and without options, same code";;
+nothing_on_air) ! ip -4 address show dev lo | grep -q 10.55 || fail "the lent address is still there"; [ -z "$(systemctl list-units --failed --no-legend 'mandeye-*')" ] || fail "a service failed"; ok "no service failed";;
+bad_adapter)
+  mkdir -p /etc/systemd/system/mandeye-ap.service.d; printf '[Service]\nExecStart=\nExecStart=/bin/false\n' > /etc/systemd/system/mandeye-ap.service.d/trial.conf; systemctl daemon-reload
+  modprobe mac80211_hwsim; i=0; until journalctl -b -u mandeye-wifi-again -o cat --no-pager | grep -q 'does not start with the adapter'; do i=$((i + 1)); [ $i -lt 120 ] || fail "nothing said"; sleep 1; done
+  [ -d /etc/mandeye-remote/waiting ] || fail "waits no longer"; rm -r /etc/systemd/system/mandeye-ap.service.d; systemctl daemon-reload; ok "an adapter that does not work: goes on waiting";;
+no_adapter) modprobe -r mac80211_hwsim; sleep 3;;
+good_adapter|after_cut)
+  [ $1 = after_cut ] || modprobe mac80211_hwsim
+  i=0; while [ -d /etc/mandeye-remote/waiting ]; do i=$((i + 1)); [ $i -lt 90 ] || { journalctl -b -u mandeye-wifi-again -o cat --no-pager; fail "the access point did not start"; }; sleep 1; done
+  echo mac80211_hwsim > /etc/modules-load.d/hwsim.conf; echo etc/modules-load.d/hwsim.conf > /dev/null
+  code | cmp - /root/first-code || fail "another code than the one printed at the installation"; sleep 20; ! ip -4 address show dev wlan0 | grep 169.254 || fail "dhcpcd gives the adapter an address"; ok "the access point started $i s after the adapter came";;
+cut_plug) echo mac80211_hwsim > /etc/modules-load.d/hwsim.conf; sync
+  ( while ! grep -q '^interface=wlan' /etc/mandeye-remote/hostapd.conf 2>/dev/null; do :; done; echo b > /proc/sysrq-trigger ) & modprobe mac80211_hwsim; sleep 30; echo "  the power did not go off";;
 place)  # the controller as `make install` leaves it: no Debian package
   mkdir -p /opt/mandeye; cp /root/ctl/control_program /root/ctl/liblivox2_lib.so /opt/mandeye/
   for f in /root/ctl/*.so*; do case $f in */liblivox2_lib.so) ;; *) cp -a "$f" /usr/lib/;; esac; done; ldconfig
@@ -271,6 +342,7 @@ came_back)
 uninstall) mandeye-remote uninstall > /tmp/un 2>&1 || { cat /tmp/un; fail uninstall; }; sed 's/^/    /' /tmp/un;;
 same)
   sums > /root/after; ! diff /root/before /root/after | grep '^<' || fail "changed or removed something that was there before"
-  ! diff /root/before /root/after | grep '^>' | grep -iE 'mandeye|dhcpcd|hostapd|dnsmasq' || fail "left files behind"
+  # packages stay installed, with their files
+  ! diff /root/before /root/after | sed -n "s/^> [0-9a-f]*  //p" | grep -iE 'mandeye|dhcpcd|hostapd|dnsmasq|livox|lidar' | while read -r f; do dpkg -S "/$f" >/dev/null 2>&1 || echo "$f"; done | grep . || fail "left files behind"
   ok "every file as before";;
 esac

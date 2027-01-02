@@ -28,7 +28,7 @@ for suite in bookworm trixie; do
   jobs="${jobs:-} $!"
 done
 for j in $jobs; do wait "$j"; done
-# The recorder, for Bookworm only: its sources need libgpiod 1, and Trixie has version 2.
+# The recorder, built for Bookworm: its sources need libgpiod 1. Trixie has version 2, so there the old library comes with it.
 if [ "$arch" = arm64 ]; then
   recorder=$(for f in "$build"/mandeye-multisensor-*.deb; do basename "$f"; done | cut -d- -f4 | sort -u)
   [ "$(printf '%s\n' "$recorder" | wc -l)" = 1 ] || { echo "packages of more than one build in $build:" $recorder >&2; exit 1; }
@@ -43,6 +43,21 @@ else
     to=$out/controller/bookworm/${run##*/run-gcc-integration-}; mkdir -p "$to"; cp "$run/control_program" "$run/liblivox2_lib.so" "$to/"
   done
 fi
+# For a system without the recorder: its libraries, services and tools, as its own package has them
+mkdir -p "$out/recorder/opt" "$out/recorder/system"; cp "$here"/recorder/* "$out/recorder/"
+for deb in "$build"/mandeye-multisensor-*.deb; do
+  profile=${deb##*-"$(basename "$deb" | cut -d- -f4)"-}
+  docker run --rm -v "$deb:/c.deb:ro" -v "$out:/out" -e "ARCH=$arch" -e "TO=/out/controller/bookworm/${profile%%.h-*}" --user "$(id -u):$(id -g)" debian:bookworm-slim sh -ec '
+    mkdir /tmp/d; cd /tmp/d; dpkg-deb --fsys-tarfile /c.deb | tar x; rm -f opt/mandeye/control_program opt/mandeye/liblivox2_lib.so
+    cp etc/udev/rules.d/*.rules /out/recorder/; cp usr/lib/systemd/system/*.service /out/recorder/system/
+    cp opt/mandeye/*.conf opt/mandeye/*.sh /out/recorder/opt/
+    [ $ARCH = arm64 ] || exit 0  # the rest are programs for the Raspberry Pi
+    mkdir -p $TO/more/extras /out/recorder/opt/extras /out/recorder/opt/lib
+    for f in led_demo button_demo extras/mandeye_fake_pps extras/slave_pps; do mv opt/mandeye/$f $TO/more/$f; done
+    cp opt/mandeye/extras/* /out/recorder/opt/extras/; cp -L usr/lib/*.so.8 usr/lib/*_shared.so /out/recorder/opt/lib/'
+done
+if [ "$arch" != arm64 ]; then mkdir -p "$out/recorder/opt/lib"; cp -L "$build"/run-gcc-integration-mandeye-direct-cm5/*.so.8 "$build"/run-gcc-integration-mandeye-direct-cm5/*_shared.so "$out/recorder/opt/lib/"; fi
+mv "$out/packages/bookworm-$arch/recorder-lib" "$out/recorder/lib-trixie"
 for f in "$out"/controller/bookworm/*/control_program; do
   LC_ALL=C tr -c '[:print:]' '\n' < "$f" | grep -qx "$recorder" || { echo "$f does not say that it is build $recorder" >&2; exit 1; }
 done
@@ -53,4 +68,9 @@ tar cz --owner=0 --group=0 --numeric-owner -C "$dist" -f "$dist/$name.tgz" "$nam
 sed "s/@VERSION@/$version/; s/@ARCH@/$arch/; s/@SHA@/$(sha256sum "$dist/$name.tgz" | cut -d' ' -f1)/; s/@MB@/$(($(du -sk "$out" | cut -f1) / 1000 + 50))/" "$here/run-header.sh" | cat - "$dist/$name.tgz" > "$dist/$name.run"
 rm "$dist/$name.tgz"
 (cd "$dist" && sha256sum "$name.run" > "$name.run.sha256")
+if [ "$arch" = arm64 ]; then  # for a PC with a network cable to the scanner
+  rm -f "$dist/mandeye-scanner-$version-from-pc.zip"; folder=$(mktemp -d); mkdir "$folder/mandeye-scanner-$version"
+  cp "$here"/pc/* "$dist/$name.run" "$dist/$name.run.sha256" "$folder/mandeye-scanner-$version/"
+  (cd "$folder" && python3 -m zipfile -c "$dist/mandeye-scanner-$version-from-pc.zip" "mandeye-scanner-$version"); rm -r "$folder"
+fi
 cat "$out/RELEASE"; ls "$out/controller/bookworm"; du -h "$dist/$name.run"

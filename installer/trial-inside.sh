@@ -31,7 +31,7 @@ install)
   stand_ins
   printf '#!/bin/sh\nprintf "type AP\\nchannel 36\\n"\n' > /usr/local/bin/iw; chmod +x /usr/local/bin/iw  # no radio here
   sums > /before
-  ! sh /media/usb/bundle/setup.sh --country RO >/tmp/no 2>&1 || fail "ran without an adapter"
+  ! sh /media/usb/bundle/setup.sh >/tmp/no 2>&1 && grep -q country /tmp/no || fail "ran without a country"
   ! sh /media/usb/bundle/setup.sh --interface eth0 --country Romania >/tmp/no 2>&1 || fail "accepted a wrong country"
   sh /media/usb/bundle/setup.sh --check > /tmp/check; sums | cmp - /before || fail "--check changed something"
   grep -E "Version|Profile|Recorder|Libraries" /tmp/check | sed 's/^/  /'
@@ -41,7 +41,7 @@ install)
   grep -q '^mandeye://connect?url=http://10.55.0.1:8080&token=[0-9a-f]\{32\}&ssid=mandeye-....&password=[0-9a-f]\{16\}' /tmp/install || fail "no code printed"
   grep -q '█' /tmp/install || fail "no QR picture"
   dropin=/etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
-  if [ "$VERSION_CODENAME" = bookworm ]; then
+  if grep -q "Recorder:.*replaced" /tmp/check; then
     grep -q '=300$' $dropin || fail "the lidar does not rest"
     ! mandeye-remote rest 1h 2>/dev/null || fail "accepted a wrong time"
     mandeye-remote rest off >/dev/null
@@ -50,11 +50,12 @@ install)
   sh /media/usb/bundle/setup.sh --interface eth0 --country RO > /tmp/install2 2>&1 || fail "second installation"
   [ -z "$(find /opt/mandeye-gateway ! -perm -o=r | head -3)" ] || fail "second installation did not repair the rights"
   [ "$(grep ^mandeye: /tmp/install)" = "$(mandeye-remote qr | grep ^mandeye:)" ] || fail "second installation changed the code"
-  if [ "$VERSION_CODENAME" = bookworm ]; then
+  if grep -q "Recorder:.*replaced" /tmp/check; then
     grep -q '=0$' $dropin || fail "second installation changed the setting of the owner"
     ! cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller not replaced"
     ! ldd /opt/mandeye/control_program | grep 'not found' || fail "controller misses libraries"
   else cmp -s /ctl/control_program /opt/mandeye/control_program || fail "controller replaced by one that cannot start"; fi
+  grep -q "Recorder:.*replaced" /tmp/check || fail "recorder does not fit $VERSION_CODENAME: $(grep Recorder: /tmp/check)"
   dnsmasq --test --conf-file=/etc/mandeye-remote/dnsmasq.conf 2>&1 | sed 's/^/  dnsmasq: /'
   (timeout 5 hostapd /etc/mandeye-remote/hostapd.conf || true) > /tmp/hostapd 2>&1
   ! grep -iE "^Line|errors? found|unknown" /tmp/hostapd || fail "hostapd settings"
@@ -118,7 +119,7 @@ update)  # from the older bundle in /old to /new.run
   python3 -c 'import json, sys, tomllib, urllib.request as u; t = tomllib.load(open("/etc/mandeye-gateway.toml", "rb"))["token"]
 assert json.load(u.urlopen(u.Request("http://10.55.0.1:8080/v1/info", headers={"X-Mandeye-Token": t})))["gateway_version"] == sys.argv[1]' "$v" || fail "another version answers"
   sh /new.run > /tmp/again 2>&1 || { tail /tmp/again; fail "the same version again"; }
-  sh /new.run --check | grep -qE "Recorder: +stays as it is: (it is up to date|there is none)" || fail "would replace the same recorder"
+  sh /new.run --check | grep -qE "Recorder: +stays as it is: (it is up to date|there is none|it was not replaced at the installation)" || fail "would replace the same recorder"
   if [ "$was" != "$v" ]; then  # an older one only on purpose
     sed -i '1s/.*/__version__ = "99.0"/' /opt/mandeye-gateway/mandeye_gateway/__init__.py; ! sh /new.run > /tmp/no 2>&1 && grep -q -- --older /tmp/no || fail "went to an older version unasked"
     sed -i "1s/.*/__version__ = \"$v\"/" /opt/mandeye-gateway/mandeye_gateway/__init__.py

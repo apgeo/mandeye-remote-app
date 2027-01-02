@@ -2,7 +2,7 @@
   "expo": {
     "name": "MANDEYE remote",
     "slug": "mandeye-remote",
-    "version": "0.4.12",
+    "version": "0.4.13",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "android": {
@@ -14,7 +14,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "io.github.apgeo.mandeyeremote",
-      "versionCode": 15,
+      "versionCode": 16,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",

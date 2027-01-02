@@ -2,8 +2,10 @@
 # Keeps the scanner's WiFi visible. usage: mandeye-usb-wifi stick | adapter | status
 #   stick    at start: USB 3 disturbs WiFi at 2.4 GHz beside it, so a stick that runs as USB 3 is changed to USB 2,
 #            which is still far faster than a recording. If the stick does not come back that way, USB 3 is switched on again.
-#   adapter  the WiFi adapter was plugged in again: hostapd does not notice that and would stay silent
+#   adapter  the WiFi adapter was plugged in again: hostapd does not notice that and would stay silent.
+#            The first one after an installation without adapter: the access point that is prepared gets its name and starts
 sys=${SYS:-/sys/bus/usb/devices} mounts=${MOUNTS:-/proc/mounts} wait=${WAIT:-8}
+waiting=/etc/mandeye-remote/waiting
 say() { echo "$*"; }
 
 # prints the USB devices that are disks and sit directly in the scanner. $1: 3 or 2, their USB mode
@@ -14,6 +16,37 @@ disks() {
     speed=$(cat "$d/speed"); mode=2; [ "${speed%%.*}" -lt 5000 ] || mode=3
     [ "$mode" != "$1" ] || echo "$d"
   done
+}
+first() {  # an access point waits for an adapter. If it does not start with this one, it goes on waiting for another
+  iface=
+  for d in "${NET:-/sys/class/net}"/*/phy80211; do
+    [ -e "$d" ] || continue
+    d=${d%/phy80211}
+    case $(readlink -f "$d") in *"${BUS:-/usb}"*) iface=${d##*/}; break;; esac
+  done
+  [ -n "$iface" ] || { say "no USB WiFi adapter yet"; return 0; }
+  exec 9> /run/mandeye-remote.lock; flock 9  # an installation may be running
+  [ -d $waiting ] || return 0
+  device=$(printf '%s' "$iface" | sed 's/-/\\\\x2d/g')
+  put() { (umask 077; sed "s/@IFACE@/$iface/g; s/@DEVICE@/$device/g" "$waiting/$1" > "$2"); chmod "$3" "$2"; }
+  put hostapd.conf /etc/mandeye-remote/hostapd.conf 600; put dnsmasq.conf /etc/mandeye-remote/dnsmasq.conf 644
+  put nftables.conf /etc/mandeye-remote/nftables.conf 644; put network.sh /etc/mandeye-remote/network.sh 755
+  own="mandeye-ap-net.service mandeye-ap.service mandeye-ap-dhcp.service"
+  for s in $own; do put $s /etc/systemd/system/$s 644; done
+  if [ -d /etc/NetworkManager/conf.d ]; then
+    printf '[keyfile]\nunmanaged-devices=interface-name:%s\n' "$iface" > /etc/NetworkManager/conf.d/mandeye-remote.conf
+    systemctl try-reload-or-restart NetworkManager.service
+  fi
+  systemctl daemon-reload
+  if /etc/mandeye-remote/wifi-switch own > /var/lib/mandeye-remote/wifi-switch.log 2>&1 9>&-; then
+    put 90-mandeye-wifi.rules /etc/udev/rules.d/90-mandeye-wifi.rules 644; udevadm control --reload
+    sync; rm -rf $waiting; sync
+    say "first WiFi adapter, $iface: $(tail -1 /var/lib/mandeye-remote/wifi-switch.log)"
+  else
+    # shellcheck disable=SC2086
+    systemctl disable --now $own 2>/dev/null
+    say "WARNING the access point does not start with the adapter $iface, see /var/lib/mandeye-remote/wifi-switch.log. The next adapter is tried again"
+  fi
 }
 blocks() { find "$(readlink -f "$1")/" -type d -path '*/block/sd*' -prune 2>/dev/null | sed 's,.*/,,'; }
 count() { disks "$1" | wc -l; }
@@ -40,9 +73,10 @@ stick)
   exit 0;;
 adapter)
   sleep 2
+  if [ -d $waiting ]; then first; exit 0; fi
   if systemctl is-active --quiet hostapd.service; then systemctl restart hostapd.service && say "WiFi adapter plugged in again: hostapd restarted"; fi;;
 status)
   for m in 2 3; do for d in $(disks $m); do say "stick at ${d##*/}: USB $m"; done; done
   journalctl -b -u mandeye-usb-stick -u mandeye-wifi-again --no-pager -o short-monotonic;;
-*) sed -n '2,5s/^# //p' "$0"; exit 2;;
+*) sed -n '2,6s/^# //p' "$0"; exit 2;;
 esac

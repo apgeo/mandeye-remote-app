@@ -1,0 +1,21 @@
+#!/bin/sh
+# usage: mandeye-stick PARTITION USER   mounts a USB stick at /media/usb, where the recorder writes. Only the first one.
+set -eu
+dev=/dev/$1; to=/media/usb
+# a scanner that starts from a USB disk: its own partitions are not the stick
+disk() { readlink -f "$1/.." || true; }
+if findmnt -n -S "$dev" > /dev/null || [ "$(disk "/sys/class/block/$1")" = "$(disk "/sys/dev/block/$(findmnt -n -o MAJ:MIN / | tr -d ' ')")" ]; then
+  echo "$dev belongs to the system, it is left alone"; exit 0
+fi
+if findmnt -n "$to" > /dev/null; then echo "$to is in use, $dev is left alone"; exit 0; fi
+type=$(blkid -o value -s TYPE "$dev")
+options=sync,noexec,nodev,nosuid,noatime  # written at once, because sticks are pulled out
+case $type in
+  vfat|exfat) options=$options,umask=000;;
+  ntfs) type=ntfs3 options=$options,umask=000;;
+  ext2|ext3|ext4) ;;
+  *) echo "$dev: $type is not supported, use exFAT or FAT32"; exit 0;;
+esac
+mkdir -p "$to"; mount -t "$type" -o "$options" "$dev" "$to"
+case $type in ext*) chown "$2" "$to";; esac
+echo "$dev ($type) is at $to"

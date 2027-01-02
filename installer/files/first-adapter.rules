@@ -1,0 +1,2 @@
+# In place of 90-mandeye-wifi.rules after an installation without adapter. Whether it hangs on USB is looked at by mandeye-usb-wifi.
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mandeye-wifi-again.service"
