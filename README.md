@@ -1,6 +1,6 @@
 # MANDEYE remote
 
-Phone control for the MANDEYE lidar scanner (`mandeye_controller`): start, stop, still scan, and an alert when a
+Mobile phone control app for the MANDEYE lidar scanner (`mandeye_controller`): start, stop, still scan, and an alert when a
 recording is at risk, and a live view of what the lidar sees, with a growing map as a preview. "Statistics" and "Logs" in the
 settings of the app show how the scanner is doing, see below. Tried with a simulated scanner and with one real scanner (Compute Module 5, Livox Mid-360L).
 
@@ -52,6 +52,20 @@ Points are random, unless a file is played: an invented cave with a known path, 
     python app/trial/phone.py build/run-gcc-integration-mandeye-direct-cm5 <apk>        # the real app on an emulator, every function and fault
     python app/trial/soak.py build/run-gcc-integration-mandeye-direct-cm5 <apk> 120 <folder>    # two hours, with and without the app
     installer/trial.sh <amd64 bundle> build/run-gcc-main-mandeye-direct-cm5
+    installer/trial-update.sh <amd64 .run> build/run-gcc-main-mandeye-direct-cm5 <older amd64 bundles>
+    installer/trial-system.sh <amd64 bundle> build/run-gcc-main-mandeye-direct-cm5 [<older amd64 bundles>]      # a whole virtual scanner
+
+## Sounds of warnings
+
+Settings, Warnings, "Sounds and voice" in the Android app. There are six groups of messages, each with a sound of its own and a voice that says what is wrong; one message
+can differ from its group. To choose from: silent, eight built-in sounds, an own recording, a sound of the phone.
+
+- What puts a recording at risk uses the alarm volume, so it is heard on silent too, and sounds again until somebody taps it or touches the app, 20 seconds at most.
+  With the alarm volume at 0 it uses that of notifications. Everything else sounds once, with the volume of notifications.
+- "Do not disturb" with total silence, and notifications that are switched off in Android, stay silent; way and map vibrate even so. During a phone call or a voice note the phone only vibrates.
+- `SoundPolicy.kt` decides what sounds when, `SoundSettings.kt` what it sounds like, `Announcer.kt` plays it. Its log: `adb logcat -s Sounds`.
+- The messages, their groups and the sentences are in `app/modules/scanner-link/android/src/main/assets/sounds/messages.json`. `app/sounds/make.py` makes the files from them.
+  A new alert of the scanner needs an entry there; until then it sounds without words.
 
 ## Logs and statistics
 
@@ -62,7 +76,23 @@ Settings, Scanner. Nothing is gathered in advance: the scanner reads something o
 - **Logs:** the system log of this and earlier starts by part (recorder, phone service, live view, WiFi, time service, system), and "Lidar events",
   a list in plain words made from them. During a recording only the newest 500 lines are looked at, one question at a time, with the lowest priority.
 - "Save everything" makes one text file on the phone for somebody who helps. Look through it before you give it away, see [SECURITY.md](SECURITY.md).
+- Optional services of the recorder, such as for a camera, that fail again and again because their hardware is missing are named in the statistics.
+  `sudo mandeye-remote extras` on the scanner lists them, `extras camera0 off` switches one off. The app cannot do that.
 - Both can be switched off there, for every phone. `sudo mandeye-remote statistics off` and `logs off` on the scanner forbid them, so that the app cannot allow them.
+
+## Check of a recording, telemetry
+
+- **"Check the recording"** in the summary and in the details of a survey: the scanner goes through all files and says whether they are complete, whether
+  the lidar sent everything (points and motion data), and whether the clocks ran evenly. Only while nothing is recorded; about a second per hour of recording
+  on a PC. What cannot be known is said to be unknown: newer recorders leave out points without an echo, often more than half, so whether any
+  were lost in the first file of a recording nobody can say. The limits are in `[check]` of the settings of the service. By hand, also on a PC with a copy of the files:
+
+      cd gateway && python3 -m mandeye_gateway.check /media/usb/continousScanning_0003        # --files: a line for each file, --json
+- **Telemetry** (Settings, Scanner; off, the next recording only, or always; off as delivered): one line per second of a recording in
+  `notes/<recording>_<id>_telemetry.csv` on the stick, about 0.5 MB per hour. The names of the columns contain the units. Three clocks: `time_utc`,
+  `lidar_time_s` (the times in the point and motion files) and `since_start_s`; `file` is the number of the point file being filled. Together they lead from a bend in the map
+  to what happened at that moment. The oldest of these files go when they exceed `[telemetry] most_mb`; nothing is written when the stick is almost full.
+  `sudo mandeye-remote telemetry off` forbids it for every phone.
 
 ## Web version
 

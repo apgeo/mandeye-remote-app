@@ -7,17 +7,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 
-/** Sound, vibration and notifications for the events of the calculation. Each event says itself which of them it wants. */
+/** Notifications for the events of the calculation, and sound and vibration by [Announcer]. Each event says itself which of them it wants. */
 class Teller(private val context: Context) {
   private val manager = NotificationManagerCompat.from(context)
   private class Shown(val text: String, val began: Long)
@@ -25,9 +21,10 @@ class Teller(private val context: Context) {
   private val posted = mutableSetOf<String>()
 
   init {
+    Announcer.prepare(context)
     if (Build.VERSION.SDK_INT >= 26) {
       // Silent, because sound and vibration are made here, as the settings say.
-      manager.createNotificationChannel(NotificationChannel(CHANNEL, "Way and map", NotificationManager.IMPORTANCE_DEFAULT).apply {
+      manager.createNotificationChannel(NotificationChannel(Announcer.WAY, "Way and map", NotificationManager.IMPORTANCE_DEFAULT).apply {
         setSound(null, null)
         enableVibration(false)
         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -39,14 +36,14 @@ class Teller(private val context: Context) {
   @Synchronized fun tell(event: JSONObject, at: Long, goesOn: Boolean = true) {
     val kind = event.getString("kind")
     if (event.getString("phase") == "end") {
+      Announcer.over("way:$kind")
       val was = shown.remove(kind) ?: return
       // Opened or dismissed: it must not come back.
       if (context.getSystemService(NotificationManager::class.java).activeNotifications.none { it.tag == kind && it.id == ID }) return
       notice(kind, afterwards(kind, was.text, was.began, goesOn), true)
       return
     }
-    if (event.getBoolean("sound")) beep()
-    if (event.getBoolean("vibrate")) vibrate()
+    Announcer.way(kind, event.getBoolean("sound"), event.getBoolean("vibrate"))
     if (event.getBoolean("notify")) {
       val text = event.getString("text")
       shown[kind] = Shown(text, shown[kind]?.began ?: at)
@@ -56,33 +53,16 @@ class Teller(private val context: Context) {
 
   @Synchronized fun quiet() {
     posted.forEach { manager.cancel(it, ID) }
+    shown.keys.forEach { Announcer.over("way:$it") }
     posted.clear()
     shown.clear()
-  }
-
-  private fun beep() {
-    try {
-      val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
-      tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 400)
-      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 600)
-    } catch (_: RuntimeException) {
-      // no free sound channel
-    }
-  }
-
-  private fun vibrate() {
-    @Suppress("DEPRECATION")
-    val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-    val pattern = longArrayOf(0, 500, 200, 500)
-    @Suppress("DEPRECATION")
-    if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1)) else v.vibrate(pattern, -1)
   }
 
   private fun notice(kind: String, text: String, silent: Boolean) {
     if (Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     posted += kind
-    manager.notify(kind, ID, NotificationCompat.Builder(context, CHANNEL)
+    manager.notify(kind, ID, NotificationCompat.Builder(context, Announcer.WAY)
       .setSmallIcon(R.drawable.scanner_link)
       .setContentTitle("Way and map")
       .setContentText(text)
@@ -97,7 +77,6 @@ class Teller(private val context: Context) {
   }
 
   private companion object {
-    const val CHANNEL = "odometry"
     const val ID = 3
   }
 }

@@ -30,8 +30,8 @@ add_subdirectory(${PARTY}/oneTBB oneTBB EXCLUDE_FROM_ALL)
 
 set(STEP1 ${PARTY}/hdmapping/apps/lidar_odometry_step_1)
 add_library(hdmapping_core STATIC
-  ${STEP1}/lidar_odometry_utils.cpp ${STEP1}/lidar_odometry_utils_optimizers.cpp ${STEP1}/pose_chain_solver.cpp ${STEP1}/points_global_spill.cpp
-  ${PARTY}/hdmapping/core/src/hash_utils.cpp ${PARTY}/hdmapping/core/src/imu_preintegration.cpp
+  ${STEP1}/lidar_odometry_utils.cpp ${STEP1}/lidar_odometry_utils_optimizers.cpp ${STEP1}/pose_chain_solver.cpp ${STEP1}/points_global_spill.cpp ${STEP1}/sum_lidar_hessian.cpp
+  ${PARTY}/hdmapping/core/src/hash_utils.cpp ${PARTY}/hdmapping/core/src/imu_preintegration.cpp ${PARTY}/hdmapping/core/src/lidar_hessian.cpp
   ${PARTY}/Fusion/Fusion/FusionAhrs.c ${PARTY}/Fusion/Fusion/FusionCompass.c ${PARTY}/vqf/vqf/cpp/vqf.cpp stubs/unused.cpp)
 target_include_directories(hdmapping_core SYSTEM PUBLIC
   stubs ${STEP1} ${PARTY}/hdmapping/core/include ${PARTY}/hdmapping/shared/include ${PARTY}/hdmapping/3rdparty ${PARTY}/eigen

@@ -23,6 +23,8 @@
 //   mandeye-odometry speed [--minutes M]     the trial of the app: every preset, then the chosen one at real speed
 //   mandeye-odometry faults [--only NAME]                causes every fault and shows what is reported, and after how long
 //   mandeye-odometry settings                all settings with their defaults
+//   mandeye-odometry follow [--heat FILE]    for the scanner: messages of /v1/chunks come on the standard input, those of /v1/map go to the
+//       standard output. --heat: temperature in 1/1000 degrees. Started by gateway/mandeye_gateway/live.py
 //
 // For all: --settings FILE.json, and --set group.name=value as often as needed, for example
 //   --set quality=precise --set presets.precise.repetitions=50
@@ -31,13 +33,18 @@
 #include "places.h"
 #include "trial.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <sys/resource.h>
+#include <thread>
 
 using namespace live;
 
@@ -512,6 +519,116 @@ int faults(const Arguments& a)
     }
     return missing ? 1 : 0;
 }
+//! What has arrived and is not calculated yet. A thread reads, so that the calculation knows how far it is behind.
+class Arrived
+{
+public:
+    void read(std::istream& in)
+    {
+        std::vector<uint8_t> message(8);
+        while (in.read(reinterpret_cast<char*>(message.data()), 8))
+        {
+            uint32_t size;
+            std::memcpy(&size, message.data() + 4, 4);
+            if (size > 10'000'000)
+                break; // not a message
+            message.resize(8 + size);
+            if (!in.read(reinterpret_cast<char*>(message.data() + 8), size))
+                break;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                changed_.wait(lock, [&] { return waiting_.size() < 300; }); // half a minute; the rest waits in the service, which says what it has to leave out
+                waiting_.push_back(message);
+            }
+            changed_.notify_all();
+            message.resize(8);
+        }
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ended_ = true;
+        changed_.notify_all();
+    }
+    enum class Next
+    {
+        Message,
+        Silence, // nothing for a second
+        End
+    };
+    Next next(std::vector<uint8_t>& message, size_t& behind)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait_for(lock, std::chrono::seconds(1), [&] { return ended_ || !waiting_.empty(); });
+        if (ended_) // whoever wanted the rest is gone
+            return Next::End;
+        if (waiting_.empty())
+            return Next::Silence;
+        message = std::move(waiting_.front());
+        waiting_.pop_front();
+        behind = waiting_.size();
+        changed_.notify_all();
+        return Next::Message;
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::deque<std::vector<uint8_t>> waiting_;
+    bool ended_ = false;
+};
+
+//! Android's scale, which the choice of the preset is made for: 1 warm, 3 too hot.
+int heat(const std::string& file)
+{
+    long t = 0;
+    std::ifstream(file) >> t;
+    return t >= 78'000 ? 3 : t >= 70'000 ? 1 : 0;
+}
+
+int follow(const Arguments& a)
+{
+    const Settings settings(a.settings.dump());
+    Live live(settings);
+    const double length = settings.number("calculation", "samples_per_chunk") * 0.005; // s
+    const auto put = [](const std::vector<uint8_t>& out) { return std::fwrite(out.data(), 1, out.size(), stdout) == out.size() && !std::fflush(stdout); };
+    Arrived arrived;
+    std::thread([&] { arrived.read(std::cin); }).detach();
+    std::vector<uint8_t> message, place; // the last MPP1
+    const std::string file = option(a, "heat");
+    double looked = -10;
+    std::string preset;
+    for (bool good = put(live.take_messages()); good;)
+    {
+        size_t behind = 0;
+        const Arrived::Next next = arrived.next(message, behind);
+        if (next == Arrived::Next::End)
+            break;
+        if (next == Arrived::Next::Silence)
+        {
+            if (place.empty())
+                place = { 'M', 'P', 'P', '1', 48, 0, 0, 0 }, place.resize(56), place[8 + 8 + 8 + 12 + 12 + 3] = 0x3F, place[8 + 8 + 8 + 12 + 12 + 2] = 0x80; // no turn: w is 1
+            std::memset(place.data() + 16, 0, 4); // waiting for the lidar
+            good = put(place);
+            continue;
+        }
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!file.empty() && now - looked > 5)
+            live.heat(heat(file)), looked = now;
+        live.add(message.data(), message.size(), behind * length);
+        live.take_events();
+        const std::vector<uint8_t> out = live.take_messages();
+        for (size_t i = 0; i + 8 <= out.size();)
+        {
+            uint32_t size;
+            std::memcpy(&size, out.data() + i + 4, 4);
+            if (!std::memcmp(out.data() + i, "MPP1", 4))
+                place.assign(out.begin() + i, out.begin() + i + 8 + size);
+            i += 8 + size;
+        }
+        good = put(out);
+        if (const auto n = nlohmann::json::parse(live.numbers()); n.contains("preset") && n["preset"] != preset)
+            std::fprintf(stderr, "preset %s%s%s\n", (preset = n["preset"]).c_str(), n.value("reason", "").empty() ? "" : ": ", n.value("reason", "").c_str());
+    }
+    std::_Exit(0); // the reading thread may still wait
+}
 } // namespace
 
 int main(int n, char** v)
@@ -535,9 +652,11 @@ int main(int n, char** v)
             return speed(a);
         if (a.command == "faults")
             return faults(a);
+        if (a.command == "follow")
+            return follow(a);
         if (a.command == "settings")
             return std::printf("%s\n", Settings(a.settings.dump()).all().dump(2).c_str()) < 0;
-        std::fprintf(stderr, "usage: mandeye-odometry play FILE.replay | speed | faults | settings   (see the top of tool/main.cpp)\n");
+        std::fprintf(stderr, "usage: mandeye-odometry play FILE.replay | speed | faults | settings | follow   (see the top of tool/main.cpp)\n");
         return 2;
     }
     catch (const std::exception& e)

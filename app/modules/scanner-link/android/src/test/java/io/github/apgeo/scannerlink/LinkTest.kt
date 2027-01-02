@@ -3,6 +3,7 @@ package io.github.apgeo.scannerlink
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,6 +16,32 @@ class LinkTest {
     }))
 
   private fun keys(notices: List<Notice>) = notices.map { (if (it is Notice.Show) "+" else "-") + it.key }
+
+  @Test fun `the app was ended in a recording, and the scanner is not heard any more`() {
+    val again = AlertPolicy(60_000, busy = true)
+    assertTrue(again.isBusy && again.isAtRisk)
+    assertEquals(emptyList<Notice>(), again.onLost(1_000))
+    assertEquals(listOf("+link_lost"), keys(again.onLost(61_000)))
+    assertEquals(emptyList<Notice>(), policy.onLost(1_000) + policy.onLost(61_000)) // nothing ran
+    assertEquals(listOf("-link_lost"), keys(again.onStatus(status("idle"))))
+    assertFalse(again.isBusy || again.isAtRisk)
+  }
+
+  @Test fun `no contact is told once for a recording, however often Android ends the app`() {
+    val first = AlertPolicy(60_000, busy = true)
+    first.onLost(1_000)
+    assertFalse(first.isLostTold)
+    first.onLost(61_000)
+    assertTrue(first.isLostTold)
+    val again = AlertPolicy(60_000, busy = true, lostTold = true)
+    assertEquals(emptyList<Notice>(), again.onLost(1_000) + again.onLost(3_600_000))
+    assertTrue(again.isBusy && again.isLostTold)
+    assertEquals(listOf("-link_lost"), keys(again.onStatus(status("recording")))) // it may still be there from before
+    assertFalse(again.isLostTold)
+    again.onLost(4_000_000)
+    assertEquals(listOf("+link_lost"), keys(again.onLost(4_060_000)))
+    assertFalse(AlertPolicy(60_000, busy = false, lostTold = true).isLostTold)
+  }
 
   @Test fun `every state has a label and no notice`() {
     for (state in AlertPolicy.LABELS.keys) {
@@ -58,6 +85,41 @@ class LinkTest {
     assertEquals(emptyList<Notice>(), policy.onLost(90_000))
     assertEquals(listOf("-link_lost"), keys(policy.onStatus(status("recording"))))
     assertEquals(emptyList<Notice>(), policy.onLost(100_000))
+  }
+
+  private fun shown(state: String, vararg codes: String, recording: Boolean = false, severity: String = "critical") =
+    policy.onStatus(status(state, *codes.map { Triple(it, severity, null) }.toTypedArray()).put("recording", if (recording) JSONObject() else JSONObject.NULL))
+      .filterIsInstance<Notice.Show>().associate { it.code to it.atRisk }
+
+  @Test fun `only what is critical and concerns a recording puts it at risk`() {
+    assertEquals(mapOf("lidar_lost" to false), shown("idle", "lidar_lost"))
+    assertEquals(mapOf("save_failed" to true), shown("recording", "lidar_lost", "save_failed", recording = true))
+    assertEquals(mapOf("hot" to false), shown("recording", "hot", recording = true, severity = "warning"))
+    shown("saving")
+    shown("idle")
+    assertEquals(mapOf("storage_missing" to false), shown("idle", "storage_missing"))
+  }
+
+  @Test fun `a recording that broke off is at risk until the scanner is well again`() {
+    shown("recording", recording = true)
+    assertEquals(mapOf("stopped_unexpectedly" to true), shown("lidar_error", "stopped_unexpectedly"))
+    assertEquals(mapOf("lidar_lost" to true), shown("lidar_error", "stopped_unexpectedly", "lidar_lost"))
+    shown("idle")
+    assertEquals(mapOf("lidar_lost" to false), shown("lidar_error", "lidar_lost"))
+    shown("recording", recording = true)
+    assertEquals(mapOf("stopped_unexpectedly" to true), shown("idle", "stopped_unexpectedly"))
+    shown("recording", recording = true)
+    shown("offline")
+    assertEquals(mapOf("controller_restarted" to true), shown("starting", "controller_restarted"))
+  }
+
+  @Test fun `an alert says its code and since when, whichever lidar it is`() {
+    val s = status("recording", Triple("lidar_lost", "critical", "A"))
+    s.getJSONArray("alerts").getJSONObject(0).put("since_s", 12.5)
+    val n = policy.onStatus(s).single() as Notice.Show
+    assertEquals("lidar_lost:A lidar_lost 12.5", "${n.key} ${n.code} ${n.sinceS}")
+    policy.onLost(0)
+    assertTrue((policy.onLost(60_000).single() as Notice.Show).atRisk)
   }
 
   @Test fun `waking the lidar belongs to the recording`() {

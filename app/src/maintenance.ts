@@ -1,5 +1,7 @@
 // Statistics and logs of the scanner: what is asked, and how it is said. No React here, so it can be checked directly.
 import { alertTitle, duration, type Info, minutes, type Schemas, size, type Status, type Survey } from './view.ts';
+import type { MapMethod, Method } from './mapMethod.ts';
+import type { RecordingCheck, Telemetry, TelemetryMode } from './recordingCheck.ts';
 
 export type Statistics = Schemas['Statistics'];
 export type Switches = Schemas['Switches'];
@@ -19,6 +21,14 @@ export interface Maintenance {
   starts(): Promise<LogStarts>;
   log(part: LogPart, start: number, warningsOnly: boolean): Promise<Log>;
   lidarEvents(start: number): Promise<LidarEvents>;
+  /** How far the check of a recording is, or what it found. It goes on only while it is asked again. again: not what it found before */
+  check(survey: string, again?: boolean): Promise<RecordingCheck>;
+  telemetry(): Promise<Telemetry>;
+  /** For every phone */
+  setTelemetry(mode: TelemetryMode): Promise<Telemetry>;
+  mapMethod(): Promise<MapMethod>;
+  /** For every phone. The map begins again within a few seconds */
+  setMapMethod(method: Method): Promise<MapMethod>;
   /** The newest status file that the recorder wrote beside a recording, without places. null: there is none */
   newestStatusFile(): Promise<{ path: string; content: unknown } | null>;
 }
@@ -32,6 +42,11 @@ export const maintenance = (ask: Ask): Maintenance => ({
   starts: () => ask('GET', '/v1/logs/starts'),
   log: (part, start, warningsOnly) => ask('GET', `/v1/logs?part=${part}&start=${start}&level=${warningsOnly ? 'warnings' : 'all'}`),
   lidarEvents: (start) => ask('GET', `/v1/logs/lidar?start=${start}`),
+  check: (survey, again) => ask('GET', `/v1/surveys/${encodeURIComponent(survey)}/check${again ? '?again=true' : ''}`),
+  telemetry: () => ask('GET', '/v1/telemetry'),
+  setTelemetry: (mode) => ask('PUT', '/v1/telemetry', { mode }),
+  mapMethod: () => ask('GET', '/v1/map-method'),
+  setMapMethod: (method) => ask('PUT', '/v1/map-method', { method }),
   async newestStatusFile() {
     const { surveys } = await ask<{ surveys: Survey[] }>('GET', '/v1/surveys');
     const newest = surveys.find((x) => !x.active);
@@ -57,6 +72,20 @@ export type Line = { name: string; value: string; bad?: boolean };
 export type Group = { title: string; note?: string; lines: Line[] };
 
 export const SERVICES: Record<Statistics['services'][number]['name'], string> = { recorder: 'Recorder', phone: 'Phone service', live: 'Live view and map', time: 'Time for the lidar' };
+
+type Extra = NonNullable<Statistics['extras']>[number];
+export const EXTRAS: Record<Extra['name'], string> = {
+  gnss: 'GNSS receiver', camera0: 'Camera', camera1: 'Second camera', picamera: 'Camera (picamera)', 'picamera-ftp': 'Camera settings over FTP', thermal: 'Thermal camera',
+  murata: 'Extra motion sensor', display: 'Display', 'fake-pps': 'Time signal for the lidar', 'slave-pps': 'Time from GNSS',
+};
+const FOR_TIME = ['fake-pps', 'slave-pps'];  // mandeye-remote does not switch these
+function extrasNote(extras: Extra[]) {
+  const time = extras.some((e) => FOR_TIME.includes(e.name)), others = extras.some((e) => !FOR_TIME.includes(e.name));
+  return ['They start again and again, mostly because their hardware is not there.',
+    others && 'The recording works without cameras, displays and receivers. To switch one off, on the scanner itself: sudo mandeye-remote extras.',
+    time && 'The time services can give the lidar its time, so they are not switched off that way.'].filter(Boolean).join(' ');
+}
+const REASONS = { no_camera: 'no camera found', no_device: 'device not found' };
 
 const NONE = '–';
 const say = (n: number | null | undefined, unit: string, digits = 0) => (n == null ? NONE : `${n.toFixed(digits)}${unit}`);
@@ -102,6 +131,9 @@ export function groups(x: Statistics, rest: Status['lidar_rest'] = null): Group[
       name: SERVICES[p.name] ?? p.name, bad: p.running === false || !!p.restarts,
       value: p.running === false ? 'does not run' : p.running == null && p.cpu == null && p.memory_mb == null ? NONE : `${say(p.cpu, ' %')} · ${say(p.memory_mb, ' MB')} · ${duration(p.running_s)}${p.restarts == null ? ` · ${NONE}` : p.restarts ? ` · ${p.restarts} restart${p.restarts === 1 ? '' : 's'}` : ''}`,
     })) },
+    ...(x.extras?.length ? [{ title: 'Extra services that fail', note: extrasNote(x.extras), lines: x.extras.map((e) => ({
+      name: EXTRAS[e.name] ?? e.name, bad: true, value: `${e.reason ? REASONS[e.reason] ?? 'fails' : 'fails'} · ${e.restarts} restart${e.restarts === 1 ? '' : 's'}`,
+    })) }] : []),
     { title: 'Other programs that use most', lines: x.processes.map((p) => ({ name: p.name, value: `${say(p.cpu, ' %')} · ${say(p.memory_mb, ' MB')}` })) },
     { title: 'WiFi to this phone', note: wifi ? undefined : 'Not known: this phone is not in the scanner\'s own WiFi, or its adapter does not tell.', lines: wifi ? [
       { name: 'Signal', value: signal == null ? NONE : `${signal} dBm, ${signal >= -60 ? 'good' : signal >= -72 ? 'fair' : 'weak'}`, bad: signal != null && signal < -72 },

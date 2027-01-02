@@ -1,0 +1,17 @@
+[Unit]
+Description=MANDEYE: goes back when an update was interrupted, for example by a power cut
+DefaultDependencies=no
+ConditionPathExists=/var/lib/mandeye-remote/update/pending
+RequiresMountsFor=/var/lib/mandeye-remote /opt /etc /usr/local/sbin
+After=local-fs.target systemd-remount-fs.service
+# before any service begins, so that none runs with half of the files
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /var/lib/mandeye-remote/update/back.sh boot
+TimeoutStartSec=300
+
+[Install]
+WantedBy=sysinit.target

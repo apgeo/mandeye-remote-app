@@ -354,6 +354,39 @@ def dirty(s):
 
 # name: (what to do, controller, settings, state to wait for)
 RPI5, CM5 = "mandeye-standard-rpi5", "mandeye-direct-cm5"
+def checks(*faults):
+    """What the check of a recording says after each of these faults, with telemetry"""
+    def trial(s):
+        s.call("PUT", "/v1/telemetry", {"mode": "always"})
+        said = {}
+        for fault in ("none", *faults):
+            s.command("start")
+            time.sleep(12)
+            if fault != "none":
+                s.fault(fault)
+                time.sleep(4 if fault.startswith("no_") else 12)
+                if fault != "crash":
+                    s.fault(fault, "off")
+            time.sleep(8)
+            if s.status()["state"] == "recording":
+                s.command("stop")
+            s.state("idle", 60)
+            s.until("survey closed", lambda _: not s.call("GET", "/v1/surveys")["surveys"][0]["active"], 10)
+            survey = s.call("GET", "/v1/surveys")["surveys"][0]
+            start = time.time()
+            while (answer := s.call("GET", f"/v1/surveys/{survey['id']}/check"))["state"] != "done":
+                assert time.time() - start < 20, answer
+                time.sleep(0.3)
+            check("RecordingCheck", answer)
+            said[fault] = answer["verdict"], {r["code"] for r in answer["reasons"]}
+            print(fault, answer["verdict"], [r["text"] for r in answer["reasons"]], answer["values"], flush=True)
+        for fault, (verdict, code) in {"none": ("good", None), "no_points": ("bad", "points_missing"), "no_imu": ("bad", "motion_missing"), "full_disk": ("bad", None), "slow_disk": ("good", "save_slow")}.items():
+            if fault in said:
+                assert said[fault][0] == verdict and (code is None or code in said[fault][1]), (fault, said[fault])
+        return ", ".join(f"{fault}: {verdict}" for fault, (verdict, _) in said.items())
+    return trial
+
+
 TRIALS = {
     "normal": (normal, RPI5, {}, "idle"),
     "silent": (lidar_fault("silent", "lidar_lost", "imu_lost"), RPI5, {}, "idle"),
@@ -376,6 +409,8 @@ TRIALS = {
     "rest_no_power": (rest_no_power, RPI5, {"REST_AFTER_S": 5}, "idle"),
     "reports": (reports, RPI5, {}, "idle"),
     "dirty": (dirty, RPI5, {"DIRTY_WINDOW_S": 20.0}, "idle"),
+    "checks": (checks("no_points", "no_imu", "slow_disk", "full_disk", "crash"), RPI5, {"DISK_MB": 2500}, "idle"),
+    "original_checks": (checks("no_points", "full_disk"), "main-" + RPI5, {"DISK_MB": 2500}, "idle"),
     "original": (original, "main-" + RPI5, {}, "idle"),
 }
 

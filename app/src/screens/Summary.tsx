@@ -6,10 +6,11 @@ import { odometry } from '../odometry'; // without extension: odometry.web.ts ta
 import { Button, Card, Row, s, TONE } from '../ui.tsx';
 import { duration, size } from '../view.ts';
 import { followedRows, verdict } from '../workflow.ts';
+import { RecordingChecker } from './CheckCard.tsx';
 import { DetailsForm, type Drafts, type Filled, filled } from './DetailsForm.tsx';
 
 /** After a recording: is it good, or should this part be repeated while we are still here? */
-export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; checking: boolean; drafts: Drafts; onDetails: () => void; onDone: () => void }) {
+export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; online: boolean; checking: boolean; check: 'no' | 'can' | 'auto'; drafts: Drafts; onDetails: () => void; onDone: () => void }) {
   const { survey } = p.page;
   const form = p.drafts.get(p.page.key) as Filled | undefined;
   const attached = survey.marks.reduce((n, m) => n + new Set([...p.book.media.of(p.page.key, m.id), ...(m.media ?? [])].map((x) => x.name)).size, 0);
@@ -33,6 +34,7 @@ export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; o
       <Row name="Marks" value={`${survey.marks.length}${p.page.waiting ? `, ${p.page.waiting} not sent` : ''}`} />
       {!!attached && <Row name="Pictures, voice notes" value={`${attached}${p.page.media ? `, ${p.page.media} only on the phone` : ''}`} />}
       {!survey.active && followedRows(odometry()?.recording(survey.id) ?? null, survey).map((r) => <Row key={r.name} {...r} />)}
+      {p.check !== 'no' && p.link && p.online && !p.checking && !survey.active && !!survey.files && <RecordingChecker key={p.page.key} page={p.page.key} survey={survey.id} link={p.link} auto={p.check === 'auto'} />}
       <DetailsForm fields={['name', 'note']} value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
       {message && <Text style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <View style={s.buttons}>

@@ -25,6 +25,21 @@ test('what is not known is a dash, and neither good nor bad', () => {
   assert.match(groups(unknown).find((g) => g.title === 'WiFi to this phone')!.note!, /Not known/);
 });
 
+test('extra services are named only when they fail', async () => {
+  const x = await demo.maintenance.statistics();
+  const shown = (extras: Statistics['extras']) => groups({ ...x, extras }).find((g) => g.title === 'Extra services that fail')?.lines;
+  assert.equal(shown([]), undefined);
+  assert.equal(shown(undefined), undefined); // an older service
+  assert.deepEqual(shown([{ name: 'camera0', restarts: 125, reason: 'no_camera' }, { name: 'gnss', restarts: 1, reason: null }]), [
+    { name: 'Camera', value: 'no camera found · 125 restarts', bad: true }, { name: 'GNSS receiver', value: 'fails · 1 restart', bad: true }]);
+  assert.deepEqual(shown([{ name: 'new', restarts: 4, reason: 'other' } as never]), [{ name: 'new', value: 'fails · 4 restarts', bad: true }]); // a newer service
+  const note = (...names: string[]) => groups({ ...x, extras: names.map((name) => ({ name, restarts: 4, reason: null })) as never }).find((g) => g.title === 'Extra services that fail')?.note ?? '';
+  assert.match(note('gnss'), /mandeye-remote extras/);
+  assert.doesNotMatch(note('gnss'), /time services/);
+  assert.doesNotMatch(note('fake-pps'), /mandeye-remote/); // it refuses these
+  assert.match(note('gnss', 'slave-pps'), /mandeye-remote extras.*time services/);
+});
+
 test('statistics in words', async () => {
   const x = await demo.maintenance.statistics();
   assert.ok(groups(x).every((g) => g.lines.every((l) => !l.bad && !/undefined|NaN|null/.test(l.value))), JSON.stringify(groups(x)));

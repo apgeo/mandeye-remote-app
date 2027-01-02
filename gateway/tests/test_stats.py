@@ -186,6 +186,53 @@ class Numbers(unittest.IsolatedAsyncioTestCase):
         names = [c[0] for c in self.computer.asked]
         self.assertEqual((names.count("systemctl"), names.count("journalctl"), names.count("iw")), (1, 1, 6))
 
+    async def extras(self, said, journal, log="", **values):
+        """What is told about the camera service"""
+        values = {"LoadState": "loaded", "NRestarts": "125", "ActiveState": "activating", "UnitFileState": "enabled", "ActiveEnterTimestampMonotonic": "0", **values}
+        block = "Id=mandeye_libcamera_cam0.service\n" + "\n".join(f"{k}={v}" for k, v in values.items())
+        asked = []
+
+        def ask(*command):
+            asked.append(command)
+            return {"systemctl": SYSTEMCTL + "\n" + block, "journalctl": log}[command[0]]
+
+        self.statistics.ask = ask
+        self.statistics.forget()
+        self.computer.at(self.now)
+        s = await self.statistics.read(None, journal)
+        self.assertEqual(s["extras"], said)
+        return s, [c[-1] for c in asked if c[0] == "journalctl"]
+
+    async def test_extra_services_that_fail(self):
+        fails = {"name": "camera0", "restarts": 125, "reason": None}
+        log = "Terminate\npassword: hunter2\n[0:1] ERROR: No cameras were identified on the system.\n"
+        s, asked = await self.extras([{**fails, "reason": "no_camera"}], self.journal, log)
+        self.assertNotIn("hunter2", str(s))
+        self.assertIn("_SYSTEMD_UNIT=mandeye_libcamera_cam0.service", asked)
+        await self.extras([fails], self.journal, "password: hunter2")  # another reason: not known, and nothing of the log is told
+        _, asked = await self.extras([fails], None, log)  # the logs are switched off
+        self.assertEqual(asked, [])
+        now = int((1000 + self.now) * 1e6)
+        await self.extras([fails], None, ActiveState="active", ActiveEnterTimestampMonotonic=now - 5_000_000)  # it has just begun again
+        await self.extras([{**fails, "restarts": 5}], None, NRestarts="5", ActiveState="failed")  # systemd has given up
+        for fine in ({"ActiveState": "active", "ActiveEnterTimestampMonotonic": now - 600_000_000}, {"NRestarts": "2"}, {"ActiveState": "inactive"}, {"ActiveState": "failed", "UnitFileState": "disabled"},
+                     {"LoadState": "not-found", "NRestarts": "", "ActiveState": "inactive"}):
+            _, asked = await self.extras([], self.journal, log, **fine)
+            self.assertNotIn("_SYSTEMD_UNIT=mandeye_libcamera_cam0.service", asked, fine)
+
+    async def test_a_service_that_systemd_says_nothing_about_is_not_known(self):
+        self.statistics.ask = lambda *_: "Id=mandeye_libcamera_cam0.service\nLoadState=loaded\nNRestarts=0\n"
+        self.assertEqual({x["running"] for x in (await self.statistics.read())["services"]}, {None})
+
+    async def test_the_reason_is_looked_up_rarely(self):
+        await self.extras([{"name": "camera0", "restarts": 125, "reason": None}], self.journal)
+        ask, asked = self.statistics.ask, []
+        self.statistics.ask = lambda *c: (asked.append(c[-1]), ask(*c))[1]
+        for _ in range(40):
+            self.later(2)
+            await self.statistics.read(None, self.journal)
+        self.assertNotIn("_SYSTEMD_UNIT=mandeye_libcamera_cam0.service", asked)
+
     async def test_after_a_pause_it_begins_anew(self):
         self.computer.at(self.now)
         await self.statistics.read()

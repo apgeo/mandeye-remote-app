@@ -3,6 +3,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 
+from .check import Limits as Check
 from .notes import FORMATS
 from .surveys import FOLDER
 
@@ -69,8 +70,16 @@ class Logs:
 
 
 @dataclass
+class Telemetry:
+    allowed: bool = True
+    most_mb: float = 50.0
+    every_s: float = 10.0
+
+
+@dataclass
 class Map:
     points_most: int = 4_000_000
+    program: str = "/opt/mandeye-gateway/mandeye-odometry"  # HDMapping's calculation
 
 
 @dataclass
@@ -96,6 +105,8 @@ class Config:
     map: Map = field(default_factory=Map)
     statistics: Statistics = field(default_factory=Statistics)
     logs: Logs = field(default_factory=Logs)
+    telemetry: Telemetry = field(default_factory=Telemetry)
+    check: Check = field(default_factory=Check)
 
 
 def _build(cls, values, where):
@@ -116,6 +127,8 @@ def load(path) -> Config:
     values["map"] = _build(Map, values.get("map", {}), "[map]")
     values["statistics"] = _build(Statistics, values.get("statistics", {}), "[statistics]")
     values["logs"] = _build(Logs, values.get("logs", {}), "[logs]")
+    values["telemetry"] = _build(Telemetry, values.get("telemetry", {}), "[telemetry]")
+    values["check"] = _build(Check, values.get("check", {}), "[check]")
     config = _build(Config, values, str(path))
     if len(config.token) < 16:
         raise ValueError("token is missing or shorter than 16 characters")
@@ -125,11 +138,16 @@ def load(path) -> Config:
         raise ValueError("[notes] folder must be a simple name, and not that of a recording")
     if not 100_000 <= config.map.points_most <= 8_000_000:
         raise ValueError("[map] points_most must be from 100000 to 8000000")
-    for name, section in (("statistics", config.statistics), ("logs", config.logs)):
+    for name, section in (("statistics", config.statistics), ("logs", config.logs), ("telemetry", config.telemetry)):
         if not isinstance(section.allowed, bool):
             raise ValueError(f"[{name}] allowed must be true or false")
     if not 10 <= config.logs.most_kb <= 10_000 or not 1 <= config.logs.lines_while_recording <= 10_000:
         raise ValueError("[logs] most_kb must be from 10 to 10000, lines_while_recording from 1 to 10000")
+    if not 1 <= config.telemetry.most_mb <= 100_000 or not 1 <= config.telemetry.every_s <= 60:
+        raise ValueError("[telemetry] most_mb must be from 1 to 100000, every_s from 1 to 60")
+    for name, value in vars(config.check).items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+            raise ValueError(f"[check] {name} must be a number above 0")
     if set(config.notes.formats) - set(FORMATS):
         raise ValueError(f"[notes] formats must be from: {', '.join(FORMATS)}")
     return config

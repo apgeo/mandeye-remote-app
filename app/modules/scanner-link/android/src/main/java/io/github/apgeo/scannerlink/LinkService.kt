@@ -56,14 +56,8 @@ class LinkService : Service() {
     val manager = getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= 26) {
       manager.createNotificationChannel(NotificationChannel(ONGOING, "Connection", NotificationManager.IMPORTANCE_LOW))
-      manager.createNotificationChannel(NotificationChannel(WARNING, "Warnings", NotificationManager.IMPORTANCE_DEFAULT))
-      manager.createNotificationChannel(
-        NotificationChannel(CRITICAL, "Recording at risk", NotificationManager.IMPORTANCE_HIGH).apply {
-          enableVibration(true)
-          vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
-          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        })
     }
+    Announcer.prepare(this)
     wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mandeye:link")
     wake.setReferenceCounted(false)
     @Suppress("DEPRECATION")
@@ -87,7 +81,7 @@ class LinkService : Service() {
     }
     if (worker == null || !target.isSame(Link.target)) {
       disconnect()
-      connect(target)
+      connect(target, intent == null && prefs.getBoolean(BUSY, false), prefs.getBoolean(LOST_TOLD, false))
     } else {
       policy.linkLostAfterMs = target.linkLostAfterMs
       // "Try again", or chosen again after Android had not joined the WiFi. What is known about a recording stays.
@@ -99,8 +93,10 @@ class LinkService : Service() {
     return START_STICKY
   }
 
-  private fun connect(target: Target) {
-    policy = AlertPolicy(target.linkLostAfterMs)
+  /** @param busy a recording ran when Android ended the process. Perhaps nothing is heard of the scanner any more.  @param lostTold and that was announced */
+  private fun connect(target: Target, busy: Boolean, lostTold: Boolean) {
+    policy = AlertPolicy(target.linkLostAfterMs, busy, lostTold)
+    storeBusy()
     Link.target = target
     Odometry.onTarget(target)
     Link.setStatus(null)
@@ -118,6 +114,7 @@ class LinkService : Service() {
     }
     search = null
     old?.interrupt()
+    if (old != null) Announcer.clear()
     connection?.disconnect()
     Link.target = null
   }
@@ -236,7 +233,7 @@ class LinkService : Service() {
       connection = null
       if (worker !== me) return
       if (Link.state == "online") Link.setState("lost")
-      if (Link.status != null) apply(policy.onLost(SystemClock.elapsedRealtime()))
+      if (Link.status != null || policy.isBusy) apply(policy.onLost(SystemClock.elapsedRealtime()))
       else summarize(if (Link.state == "vpn") "Blocked by a VPN on this phone" else "Connecting")
       try {
         Thread.sleep(pause)
@@ -309,19 +306,28 @@ class LinkService : Service() {
     }
   }
 
+  private fun storeBusy() {
+    val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+    if (prefs.getBoolean(BUSY, false) != policy.isBusy || prefs.getBoolean(LOST_TOLD, false) != policy.isLostTold)
+      prefs.edit().putBoolean(BUSY, policy.isBusy).putBoolean(LOST_TOLD, policy.isLostTold).apply()
+  }
+
   private fun apply(notices: List<Notice>) {
+    storeBusy()
     // Only during a recording is it worth the battery to stay awake.
     if (policy.isBusy) {
       if (!wake.isHeld) wake.acquire(12 * 3600 * 1000L)
       if (!radio.isHeld) radio.acquire()
     } else release()
+    Announcer.recording(policy.isAtRisk)
+    for (notice in notices) if (notice is Notice.Show) Announcer.alert(notice) else Announcer.over(notice.key)
     val manager = NotificationManagerCompat.from(this)
     if (Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     for (notice in notices) when (notice) {
       is Notice.Remove -> manager.cancel(notice.key, ALERT_ID)
       is Notice.Show -> manager.notify(notice.key, ALERT_ID,
-        NotificationCompat.Builder(this, if (notice.urgent) CRITICAL else WARNING)
+        NotificationCompat.Builder(this, if (notice.urgent) Announcer.CRITICAL else Announcer.WARNING)
           .setSmallIcon(R.drawable.scanner_link)
           .setContentTitle(notice.title)
           .setContentText(notice.text)
@@ -329,7 +335,9 @@ class LinkService : Service() {
           .setPriority(if (notice.urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
           .setCategory(if (notice.urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-          .setContentIntent(openApp())
+          .setContentIntent(Announcer.tapIntent(this))
+          .setDeleteIntent(Announcer.quietIntent(this, notice.key))
+          .apply { if (notice.urgent) addAction(0, "Quiet", Announcer.quietIntent(this@LinkService, notice.key)) }
           .build())
     }
     summarize(policy.summary)
@@ -373,13 +381,13 @@ class LinkService : Service() {
   companion object {
     const val TARGET = "target"
     const val AGAIN = "again"
+    private const val BUSY = "busy"
+    private const val LOST_TOLD = "lost_told"
     const val PREFS = "scanner_link"
     private const val ANSWER_MS = 1500
     private const val JOIN_MS = 90_000 // Android does not always tell that its window was closed
     private const val TAG = "ScannerLink"
     private const val ONGOING = "connection"
-    private const val WARNING = "warnings"
-    private const val CRITICAL = "critical"
     private const val ONGOING_ID = 1
     private const val ALERT_ID = 2
   }

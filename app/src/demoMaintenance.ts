@@ -1,5 +1,8 @@
 // Invented statistics and logs, for the scanner that exists only in the app.
+import { Refused } from './calls.ts';
 import type { LidarEvent, Maintenance, Statistics, Switches } from './maintenance.ts';
+import type { MapMethod } from './mapMethod.ts';
+import type { RecordingCheck, Telemetry } from './recordingCheck.ts';
 import type { Status } from './view.ts';
 
 export function demoMaintenance(status: () => Status): Maintenance {
@@ -9,7 +12,26 @@ export function demoMaintenance(status: () => Status): Maintenance {
   const wave = (middle: number, by: number, every: number) => middle + by * Math.sin(Date.now() / 1000 / every);
   const event = (s: number, kind: LidarEvent['kind'], level: LidarEvent['level'], text: string, times = 1): LidarEvent => ({ at: at(s), until: times > 1 ? at(s + times) : null, times, kind, level, text });
   const check = (what: keyof Switches) => { if (allowed[what] !== 'on') throw new Error('This is switched off on the scanner.'); };
+  const telemetry: Telemetry = { mode: 'off', writing: false, stopped: null, files: 2, bytes: 840_000, most_bytes: 50e6 };
+  const map: MapMethod = { method: 'hdmapping', methods: ['hdmapping', 'rko'] };
+  let asked = 0;
   return {
+    async check(): Promise<RecordingCheck> {
+      if (status().recording) throw new Refused(409, 'A recording is checked only while nothing is being recorded.');
+      asked = (asked + 1) % 3;
+      if (asked) return { state: 'running', share: asked / 3 };
+      return { state: 'done', share: 1, verdict: 'good', text: 'Good: complete, and the lidar sent everything.', reasons: [
+        { level: 'note', code: 'save_slow', text: 'The USB stick was slow once, up to 4.3 s. Nothing was lost by it. At 0:00:10, file 0002.', at_s: 10, file: 2 }],
+      values: { files: 12, duration_s: 60, points: 6_000_000, points_percent: 100, motion_percent: 100, between_files_s: 5, save_s: 4.3, clocks_ppm: 44, clocks_apart_ms: 5, cpu_temp_c: 52, lidar_temp_c: 48, memory_mb: 3560 } };
+    },
+    telemetry: async () => ({ ...telemetry, writing: telemetry.mode !== 'off' && !!status().recording }),
+    async setTelemetry(mode) {
+      return { ...telemetry, mode: telemetry.mode = mode };
+    },
+    mapMethod: async () => ({ ...map }),
+    async setMapMethod(method) {
+      return { ...map, method: map.method = method };
+    },
     switches: async () => ({ ...allowed }),
     async allow(what, on) {
       allowed[what] = on ? 'on' : 'off';

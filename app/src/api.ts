@@ -133,6 +133,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/map-method": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How the scanner calculates the way and the map that it sends to the phones (since 1.8.0)
+         * @description It only concerns what is shown live, never what is recorded. Offered with `map-method` in `can`.
+         */
+        get: operations["getMapMethod"];
+        /** For every phone. If a map is being calculated, a new one begins within a few seconds */
+        put: operations["putMapMethod"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the scanner writes a line per second about itself while it is recording (since 1.7.0)
+         * @description As delivered it is off. The files are beside the notes on the stick, never in the folder of a recording. Offered with `telemetry` in `can`.
+         */
+        get: operations["getTelemetry"];
+        /** For every phone. off ends it at once; next and always count from the next recording on */
+        put: operations["putTelemetry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/statistics": {
         parameters: {
             query?: never;
@@ -236,6 +278,28 @@ export interface paths {
         get?: never;
         /** Change name, project, team or note of a survey. What is left out stays; empty text clears. The recorded files are never changed */
         put: operations["renameSurvey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/surveys/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Is this recording complete, and did the lidar send everything? (since 1.7.0)
+         * @description The first request begins the check, and the following ones tell how far it is, until it is done; ask about once per second. It ends by
+         *     itself when nobody asks any more, and when a recording begins. It reads with the lowest priority and writes nothing. The result is
+         *     kept in the memory of the service, but not when the stick did not give every file. Offered with `check` in `can`.
+         */
+        get: operations["checkSurvey"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -482,7 +546,7 @@ export interface components {
             /** @description Fixes found in the controller */
             features: ("status-locking" | "save-errors" | "command-result" | "stop-holds" | "fault-codes" | "lidar-rest")[];
             /** @description What this gateway offers beyond the recording. Missing in older ones */
-            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs")[];
+            can?: ("copy" | "media" | "power-off" | "wake" | "way" | "statistics" | "logs" | "check" | "telemetry" | "map-method")[];
             /** @description So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that */
             lidar_rest_after_s?: number | null;
         };
@@ -492,6 +556,80 @@ export interface components {
             statistics: "on" | "off" | "never";
             /** @enum {string} */
             logs: "on" | "off" | "never";
+        };
+        /** @description hdmapping (default): lidar odometry of HDMapping, the same that the phone can calculate; rko: RKO-LIO */
+        MapMethod: {
+            /** @enum {string} */
+            method: "hdmapping" | "rko";
+            /** @description What this scanner can use */
+            methods: ("hdmapping" | "rko")[];
+        };
+        Telemetry: {
+            /**
+             * @description next: with the next recording only, then off again. never: forbidden in the settings of the scanner itself
+             * @enum {string}
+             */
+            mode: "off" | "next" | "always" | "never";
+            /** @description For the recording that is running */
+            writing: boolean;
+            /**
+             * @description Why it ended early in the newest recording. The recording is not affected
+             * @enum {string|null}
+             */
+            stopped: "stick_full" | "limit" | "not_written" | null;
+            files: number | null;
+            /** @description All files with telemetry on the stick */
+            bytes: number | null;
+            /** @description With more, the oldest of these files go */
+            most_bytes: number;
+        };
+        /** @description Only `state` and `share` are there before it is done */
+        RecordingCheck: {
+            /** @enum {string} */
+            state: "running" | "done";
+            share?: number;
+            /**
+             * @description unknown: no fault was found, but something important could not be checked
+             * @enum {string}
+             */
+            verdict?: "good" | "look" | "bad" | "unknown";
+            /** @description The verdict in words */
+            text?: string;
+            reasons?: {
+                /**
+                 * @description note: worth knowing, the recording is not worse for it. unknown: what could not be checked
+                 * @enum {string}
+                 */
+                level: "bad" | "look" | "note" | "unknown";
+                /** @description New ones may come */
+                code: string;
+                text: string;
+                /** @description The first time */
+                at_s: number | null;
+                /** @description Number of the first point file concerned */
+                file: number | null;
+            }[];
+            /** @description null where it is not known */
+            values?: {
+                files?: number | null;
+                duration_s?: number | null;
+                points?: number | null;
+                /** @description Of what the lidar should have sent, in the files where this is known */
+                points_percent?: number | null;
+                motion_percent?: number | null;
+                /** @description The longest */
+                between_files_s?: number | null;
+                /** @description The slowest */
+                save_s?: number | null;
+                /** @description How fast the clocks of lidar and scanner drift apart */
+                clocks_ppm?: number | null;
+                /** @description At the end */
+                clocks_apart_ms?: number | null;
+                cpu_temp_c?: number | null;
+                lidar_temp_c?: number | null;
+                /** @description The least that was free */
+                memory_mb?: number | null;
+            };
         };
         /** @enum {string} */
         LogPart: "recorder" | "phone" | "live" | "wifi" | "time" | "kernel";
@@ -591,6 +729,18 @@ export interface components {
                 /** @description Percent of one core */
                 cpu: number | null;
                 memory_mb: number;
+            }[];
+            /** @description Optional programs, such as for cameras, that end again and again, mostly because their hardware is not there. Missing before 1.7.0 */
+            extras?: {
+                /** @enum {string} */
+                name: "gnss" | "camera0" | "camera1" | "picamera" | "picamera-ftp" | "thermal" | "murata" | "display" | "fake-pps" | "slave-pps";
+                /** @description By itself since the scanner was switched on */
+                restarts: number;
+                /**
+                 * @description Null: not known
+                 * @enum {string|null}
+                 */
+                reason: "no_camera" | "no_device" | null;
             }[];
             /** @description How the scanner hears the phone that asks. Null: not over WiFi, or not known */
             wifi: null | {
@@ -737,6 +887,8 @@ export interface components {
             missing_files?: number;
             /** @description Files with the notes, on the stick */
             notes_files?: string[];
+            /** @description File with telemetry, on the stick (since 1.7.0). The oldest are removed when there is too much */
+            telemetry?: string | null;
         };
         SurveyList: {
             /** @description False when the disk is missing */
@@ -954,6 +1106,109 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
+    getMapMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapMethod"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putMapMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    method: "hdmapping" | "rko";
+                };
+            };
+        };
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapMethod"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getTelemetry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Telemetry"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putTelemetry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode: "off" | "next" | "always";
+                };
+            };
+        };
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Telemetry"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     getStatistics: {
         parameters: {
             query?: never;
@@ -1107,6 +1362,35 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    checkSurvey: {
+        parameters: {
+            query?: {
+                /** @description Forget what was found before. Only until the first answer */
+                again?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingCheck"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];

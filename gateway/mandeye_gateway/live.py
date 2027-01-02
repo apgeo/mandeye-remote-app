@@ -10,7 +10,7 @@ GET /v1/live?points_per_second=30000   (header X-Mandeye-Token) answers with an 
   3h  gravity direction in the lidar's frame, in 1/1000 g; zero if unknown     H  0
   then per point  3h  x, y, z in cm, lidar frame     B  reflectivity     B  0
 
-GET /v1/map answers with the messages described in track.py: first the whole map so far, then what is new. The
+GET /v1/map answers with the messages described in track.py, whichever method calculates (methods.py): first the whole map so far, then what is new. The
 calculation starts with the first request, survives lost links, and ends KEEP_S after the last one, or IDLE_S when nothing is recorded any more. ?new=1 begins again.
 With ?large=1 it begins with  4s "MPX2"  I 8  I number of the map  I points so far  instead of "MPX1", so that a phone that comes
 back knows whether it is still the same map, and how much of it is still to come: the newest points come first. And it can have
@@ -33,6 +33,7 @@ import time
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from . import config as configuration
+from .methods import HDMAPPING, Methods, RKO
 from .server import check_token, listen, TOKEN
 
 POINT_PORT, IMU_PORT = 56301, 56401
@@ -242,12 +243,17 @@ def size(message):
 
 
 class Map:
-    """Runs track.py while it is wanted, and remembers what it said for phones that come later or come back."""
+    """Runs the calculation while it is wanted, and remembers what it said for phones that come later or come back."""
 
     command = (sys.executable, "-m", "mandeye_gateway.track")
+    options = ("--heat", "/sys/class/thermal/thermal_zone0/temp", "--set", "loops.on=false")
 
-    def __init__(self, most=configuration.Map.points_most, recording=None):
+    def __init__(self, most=configuration.Map.points_most, recording=None, methods=None, chunks=None):
+        """@param methods says which one to use, None: always track.py   chunks() gives the chunks.Chunks that HDMapping is fed with"""
         self.most = most
+        self.methods, self.chunks = methods, chunks
+        self.method, self.unfit = None, False  # unfit: HDMapping's program does not run here
+        self.feeding = None
         self.recording = recording  # tells whether something is recorded, None if it is not known
         self.watchers = {}  # queue: whether it knows the messages of large maps, and wants points
         self.child = self.task = self.ending = None
@@ -263,13 +269,7 @@ class Map:
             if new:
                 await self.end()
             if self.task is None or self.task.done():
-                self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
-                self.number = random.getrandbits(32)
-                for other, (large_too, _) in self.watchers.items():
-                    if large_too:
-                        other.put_nowait(b"MPX2" + struct.pack("<III", 8, self.number, 0))
-                self.child = await asyncio.create_subprocess_exec(*self.command, str(self.most), stdout=asyncio.subprocess.PIPE, limit=1 << 20)
-                self.task = asyncio.create_task(self.read(self.child))
+                await self.begin()
         if large:
             points = self.points[::-1] if with_points else []  # around the scanner first
             count = sum(len(m) - (8 if m[:4] == b"MPM1" else 20) for m in points) // 8
@@ -280,6 +280,59 @@ class Map:
         for message in (begin + b"".join(self.path), *points, self.pose):  # the points are the same for every phone, not a copy
             queue.put_nowait(message)
         self.watchers[queue] = large, with_points
+
+    def wanted(self):
+        return RKO if self.methods is None or self.unfit else self.methods.chosen()
+
+    async def begin(self):
+        self.forget()
+        self.number = random.getrandbits(32)
+        for other, (large_too, _) in self.watchers.items():
+            if large_too:
+                other.put_nowait(b"MPX2" + struct.pack("<III", 8, self.number, 0))
+        await self.start(self.wanted())
+        self.task = asyncio.create_task(self.read(self.child))
+
+    def forget(self):
+        self.points, self.path, self.pose, self.step, self.join_at = [], [], b"", b"", 600
+
+    async def start(self, method):
+        self.method = method  # first: what cannot run is not tried again and again
+        if method == HDMAPPING:
+            try:
+                chunks = self.chunks()
+                self.child = await asyncio.create_subprocess_exec(self.methods.program, "follow", *self.options, "--set", f"shown.points_most={self.most}",
+                                                                  stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=1 << 20)
+                self.feeding = asyncio.create_task(self.feed(self.child, chunks))
+                return
+            except (OSError, ImportError) as e:
+                self.give_up(e)
+        self.child = await asyncio.create_subprocess_exec(*self.command, str(self.most), stdout=asyncio.subprocess.PIPE, limit=1 << 20)
+
+    def give_up(self, why):
+        logging.warning("HDMapping's calculation does not run here (%s), so RKO-LIO is used", why)
+        self.method, self.unfit = RKO, True
+
+    @staticmethod
+    async def feed(child, chunks):
+        wish = 0.1, 20  # as HDMapping's settings in odometry/src/settings.cpp
+        chunks.begin(*wish)
+        try:
+            async for message in chunks.messages():
+                child.stdin.write(message)
+                await child.stdin.drain()  # when it is too far behind, chunks.py names what it leaves out
+        except ConnectionError:
+            pass  # it has ended, which read() sees
+        finally:
+            chunks.leave(*wish)
+
+    async def look(self):
+        """Begins a new map when another method was chosen."""
+        if self.task and not self.task.done() and self.wanted() != self.method:
+            async with self.changing:
+                if self.task and not self.task.done() and self.wanted() != self.method:
+                    await self.end()
+                    await self.begin()
 
     def remove(self, queue):
         self.watchers.pop(queue, None)
@@ -303,11 +356,24 @@ class Map:
                 await self.end()
 
     async def read(self, child):
+        heard = False
         try:
             while True:
-                head = await child.stdout.readexactly(8)
+                try:
+                    head = await child.stdout.readexactly(8)
+                except asyncio.IncompleteReadError:
+                    if heard or self.method != HDMAPPING:
+                        raise
+                    self.stop_feeding()
+                    self.give_up(f"it ended with {await child.wait()}")
+                    await self.start(RKO)
+                    child = self.child
+                    continue
+                heard = True
                 message = head + await child.stdout.readexactly(struct.unpack("<4sI", head)[1])
-                if head[:4] in (b"MPM1", b"MPM2"):
+                if head[:4] == b"MPX1":
+                    self.forget()
+                elif head[:4] in (b"MPM1", b"MPM2"):
                     self.points.append(message)
                     if len(self.points) >= self.join_at:  # many small pieces cost more than one large one
                         self.points = joined(self.points)
@@ -324,11 +390,18 @@ class Map:
                     if (large or head[:4] not in (b"MPM2", b"MPS1")) and (with_points or head[:4] not in (b"MPM1", b"MPM2")):
                         queue.put_nowait(message)
         except asyncio.IncompleteReadError:
+            self.stop_feeding()
             logging.warning("the trajectory calculation has ended")
             for queue in list(self.watchers):
                 queue.put_nowait(None)
 
+    def stop_feeding(self):
+        if self.feeding:
+            self.feeding.cancel()
+        self.feeding = None
+
     async def end(self):
+        self.stop_feeding()
         if self.task:
             self.task.cancel()
             if self.child.returncode is None:
@@ -375,13 +448,22 @@ async def allow_own_page(request, response):
         response.headers["Access-Control-Allow-Origin"] = page
 
 
-def build(live, token, limits=configuration.Chunks(), most=configuration.Map.points_most, recording=None):
+LOOK_S = 2
+
+
+def build(live, token, limits=configuration.Chunks(), most=configuration.Map.points_most, recording=None, methods=None):
     app = web.Application(middlewares=[answer_preflight, check_token])
     app[TOKEN] = token
     app.on_response_prepare.append(allow_own_page)
     streams = set()
-    tracked = Map(most, recording)
     collected = None  # chunks.Chunks, made with the first request because it needs numpy
+
+    def collecting():
+        nonlocal collected
+        from .chunks import Chunks
+        collected = collected or Chunks(live, limits)
+        return collected
+    tracked = Map(most, recording, methods, collecting)
 
     async def stream(request):
         try:
@@ -423,9 +505,8 @@ def build(live, token, limits=configuration.Chunks(), most=configuration.Map.poi
         return response
 
     async def chunks(request):
-        nonlocal collected
         try:
-            from .chunks import Chunks, SAMPLES, THIN
+            from .chunks import SAMPLES, THIN
         except ImportError:
             return web.json_response({"error": "no_numpy", "message": "The scanner's software is not complete: numpy is missing."}, status=503)
         try:
@@ -438,24 +519,33 @@ def build(live, token, limits=configuration.Chunks(), most=configuration.Map.poi
             return web.json_response({"error": "bad_request", "message": "thin, samples, run and from must be numbers within their limits."}, status=400)
         response = web.StreamResponse(headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store"})
         await response.prepare(request)
-        collected = collected or Chunks(live, limits)
-        collected.begin(thin, samples)
+        chunks = collecting()
+        chunks.begin(thin, samples)
         streams.add(asyncio.current_task())
         try:
-            async for message in collected.messages(run, first):
+            async for message in chunks.messages(run, first):
                 await asyncio.wait_for(response.write(message), 10)
         except (ConnectionError, asyncio.TimeoutError):
             pass
         finally:
-            collected.leave()
+            chunks.leave(thin, samples)
             streams.discard(asyncio.current_task())
         return response
 
+    async def look():
+        while True:
+            await asyncio.sleep(LOOK_S)
+            try:
+                await tracked.look()
+            except OSError:
+                logging.exception("the other method cannot start")
+
     async def begin(_):
         app["mandeye_frames"] = asyncio.create_task(live.frames())
+        app["mandeye_look"] = asyncio.create_task(look())
 
     async def end(_):
-        for task in [*streams, app["mandeye_frames"]]:
+        for task in [*streams, app["mandeye_frames"], app["mandeye_look"]]:
             task.cancel()
         await tracked.end()
         if collected:
@@ -475,4 +565,5 @@ if __name__ == "__main__":
     config = configuration.load(parser.parse_args().config)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     capture().close()  # fail at once without the right to do this
-    web.run_app(build(Live(), config.token, config.chunks, config.map.points_most, asks(f"http://{config.listen_address}:{config.listen_port}", config.token)), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)
+    web.run_app(build(Live(), config.token, config.chunks, config.map.points_most, asks(f"http://{config.listen_address}:{config.listen_port}", config.token),
+                      Methods(config.switches, config.map.program)), sock=listen(config.listen_address, config.listen_port + 1), access_log=None, print=None)

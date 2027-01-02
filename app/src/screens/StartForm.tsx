@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { EarlierMap } from '../EarlierMap.tsx';
+import { Unheard } from '../SoundBar.tsx';
+import { sounds } from '../sounds'; // without extension: sounds.web.ts takes its place in a browser
 import { StillHint } from '../StillHint.tsx';
 import { Button, Card, s } from '../ui.tsx';
 import type { Command, Details } from '../view.ts';
@@ -25,6 +27,7 @@ export function StartForm(p: {
 
   const press = (command: 'start' | 'still') => {
     if (summary.tone === 'bad' && confirm !== command) return setConfirm(command);
+    if (confirm === command) sounds()?.quiet(); // seen, and started anyway: no alarm about it
     setConfirm(null);
     p.onStart(command, value);
   };
@@ -44,7 +47,8 @@ export function StartForm(p: {
         <Button testID="start" big tone={confirm === 'start' ? 'warning' : 'good'} label={confirm === 'start' ? 'Start anyway' : 'Start'} disabled={p.busy || !p.can.start} onPress={() => press('start')} />
         <Button testID="still" big tone={confirm === 'still' ? 'warning' : 'active'} label={confirm === 'still' ? 'Scan anyway' : 'Still scan'} disabled={p.busy || !p.can.still} onPress={() => press('still')} />
       </View>
-      {/* These two change by themselves, so they must not move the buttons above. */}
+      {/* These change by themselves, so they must not move the buttons above. */}
+      <Unheard />
       <EarlierMap />
       <StillHint before />
     </>

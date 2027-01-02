@@ -1,6 +1,6 @@
-# The way and the map, calculated on the phone
+# The way and the map, calculated on the phone or on the scanner
 
-The app can calculate where the scanner is while you walk, and tell you when that goes wrong. It uses step 1 of HDMapping (lidar odometry). The
+Most of this page is about the phone. What the scanner does: [On the scanner](#on-the-scanner). The app can calculate where the scanner is while you walk, and tell you when that goes wrong. It uses step 1 of HDMapping (lidar odometry). The
 recording never depends on it: the scanner only sends copies of the lidar's packets. What the phone shows is a **preview**; the calculation at home stays
 the result.
 
@@ -16,7 +16,8 @@ lidar ──> recording (unchanged) ──> USB stick
 | Calculation, settings, checks, invented cave | `odometry/src` (C++), HDMapping's files unchanged from a fixed commit (`odometry/fetch.sh`, licences in `THIRD_PARTY.md`) |
 | PC program and its tests | `odometry/tool`, `odometry/tests` |
 | Data from the scanner | `gateway/mandeye_gateway/chunks.py`; its first lines describe the format |
-| Phone | `Odometry.kt` (data, calculation, events), `Teller.kt` (sound, vibration, notification), `Follow.kt` (per recording), `TrialService.kt` in `app/modules/scanner-link` |
+| Phone | `Odometry.kt` (data, calculation, events), `Teller.kt` (notification; sound and vibration through `Announcer.kt`), `Follow.kt` (per recording), `TrialService.kt` in `app/modules/scanner-link` |
+| The same on the scanner | `mandeye-odometry follow` (`odometry/tool`), started by `gateway/mandeye_gateway/live.py`; the choice: `methods.py`, `MapMethod.tsx`, its words in `mapMethod.ts` |
 | Screens | `OdometrySettings.tsx`, `SpeedTrial.tsx`, `OdometryMessages.tsx`, `StillHint.tsx`, `LoopPanel.tsx`, `EarlierMap.tsx`; interface for other screens: `odometry.ts`, types in `odometryTypes.ts` |
 
 ## When it runs
@@ -34,6 +35,29 @@ during a recording for `checks.stopped.min_s` seconds although the scanner can b
 next recording by itself. Choosing another scanner begins a new map, too.
 
 Only 64 bit phones have the library (arm64-v8a, x86_64). Others, and browsers, show the scanner's map.
+
+## On the scanner
+
+With "Calculated by: Scanner" one calculation on the scanner serves all phones and browsers (`/v1/map`). Since 0.4.11 there are two methods, chosen under "Method on the scanner":
+
+| | HDMapping (default) | RKO-LIO |
+|---|---|---|
+| Program | `mandeye-odometry follow`: chunks of `/v1/chunks` in, messages of `/v1/map` out | `track.py`, with about 3,000 points per 0.1 s |
+| Settings | `automatic`, as on the phone but with the scanner's temperature (70 °C counts as warm, 78 °C as hot); no straightening | none |
+| First place | after 3 s at rest | at once |
+
+The choice is a file `map-rko` in the gateway's state folder, so it holds for every phone and after a restart; an app that knows nothing of it gets the default. The live view looks every 2 seconds and
+begins a new map when it changed. If the program is missing or does not run on the scanner's processor, RKO-LIO is used. If it breaks off later, the phone asks again and it starts anew.
+
+Way off after 10 m against HDMapping's own result at home, median / 90 %, and how often the way was lost, on recordings of five places (T1 and T2 are two more public ones; the others: see [Limits](#limits-checked-with-real-recordings)):
+
+| | R2 | R3 | R4 | T1 | T2 |
+|---|---|---|---|---|---|
+| HDMapping, `balanced` | 2.8 / 18 cm | 2.0 / 4.1 | 2.1 / 4.4 | 2.5 / 5.2 | 1.9 / 3.9 |
+| HDMapping, `fast` | 4.1 / 318 cm, lost once | 2.3 / 4.7 | 2.1 / 4.3 | 2.8 / 5.3 | 2.1 / 4.5 |
+| RKO-LIO | 7.0 / 175 cm | 3.9 / 9.7 | 5.0 / 9.1 | 6.8 / 12.8 | 5.9 / 11.9 |
+
+The comparison leans towards HDMapping, because its own result is the measure. In the invented cave, where the true way is known, it was 1.2 cm off on average over 30 m, RKO-LIO 4.7 cm.
 
 ## Settings
 
@@ -317,3 +341,28 @@ The cave is a narrow passage with 100,000 points per second, of which thinning t
 case, for 20 seconds. Its time is taken off the 30 minutes. Below 1 times real time there means that the phone falls behind in large chambers and catches up afterwards.
 
 "Balanced" should be at least twice as fast as real time for 30 minutes without the phone getting hot. Then "Phone" is a sensible setting.
+
+### The same on the scanner
+
+`odometry/scanner-speed/build.sh` makes `dist/scanner-speed-arm64.tar.gz`, a folder to copy to the scanner: the same trial as a program without installation, to see whether a
+Raspberry Pi could calculate the way with step 1 itself. It writes speed, error, temperature and clock speed, and ends itself when a recording begins or at 80 degrees. Its `README.txt` says how.
+
+### Faster than "fast"
+
+`fast` has 6 repetitions since 0.4.11, `good_enough` 1e-3 (before: 15, 1e-4): a third less time, the same way on all recordings. Tried and left out, because the way was lost again and again: one point per
+30 cm (16 to 22 times in R1 and R2), at most 600 or 1,000 points per chunk (up to 74 and 20 times). At most 1,500 points was hardly faster than `fast`. So there is no mode for the battery alone.
+
+### Newer HDMapping
+
+Since 26 December 2026 HDMapping calculates the same way in less time. It skips map lookups that cannot change, computes only what the solver uses, keeps sums that stay the same, and
+since 1 January 2027 keeps two tables of 8 MB instead of making them anew for every chunk. Invented cave, three runs each, times real time by processor time of one core of the PC:
+
+| | `6d89f4dc`, 26 Dec | `c0139a53`, 31 Dec | | `c0139a53`, 31 Dec | `01199539`, 1 Jan | way off, all |
+|---|---|---|---|---|---|---|
+| `precise` | 2.1 | 2.8 | | 6.0 | 7.0 | 2.1 cm |
+| `balanced` | 3.0 | 4.1 | | 7.8 | 9.8 | 2.9 cm |
+| `fast` | 5.3 | 6.1 | | 11.2 | 16.1 | 3.4 cm |
+| large chamber | 0.9 | 1.3 | | 2.7 | 2.7 | 1.6 to 1.8 cm |
+
+The left pair was measured while the PC was very busy, the right pair later with less load, both versions at the same time. So compare within a pair only.
+All other speeds on this page were measured with the oldest of the three.

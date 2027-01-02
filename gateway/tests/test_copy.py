@@ -108,7 +108,7 @@ class Copy(unittest.IsolatedAsyncioTestCase):
         self.service.copies = 0
         self.service.config.copies.allowed = False
         self.assertEqual((await self.get(self.files + "/continousScanning_0007/imu0000.csv"))[0], 409)
-        self.assertEqual(self.service.info()["can"], ["media", "power-off", "way", "statistics", "logs"])
+        self.assertEqual(self.service.info()["can"], ["media", "power-off", "way", "statistics", "logs", "check", "telemetry", "map-method"])
 
     async def test_no_way_out_of_the_stick(self):
         outside = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -135,8 +135,11 @@ class Copy(unittest.IsolatedAsyncioTestCase):
         self.service.controller.read = real
         await self.service.tick()
         self.assertEqual((await self.post("/v1/recording/stop"))[0], "accepted")
-        await asyncio.sleep(3)
-        self.assertEqual((await self.get(path))[0], 200)
+        for _ in range(60):  # a busy computer takes its time
+            await asyncio.sleep(0.25)
+            if (status := (await self.get(path))[0]) != 409:
+                break
+        self.assertEqual(status, 200)
 
     async def test_a_button_pressed_while_everything_is_written(self):
         def slow(_):
@@ -151,7 +154,7 @@ class Copy(unittest.IsolatedAsyncioTestCase):
 
     async def test_switching_off(self):
         check("Info", self.service.info())
-        self.assertEqual(self.service.info()["can"], ["copy", "media", "power-off", "way", "statistics", "logs"])
+        self.assertEqual(self.service.info()["can"], ["copy", "media", "power-off", "way", "statistics", "logs", "check", "telemetry", "map-method"])
 
         def root():  # what the unit mandeye-poweroff does
             end = time.monotonic() + 5
@@ -173,4 +176,4 @@ class Copy(unittest.IsolatedAsyncioTestCase):
         self.service.config.power_off_file = "/nowhere/power-off"
         self.assertEqual(await self.post("/v1/power/off"), ("rejected", "not_possible"))
         self.service.config.power_off_file = ""
-        self.assertEqual(self.service.info()["can"], ["copy", "media", "way", "statistics", "logs"])
+        self.assertEqual(self.service.info()["can"], ["copy", "media", "way", "statistics", "logs", "check", "telemetry", "map-method"])

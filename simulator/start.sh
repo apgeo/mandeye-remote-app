@@ -27,6 +27,8 @@ temperature_file = "/tmp/fault-temp"
 lidar_link_file = "/tmp/fault-link"
 power_off_file = "/tmp/power/power-off"
 switches = "/tmp/switches"
+[map]
+program = "/gateway/lib/mandeye-odometry"
 [limits]
 lidar_dirty_window_s = ${DIRTY_WINDOW_S:-120.0}
 [copies]

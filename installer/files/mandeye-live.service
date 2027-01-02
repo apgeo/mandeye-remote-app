@@ -16,8 +16,10 @@ CapabilityBoundingSet=CAP_NET_RAW
 # the recording always comes first
 Nice=15
 CPUWeight=10
-CPUQuota=60%
-MemoryMax=400M
+CPUQuota=150%
+MemoryMax=800M
+# and if memory runs out all the same, this goes first
+OOMScoreAdjust=500
 NoNewPrivileges=yes
 ProtectSystem=full
 PrivateTmp=yes

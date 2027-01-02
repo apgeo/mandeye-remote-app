@@ -433,6 +433,10 @@ class Settings(unittest.TestCase):
                     self.assertEqual((run("statistics", word), load(file).statistics.allowed, load(file).logs.allowed, off.exists()), (0, allowed, True, not allowed))
                 self.assertEqual(load(file), before)
                 self.assertEqual((run("logs", "off"), load(file).logs.allowed, run("logs", "maybe"), run("logs")), (0, False, 2, 2))
+                chosen = [pathlib.Path(folder, "telemetry-" + x) for x in ("always", "next", "now")]
+                for x in chosen:
+                    x.touch()
+                self.assertEqual((run("telemetry", "off"), load(file).telemetry.allowed, any(x.exists() for x in chosen), run("telemetry", "on"), load(file).telemetry.allowed, load(file).logs.allowed), (0, False, False, 0, True, False))
 
     def test_the_command_and_settings_written_by_hand(self):
         from mandeye_gateway.config import load

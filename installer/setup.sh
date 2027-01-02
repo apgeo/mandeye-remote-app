@@ -1,11 +1,12 @@
 #!/bin/sh
-# Installs the phone connection on a MANDEYE scanner. No internet needed. See README.md.
+# Installs the phone connection on a MANDEYE scanner, or updates it. No internet needed. See README.md.
 set -eu
 umask 022  # the services run as another user and must be able to read their files
 here=$(cd "$(dirname "$0")" && pwd)
 state=/var/lib/mandeye-remote
-country= ; check= ; keep= ; wifi=1 ; iface= ; old_wifi= ; ssh=
-say() { printf '%s\n' "$*"; }
+up=$state/update  # the version from before, and "pending" while files are being replaced
+country= ; check= ; keep= ; wifi= ; iface= ; old_wifi= ; ssh= ; insist= ; stop= ; anyway= ; older=
+say() { printf '%s\n' "$*" 2>/dev/null || true; }  # the terminal may be gone, because it came over the WiFi
 die() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
@@ -14,7 +15,11 @@ while [ $# -gt 0 ]; do
     --country) shift; country=${1:-};;
     --interface) shift; iface=${1:-};;
     --keep-controller) keep=1;;
-    --no-wifi) wifi=;;
+    --replace-controller) insist=1;;
+    --stop-recording) stop=1;;
+    --anyway) anyway=1;;
+    --older) older=1;;
+    --no-wifi) wifi=no;;
     --replace-wifi) old_wifi=replace;;
     --keep-wifi) old_wifi=keep;;
     --ssh-on-wifi) ssh=1;;
@@ -23,8 +28,47 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$(id -u)" = 0 ] || die "please run with sudo"
+trap '' PIPE
+trap 'exit 1' INT TERM HUP  # without this, what is set for EXIT would not run
+ask() { PYTHONPATH="$here/gateway:$here/track/${python:-}" PYTHONDONTWRITEBYTECODE=1 python3 "$here/files/updater.py" "$@" 9>&-; }
+no_recording() {  # goes on only when nothing is being recorded, or the user wants it stopped. $now: state of the recorder
+  now=off
+  case $(systemctl is-active mandeye_controller.service 2>/dev/null || true) in
+    active) now=$(ask state) || now=offline;;
+    activating) say "The recorder is just starting, please wait"; now=$(ask state 60) || now=offline;;
+  esac
+  case $now in
+    off|idle|starting|lidar_error|storage_error) return 0;;
+    offline) [ -n "$anyway" ] || die "the recorder does not answer, so nobody knows whether it is recording. Nothing changed. If you are sure that it is not: --anyway"
+      return 0;;
+  esac
+  if [ -z "$stop" ] && [ -t 0 ] && [ -t 1 ]; then
+    printf 'The scanner is recording. Stop and save the recording, then go on? [y/N] '
+    read -r answer || answer=
+    case $answer in [yY]*) stop=1;; esac
+  fi
+  [ -n "$stop" ] || die "the scanner is recording. Nothing changed. Stop it first, or use --stop-recording"
+  say "Stopping the recording and waiting until it is saved"
+  now=$(ask stop) || now=failed
+  case $now in
+    saved) now=idle; say "The recording is saved. The next one has to be started by hand, unless this scanner begins by itself";;
+    lidar_error|storage_error) say "WARNING:     the recording has ended, but the recorder reports an error ($now). Please check the last recording";;
+    *) die "the recording could not be stopped. Nothing changed";;
+  esac
+}
 
+exec 9> /run/mandeye-remote.lock
+flock -n 9 || die "another installation is running"
 (cd "$here" && sha256sum --quiet -c SHA256SUMS) || die "files on the stick are damaged. Copy the bundle again"
+version= ; app= ; recorder= ; recorder_replaces=
+# shellcheck source=/dev/null
+. "$here/RELEASE"  # version, app, recorder (its build), recorder_replaces (versions of the original)
+if [ -e "$up/pending" ]; then
+  [ -z "$check" ] || die "an update was interrupted. Restart the scanner, or run setup without --check: both go back first"
+  no_recording
+  say "An update was interrupted. Going back first:"
+  sh "$up/back.sh" now 9>&- || die "going back did not work"
+fi
 
 # --- look, before changing anything -----------------------------------------------------------------------------------
 . /etc/os-release
@@ -39,6 +83,19 @@ installed=$(marks '[0-9]+\.[0-9]{2}(-[0-9a-z]+)?')
 profile=$(marks 'mandeye-[a-z0-9-]+\.h' | sed 's/\.h$//')
 service=$(systemctl show -p User --value mandeye_controller.service 2>/dev/null || true)
 user=${service:-pi}
+# An update goes on with what was chosen at the installation.
+previous=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/mandeye-gateway/mandeye_gateway/__init__.py 2>/dev/null || true)
+[ -f "$state/token" ] || previous=
+own_conf=/etc/mandeye-remote/hostapd.conf
+if [ -n "$previous" ]; then
+  if [ -z "$wifi$country$old_wifi" ] && [ ! -f "$state/wifi" ]; then wifi=no; fi
+  [ -n "$country" ] || country=$(sed -n 's/^country_code=//p' $own_conf 2>/dev/null || true)
+  if [ -z "$iface" ]; then iface=$(sed -n 's/^interface=//p' "$(cat "$state/kept" 2>/dev/null || echo $own_conf)" 2>/dev/null | head -1 || true); fi
+  if [ "$previous" != "$version" ] && [ "$(printf '%s\n' "$previous" "$version" | sort -V | tail -1)" = "$previous" ] && [ -z "$older" ]; then
+    die "version $previous is installed, and this is the older version $version. To install it all the same: --older"
+  fi
+fi
+if [ "$wifi" = no ]; then wifi= ; else wifi=1; fi
 if [ -z "$iface" ]; then
   # the USB adapter: a wireless interface that hangs on a USB bus
   for d in /sys/class/net/*/wireless; do
@@ -54,6 +111,7 @@ if [ -n "$iface" ] && { systemctl is-enabled --quiet hostapd.service || systemct
   conf=${conf:-/etc/hostapd/hostapd.conf}
   if grep -Eq "^interface=${iface}[[:space:]]*$" "$conf" 2>/dev/null; then old_conf=$conf; old_ssid=$(sed -n 's/^ssid=//p' "$conf"); fi
 fi
+say "Version:     ${previous:-not installed} -> $version"
 say "System:      ${PRETTY_NAME:-$VERSION_CODENAME}, $arch"
 say "Controller:  ${installed:-unknown version, or not installed}"
 say "Profile:     ${profile:-unknown}"
@@ -68,28 +126,38 @@ if [ -n "$check" ]; then  # what may limit adapter and calculations; nothing is 
   say "USB:         $(cat /sys/bus/usb/devices/*/product 2>/dev/null | grep -vi 'host controller' | sort | paste -sd, - || true)"
   say "Processes:   load $(cut -d' ' -f1-3 /proc/loadavg), $(nproc) cores"
 fi
-replace=
-if [ -z "$keep" ]; then
-  case $installed in
-    0.82) [ -n "$profile" ] && [ -f "$here/controller/$profile/control_program" ] && replace=1;;
-  esac
-  # The program was built for Bookworm. Never put in one that cannot start on this system.
-  if [ -n "$replace" ]; then
-    lost=$(for f in control_program liblivox2_lib.so; do ldd "$here/controller/$profile/$f" 2>&1; done | grep -E 'not found|not a dynamic|GLIBC' || true)
-    if [ -n "$lost" ]; then replace=; say "Libraries:   the fixed program does not fit this system:"; say "$lost"; fi
-  fi
-  [ -n "$replace" ] && say "Plan:        replace the controller program (original is kept)" \
-    || say "Plan:        leave the controller as it is. The fixed program fits only version 0.82 of a known profile on Bookworm"
+# The recorder is replaced only when its build is another one, and never when somebody else put in the one that is there.
+replace= ; ours= ; why= ; bundled=$here/controller/$VERSION_CODENAME/$profile
+if [ -f "$state/ours" ]; then
+  if sha256sum --quiet --status -c "$state/ours" 2>/dev/null; then ours=1; else ours=changed; fi
+elif [ -f "$state/original/control_program" ]; then ours=1; fi  # installed before 0.2.1
+known= ; for v in $recorder_replaces; do [ "$installed" != "$v" ] || known=1; done
+if [ -n "$keep" ]; then why="as you asked"
+elif [ -z "$profile" ] || [ ! -f "$bundled/control_program" ]; then why="there is none for ${profile:-an unknown device} on Debian $VERSION_CODENAME in this package"
+elif [ "$ours" = 1 ] && marks '[0-9a-f]{7,40}' | grep -qx "$recorder"; then why="it is up to date"
+elif [ "$ours" = 1 ]; then replace=1
+elif [ -z "$known" ]; then why="ours takes the place of version $recorder_replaces only"
+elif [ -z "$previous" ] || [ -n "$insist" ]; then replace=1
+elif [ "$ours" = changed ]; then why="somebody put in another one since the installation. To replace it: --replace-controller"
+else why="it was not replaced at the installation. To replace it now: --replace-controller"; fi
+# Never put in one that cannot start on this system.
+if [ -n "$replace" ]; then
+  lost=$(for f in control_program liblivox2_lib.so; do ldd "$bundled/$f" 2>&1; done | grep -E 'not found|not a dynamic|GLIBC' || true)
+  if [ -n "$lost" ]; then replace= ; why="ours does not fit this system"; say "Libraries:   $lost"; fi
 fi
+if [ -n "$replace" ]; then say "Recorder:    will be replaced by build $recorder and restarted (the one from before is kept)"
+else say "Recorder:    stays as it is: $why"; fi
 [ -z "$check" ] || exit 0
 id "$user" >/dev/null 2>&1 || die "the user $user does not exist"
 if [ -n "$wifi" ]; then
   [ -n "$iface" ] || die "no USB WiFi adapter found. Plug it in, or use --no-wifi"
+  if [ -z "$old_conf" ] && [ -z "$old_wifi" ] && [ -f "$state/kept" ]; then old_conf=$(cat "$state/kept"); fi
   if [ -n "$old_conf" ]; then
     old_address=$(ip -4 -o address show dev "$iface" | awk '{print $4; exit}')
     [ -n "$old_wifi" ] || { [ ! -f "$state/kept" ] || old_wifi=keep; }
     case $old_wifi in
-      keep) [ -n "$old_address" ] || die "$iface has no address. Is the access point $old_ssid running?";;
+      keep) if [ -z "$old_address" ] && [ -f "$state/kept" ]; then old_address=$(cat "$state/address"); fi
+        [ -n "$old_address" ] || die "$iface has no address. Is the access point $old_ssid running?";;
       replace) ! grep -Es '^interface=' /etc/dnsmasq.conf /etc/dnsmasq.d/* | grep -qvE "=${iface}[[:space:]]*$" \
         || die "the scanner's own dnsmasq also serves other networks. Use --keep-wifi";;
       *) die "this scanner already is an access point, $old_ssid. Choose:
@@ -103,13 +171,18 @@ own_wifi=$wifi; [ "$old_wifi" != keep ] || own_wifi=
 if [ -n "$own_wifi" ] && [ -z "$ssh" ] && [ ! -f "$state/ssh" ]; then
   say "Note:        SSH will not work over the scanner's WiFi, only by cable. To allow it: --ssh-on-wifi"
 fi
-if [ -n "$replace" ]; then
-  say "Note:        the controller will be restarted. A running recording ends."
-fi
+python=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])' 2>/dev/null || case $VERSION_CODENAME in bookworm) echo cp311;; *) echo cp313;; esac)
+size() { du -skc "$@" 2>/dev/null | tail -1 | cut -f1; }
+need=$((2 * $(size /opt/mandeye-gateway) + $(size "$here/gateway" "$here/track/$python") + 100000))
+for d in /opt /var/lib; do
+  free=$(df -Pk $d | awk 'NR == 2 {print $4}')
+  [ "$free" -gt $need ] || die "too little space on the scanner's own disk: $((need / 1000)) MB are needed in $d, $((free / 1000)) MB are free"
+done
 
 # --- packages ---------------------------------------------------------------------------------------------------------
 say "Installing packages"
 # Only what is missing: replacing newer system packages with the bundle's could break other things.
+! grep -qs '^# mandeye-remote$' /usr/sbin/policy-rc.d || rm -f /usr/sbin/policy-rc.d  # left by a power cut
 missing=
 for deb in "$packages"/*.deb; do
   name=$(dpkg-deb -f "$deb" Package)
@@ -117,18 +190,64 @@ for deb in "$packages"/*.deb; do
 done
 if [ -n "$missing" ]; then
   # keep Debian from starting hostapd and dnsmasq with their own settings
-  if [ ! -e /usr/sbin/policy-rc.d ]; then printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d; blocked=1; fi
+  if [ ! -e /usr/sbin/policy-rc.d ]; then
+    trap 'rm -f /usr/sbin/policy-rc.d' EXIT
+    printf '#!/bin/sh\n# mandeye-remote\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
+  fi
   # shellcheck disable=SC2086
-  DEBIAN_FRONTEND=noninteractive dpkg -i $missing > /tmp/mandeye-remote-dpkg.log 2>&1 || { rm -f ${blocked:+/usr/sbin/policy-rc.d}; tail -5 /tmp/mandeye-remote-dpkg.log; die "packages could not be installed"; }
-  [ -z "${blocked:-}" ] || rm -f /usr/sbin/policy-rc.d
+  DEBIAN_FRONTEND=noninteractive dpkg -i $missing > /tmp/mandeye-remote-dpkg.log 2>&1 || { tail -5 /tmp/mandeye-remote-dpkg.log; die "packages could not be installed"; }
+  ! grep -qs '^# mandeye-remote$' /usr/sbin/policy-rc.d || rm -f /usr/sbin/policy-rc.d
+  trap - EXIT
 fi
 
-mkdir -p "$state/original" /opt/mandeye-gateway
-chmod 700 "$state"
+# --- does it fit, and is nothing being recorded? ------------------------------------------------------------------------
+python=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
+ask fits > /tmp/mandeye-remote-fits.log 2>&1 || { tail -1 /tmp/mandeye-remote-fits.log; die "this version does not run with the Python or the settings (/etc/mandeye-gateway.toml) of this scanner. Nothing changed"; }
+no_recording
+if [ -n "$replace" ]; then  # off from here on, so that no recording begins that would be cut off
+  trap 'systemctl start --no-block mandeye_controller.service' EXIT
+  systemctl stop mandeye_controller.service 2>/dev/null || true
+fi
+
+# --- from here on: everything, or back to the version from before --------------------------------------------------------
+[ ! -f "$up/history" ] || cp -p "$up/history" "$state/history"
+rm -rf "$up"; mkdir -p "$up"
+chmod 700 "$state" "$up"
+[ ! -f "$state/history" ] || mv "$state/history" "$up/history"
+{ sh "$here/files/back.sh" list; [ -z "$replace" ] || printf '%s\n' opt/mandeye/control_program opt/mandeye/liblivox2_lib.so; } > "$up/list"
+tar czf "$up/before.tgz" -C / -T "$up/list"
+printf '%s\n' "${previous:-none}" > "$up/version"
+printf '%s\n' "$version" > "$up/to"
+[ -z "$replace" ] || touch "$up/recorder"
+cp "$here/files/back.sh" "$up/back.sh"
+cp "$here/files/mandeye-update-recover.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable mandeye-update-recover.service 2>/dev/null
+went_wrong() {
+  code=$?; trap '' INT TERM; trap - EXIT
+  [ $code != 0 ] || return 0
+  say "Going back to the version from before"
+  sh "$up/back.sh" now 9>&- 2>&1 || true
+  [ -z "$replace" ] || systemctl start --no-block mandeye_controller.service  # also when going back broke off
+  exit 1
+}
+sync
+trap went_wrong EXIT
+trap '' HUP  # goes on when the terminal is gone
+touch "$up/pending"; sync
+
+had_address=$(cat "$state/address" 2>/dev/null || true)
+had_ap= ; [ -z "$previous" ] || [ ! -f $own_conf ] || ! systemctl is-enabled --quiet mandeye-ap.service 2>/dev/null || had_ap=1  # not when an installation broke off before it
+mkdir -p "$state/original"
+rm -rf /opt/mandeye-gateway; mkdir -p /opt/mandeye-gateway
 # --- gateway ----------------------------------------------------------------------------------------------------------
 cp -r "$here/gateway/." /opt/mandeye-gateway/
-python=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
-if [ -d "$here/track/$python" ]; then rm -rf /opt/mandeye-gateway/track-lib; cp -r "$here/track/$python" /opt/mandeye-gateway/track-lib; fi
+if [ -d "$here/track/$python" ]; then cp -r "$here/track/$python" /opt/mandeye-gateway/track-lib; fi
+odometry=/opt/mandeye-gateway/mandeye-odometry
+if [ -f $odometry ] && ! $odometry settings > /dev/null 2>&1; then
+  say "Note:        HDMapping's calculation does not run on this system, so the map is calculated with RKO-LIO."
+  rm -f $odometry
+fi
 [ -f "$state/token" ] || (umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$state/token")
 [ -f "$state/password" ] || (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-16 > "$state/password")
 address=10.55.0.1
@@ -141,11 +260,12 @@ fi
 sed -i "s/^listen_address = .*/listen_address = \"$address\"/" /etc/mandeye-gateway.toml
 chown "root:$(id -gn "$user")" /etc/mandeye-gateway.toml
 chmod 640 /etc/mandeye-gateway.toml
+[ -f /etc/systemd/system/mandeye-live.service ] || new_live=1  # switched off by the owner of the scanner: stays off
 for s in mandeye-gateway mandeye-live; do sed "s/@USER@/$user/" "$here/files/$s.service" > /etc/systemd/system/$s.service; done
 [ -f /etc/systemd/system/mandeye-poweroff.path ] || new_poweroff=1  # switched off by the owner of the scanner: stays off
 cp "$here/files/mandeye-poweroff.path" "$here/files/mandeye-poweroff.service" /etc/systemd/system/
 install -m 755 "$here/files/mandeye-remote" /usr/local/sbin/mandeye-remote
-cp "$here/files/qr.py" /opt/mandeye-gateway/qr.py
+cp "$here/files/qr.py" "$here/files/updater.py" /opt/mandeye-gateway/
 chmod -R a+rX /opt/mandeye-gateway  # also what an earlier installation left unreadable
 if [ -n "$wifi" ]; then  # USB 3 beside the adapter disturbs its 2.4 GHz, and Debian's hostapd does not notice an adapter that comes back
   [ -f /etc/systemd/system/mandeye-usb-stick.service ] || new_stick=1  # switched off by the owner of the scanner: stays off
@@ -158,11 +278,11 @@ fi
 # --- controller -------------------------------------------------------------------------------------------------------
 if [ -n "$replace" ]; then
   # The original is what was there before ours. If somebody put in another program since, that one is the original now.
-  if [ ! -f "$state/ours" ] || ! sha256sum --quiet --status -c "$state/ours" 2>/dev/null; then
+  if [ "$ours" != 1 ]; then
     for f in control_program liblivox2_lib.so; do cp -p "/opt/mandeye/$f" "$state/original/$f"; done
   fi
   for f in control_program liblivox2_lib.so; do
-    install -m 755 "$here/controller/$profile/$f" "/opt/mandeye/$f.new"
+    install -m 755 "$bundled/$f" "/opt/mandeye/$f.new"
     mv "/opt/mandeye/$f.new" "/opt/mandeye/$f"
   done
   sha256sum /opt/mandeye/control_program /opt/mandeye/liblivox2_lib.so > "$state/ours"
@@ -171,6 +291,7 @@ fi
 
 # --- access point -----------------------------------------------------------------------------------------------------
 rm -f "$state/kept"
+[ -n "$wifi" ] || rm -f "$state/wifi"
 if [ "$old_wifi" = keep ]; then
   printf '%s\n' "$old_conf" > "$state/kept"
   touch "$state/wifi"
@@ -187,32 +308,81 @@ if [ -n "$own_wifi" ]; then
   mac=$(tr -d ':\n' < "/sys/class/net/$iface/address" 2>/dev/null || echo 000000)
   ssid=$(cat "$state/ssid" 2>/dev/null || printf 'mandeye-%s' "$(printf '%s' "$mac" | tail -c 4)")
   printf '%s' "$ssid" > "$state/ssid"
-  mkdir -p /etc/mandeye-remote
+  ap=$(mktemp -d)  # made here first: an access point that stays the same is not interrupted
   for f in hostapd.conf dnsmasq.conf nftables.conf network.sh; do
     sed -e "s/@IFACE@/$iface/g" -e "s/@COUNTRY@/$country/g" -e "s/@SSID@/$ssid/g" -e "s/@PASSWORD@/$(cat "$state/password")/g" -e "s/@PORTS@/$ports/" \
-      "$here/files/$f" > "/etc/mandeye-remote/$f"
+      "$here/files/$f" > "$ap/$f"
   done
-  chmod 600 /etc/mandeye-remote/hostapd.conf
-  chmod 755 /etc/mandeye-remote/network.sh
+  mkdir -p /etc/mandeye-remote
   install -m 755 "$here/files/wifi-switch" /etc/mandeye-remote/wifi-switch
   device=$(printf '%s' "$iface" | sed 's/-/\\\\x2d/g')
-  for s in mandeye-ap-net mandeye-ap mandeye-ap-dhcp; do sed "s/@DEVICE@/$device/" "$here/files/$s.service" > /etc/systemd/system/$s.service; done
+  for s in mandeye-ap-net mandeye-ap mandeye-ap-dhcp; do sed "s/@DEVICE@/$device/" "$here/files/$s.service" > "$ap/$s.service"; done
+  [ "$old_wifi" != replace ] || had_ap=  # it was not running
+  same=$had_ap
+  plain() { grep -vE '^(hw_mode|channel|ieee80211ac)=' "$1" 2>/dev/null || true; }  # wifi-switch chooses these
+  for f in hostapd.conf dnsmasq.conf nftables.conf network.sh; do [ "$(plain "$ap/$f")" = "$(plain /etc/mandeye-remote/$f)" ] || same= ; done
+  for s in mandeye-ap-net mandeye-ap mandeye-ap-dhcp; do cmp -s "$ap/$s.service" /etc/systemd/system/$s.service || same= ; done
+  if [ -z "$same" ]; then
+    for f in dnsmasq.conf nftables.conf; do install -m 644 "$ap/$f" /etc/mandeye-remote/$f; done
+    install -m 600 "$ap/hostapd.conf" /etc/mandeye-remote/hostapd.conf
+    install -m 755 "$ap/network.sh" /etc/mandeye-remote/network.sh
+    for s in mandeye-ap-net mandeye-ap mandeye-ap-dhcp; do install -m 644 "$ap/$s.service" /etc/systemd/system/$s.service; done
+  fi
+  rm -rf "$ap"
   if [ -d /etc/NetworkManager/conf.d ]; then
     printf '[keyfile]\nunmanaged-devices=interface-name:%s\n' "$iface" > /etc/NetworkManager/conf.d/mandeye-remote.conf
   fi
   touch "$state/wifi"
 fi
 
+sync
+since=$(date +%s)
 systemctl daemon-reload
-[ -z "$replace" ] || systemctl restart --no-block mandeye_controller.service
-systemctl enable mandeye-gateway.service mandeye-live.service
+systemctl enable mandeye-gateway.service
+[ -z "${new_live:-}" ] || systemctl enable mandeye-live.service
 [ -z "${new_poweroff:-}" ] || systemctl enable --now mandeye-poweroff.path
 [ -z "${new_stick:-}" ] || systemctl enable mandeye-usb-stick.service  # counts from the next start: the stick may be in use now
 [ -z "$wifi" ] || udevadm control --reload 2>/dev/null || true
-systemctl restart mandeye-gateway.service mandeye-live.service
+for s in mandeye-gateway.service mandeye-live.service mandeye-poweroff.path; do ! systemctl is-enabled --quiet $s || systemctl restart $s; done
+
+# --- does it work? ------------------------------------------------------------------------------------------------------
+if [ -n "$own_wifi" ] && [ -n "$had_ap" ] && [ -z "$same" ] && [ -e "/sys/class/net/$iface" ]; then
+  say "The settings of the access point changed. It starts again now; the phone joins by itself."
+  touch "$up/access-point"
+  /etc/mandeye-remote/wifi-switch own only > "$state/wifi-switch.log" 2>&1 9>&- || die "the access point does not start with the new settings"
+fi
+say "Waiting until the new version answers"
+code=0; ask answers "$version" || code=$?
+case $code in
+  0) ! journalctl -u mandeye-gateway -u mandeye-live --since "@$since" --no-pager 2>/dev/null | grep -A20 Traceback || die "the service has an error";;
+  3) [ -z "$previous" ] || say "Note:        the scanner's WiFi is off or its adapter is not plugged in, so the service could not be tried.";;
+  *) die "the service does not answer";;
+esac
+if [ -n "$replace" ]; then
+  say "Waiting for the recorder (about a minute)"
+  systemctl start --no-block mandeye_controller.service  # only now: it may begin to record by itself, and that must not be cut off
+  sleep 1
+  case $(systemctl is-active mandeye_controller.service 2>/dev/null || true) in active|activating) runs=1;; *) runs=;; esac
+  if [ -z "$runs" ] || ! ask recorder "$recorder"; then
+    case $now in
+      idle|starting|lidar_error) die "the new recorder does not answer";;
+      *) say "Note:        the new recorder does not answer, but the one from before did not either. Is the USB stick plugged in?";;
+    esac
+  fi
+fi
+trap '' INT TERM; trap - EXIT
+echo "$(date '+%F %T') installed $version, before: ${previous:-none}" >> "$up/history"
+rm -f "$up/pending"; sync  # INT and TERM stay ignored: the switch of the WiFi below must not break off either
+if [ -n "$previous" ]; then
+  if [ "$previous" = "$version" ]; then say "Installed $version again."; else say "Updated from $previous to $version. To go back: sudo mandeye-remote back"; fi
+  say "The app for it: version $app or newer."
+  if [ -n "$own_wifi" ] && [ -n "$had_ap" ]; then exit 0; fi
+  if [ -z "$own_wifi" ] && [ "$had_address" = "$(cat "$state/address")" ]; then exit 0; fi
+fi
+
 if [ -z "$own_wifi" ]; then
   say "Done. Scan this code with the app:"
-  /usr/local/sbin/mandeye-remote qr
+  /usr/local/sbin/mandeye-remote qr 2>/dev/null || true
   exit 0
 fi
 
@@ -220,9 +390,10 @@ fi
 systemctl try-reload-or-restart NetworkManager.service 2>/dev/null || true
 [ "$old_wifi" != replace ] || say "Now $old_ssid goes off and $ssid comes on. If $ssid is not there after two minutes, $old_ssid comes back."
 say "Code for the app, for $ssid:"
-/usr/local/sbin/mandeye-remote qr
-trap '' HUP PIPE  # go on when the terminal is gone
-if /etc/mandeye-remote/wifi-switch own > "$state/wifi-switch.log" 2>&1; then
+/usr/local/sbin/mandeye-remote qr 2>/dev/null || true  # the terminal may be gone
+code=0; /etc/mandeye-remote/wifi-switch own > "$state/wifi-switch.log" 2>&1 9>&- || code=$?
+sync
+if [ $code = 0 ]; then
   say "Done. $(tail -1 "$state/wifi-switch.log")" 2>/dev/null || true
 else
   say "WARNING: the new access point did not start. See $state/wifi-switch.log and: journalctl -u mandeye-ap" 2>/dev/null || true

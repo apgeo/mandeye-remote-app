@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MANDEYE gateway
-  version: 1.6.0
+  version: 1.8.0
   description: |
     Interface between the phone app and the gateway service on the scanner. This file is the single source for the
     gateway, the app and the checks.
@@ -132,6 +132,73 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Error' }  # not_allowed: forbidden in the settings of the scanner itself
         '503': { $ref: '#/components/responses/Error' }  # not_saved: it counts only until the next start
+  /v1/map-method:
+    get:
+      operationId: getMapMethod
+      summary: How the scanner calculates the way and the map that it sends to the phones (since 1.8.0)
+      description: It only concerns what is shown live, never what is recorded. Offered with `map-method` in `can`.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MapMethod' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: putMapMethod
+      summary: For every phone. If a map is being calculated, a new one begins within a few seconds
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { type: string, enum: [hdmapping, rko] }
+      responses:
+        '200':
+          description: As it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MapMethod' }
+        '400': { $ref: '#/components/responses/Error' }  # bad_method: also when it is not in `methods`
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Error' }  # not_saved: nothing has changed
+  /v1/telemetry:
+    get:
+      operationId: getTelemetry
+      summary: Whether the scanner writes a line per second about itself while it is recording (since 1.7.0)
+      description: As delivered it is off. The files are beside the notes on the stick, never in the folder of a recording. Offered with `telemetry` in `can`.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Telemetry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: putTelemetry
+      summary: For every phone. off ends it at once; next and always count from the next recording on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: ['off', next, always] }
+      responses:
+        '200':
+          description: As it is now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Telemetry' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error' }  # not_allowed: forbidden in the settings of the scanner itself
+        '503': { $ref: '#/components/responses/Error' }  # not_saved: it counts only until the next start
   /v1/statistics:
     get:
       operationId: getStatistics
@@ -242,6 +309,27 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /v1/surveys/{id}/check:
+    get:
+      operationId: checkSurvey
+      summary: Is this recording complete, and did the lidar send everything? (since 1.7.0)
+      description: |
+        The first request begins the check, and the following ones tell how far it is, until it is done; ask about once per second. It ends by
+        itself when nobody asks any more, and when a recording begins. It reads with the lowest priority and writes nothing. The result is
+        kept in the memory of the service, but not when the stick did not give every file. Offered with `check` in `can`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: again, in: query, schema: { type: boolean }, description: Forget what was found before. Only until the first answer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordingCheck' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }  # recording: later, when nothing is being recorded
+        '503': { $ref: '#/components/responses/Error' }  # busy: another one is being checked. failed: it could not be read
   /v1/surveys/{id}/files:
     get:
       operationId: listFiles
@@ -560,7 +648,7 @@ components:
         can:
           type: array
           description: What this gateway offers beyond the recording. Missing in older ones
-          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs] }
+          items: { type: string, enum: [copy, media, power-off, wake, way, statistics, logs, check, telemetry, map-method] }
         lidar_rest_after_s: { type: [number, 'null'], description: 'So long without a recording until the lidar goes to rest. 0: never. Null: this controller cannot do that' }
     Switches:
       type: object
@@ -569,6 +657,59 @@ components:
       properties:
         statistics: { type: string, enum: ['on', 'off', never] }
         logs: { type: string, enum: ['on', 'off', never] }
+    MapMethod:
+      type: object
+      description: 'hdmapping (default): lidar odometry of HDMapping, the same that the phone can calculate; rko: RKO-LIO'
+      required: [method, methods]
+      properties:
+        method: { type: string, enum: [hdmapping, rko] }
+        methods: { type: array, items: { type: string, enum: [hdmapping, rko] }, description: What this scanner can use }
+    Telemetry:
+      type: object
+      required: [mode, writing, stopped, files, bytes, most_bytes]
+      properties:
+        mode: { type: string, enum: ['off', next, always, never], description: 'next: with the next recording only, then off again. never: forbidden in the settings of the scanner itself' }
+        writing: { type: boolean, description: For the recording that is running }
+        stopped: { type: [string, 'null'], enum: [stick_full, limit, not_written, null], description: Why it ended early in the newest recording. The recording is not affected }
+        files: { type: [integer, 'null'] }
+        bytes: { type: [integer, 'null'], description: All files with telemetry on the stick }
+        most_bytes: { type: integer, description: 'With more, the oldest of these files go' }
+    RecordingCheck:
+      type: object
+      required: [state]
+      description: Only `state` and `share` are there before it is done
+      properties:
+        state: { type: string, enum: [running, done] }
+        share: { type: number, minimum: 0, maximum: 1 }
+        verdict: { type: string, enum: [good, look, bad, unknown], description: 'unknown: no fault was found, but something important could not be checked' }
+        text: { type: string, description: The verdict in words }
+        reasons:
+          type: array
+          items:
+            type: object
+            required: [level, code, text, at_s, file]
+            properties:
+              level: { type: string, enum: [bad, look, note, unknown], description: 'note: worth knowing, the recording is not worse for it. unknown: what could not be checked' }
+              code: { type: string, description: New ones may come }
+              text: { type: string }
+              at_s: { type: [number, 'null'], description: The first time, since the start }
+              file: { type: [integer, 'null'], description: Number of the first point file concerned }
+        values:
+          type: object
+          description: null where it is not known
+          properties:
+            files: { type: [integer, 'null'] }
+            duration_s: { type: [number, 'null'] }
+            points: { type: [integer, 'null'] }
+            points_percent: { type: [number, 'null'], description: 'Of what the lidar should have sent, in the files where this is known' }
+            motion_percent: { type: [number, 'null'] }
+            between_files_s: { type: [number, 'null'], description: The longest }
+            save_s: { type: [number, 'null'], description: The slowest }
+            clocks_ppm: { type: [number, 'null'], description: How fast the clocks of lidar and scanner drift apart }
+            clocks_apart_ms: { type: [number, 'null'], description: At the end }
+            cpu_temp_c: { type: [number, 'null'] }
+            lidar_temp_c: { type: [number, 'null'] }
+            memory_mb: { type: [number, 'null'], description: The least that was free }
     LogPart:
       type: string
       enum: [recorder, phone, live, wifi, time, kernel]
@@ -676,6 +817,16 @@ components:
               name: { type: string }
               cpu: { type: [number, 'null'], description: Percent of one core }
               memory_mb: { type: number }
+        extras:
+          type: array
+          description: 'Optional programs, such as for cameras, that end again and again, mostly because their hardware is not there. Missing before 1.7.0'
+          items:
+            type: object
+            required: [name, restarts, reason]
+            properties:
+              name: { type: string, enum: [gnss, camera0, camera1, picamera, picamera-ftp, thermal, murata, display, fake-pps, slave-pps] }
+              restarts: { type: integer, description: By itself since the scanner was switched on }
+              reason: { type: [string, 'null'], enum: [no_camera, no_device, null], description: 'Null: not known' }
         wifi:
           description: 'How the scanner hears the phone that asks. Null: not over WiFi, or not known'
           oneOf:
@@ -832,6 +983,7 @@ components:
         empty_files: { type: integer, description: Point files without content }
         missing_files: { type: integer, description: Numbers without a point file between the first and the last }
         notes_files: { type: array, items: { type: string }, description: 'Files with the notes, on the stick' }
+        telemetry: { type: [string, 'null'], description: 'File with telemetry, on the stick (since 1.7.0). The oldest are removed when there is too much' }
     SurveyList:
       type: object
       required: [available, writable, surveys]

@@ -1,11 +1,11 @@
 # Programs of others in the live odometry
 
 `fetch.sh` fetches them, unchanged and each at a fixed commit, into `third_party/`. They are compiled into the app's
-`libmandeyeodometry.so`. The licence texts are in the fetched folders. An app that is given to others has to show them.
+`libmandeyeodometry.so` and the scanner's `mandeye-odometry`. The licence texts are in the fetched folders. An app that is given to others has to show them.
 
 | Project | Used for | Licence |
 |---|---|---|
-| [HDMapping](https://github.com/MapsHD/HDMapping) 0.110, commit `6d89f4dc` | Step 1, the odometry itself | MIT |
+| [HDMapping](https://github.com/MapsHD/HDMapping) after 0.110, commit `01199539` | Step 1, the odometry itself | MIT |
 | `csv.hpp` (Vincent La), inside HDMapping | compiled along, not used | MIT |
 | [observation_equations](https://github.com/JanuszBedkowski/observation_equations) | formulas of the odometry | MIT |
 | [Eigen](https://gitlab.com/libeigen/eigen) | matrices | MPL 2.0, some files BSD or Apache 2.0 |

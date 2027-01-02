@@ -17,7 +17,7 @@ throttled_file = ""                         # default: ask vcgencmd
 temperature_file = "/sys/class/thermal/thermal_zone0/temp"
 lidar_link_file = "/sys/class/net/eth0/carrier"  # the network port of the lidar
 power_off_file = "/run/mandeye-gateway/power-off"  # asks the service mandeye-poweroff to switch the scanner off; "": not from the app
-switches = "/var/lib/mandeye-gateway"       # here it remembers that somebody switched statistics or logs off in the app; "": until it starts again
+switches = "/var/lib/mandeye-gateway"       # here it remembers what was chosen in the app for every phone: statistics, logs, how the map is calculated; "": until it starts again
 
 [limits]                                    # first guesses, to be adjusted with the real scanner
 no_new_file_s = 15.0                        # the controller saves a file every 5 s
@@ -51,7 +51,7 @@ media_reserve_mb = 500.0                    # stays free for recordings
 
 [chunks]                                    # points and motion data for a phone that calculates the way itself
 keep_s = 120.0                              # how long a WiFi gap may last without losing data
-keep_mb = 64.0                              # at most; the live view may use 400 MB together with the calculation on the scanner
+keep_mb = 64.0                              # at most; the live view may use 800 MB together with the calculation on the scanner
 linger_s = 300.0                            # how long to go on collecting when no phone listens
 
 [copies]                                    # copying recordings to a phone; they always stay on the stick
@@ -67,6 +67,27 @@ allowed = true                              # false: nobody can switch it on. It
 allowed = true
 most_kb = 1000                              # in one answer; the newest lines count
 lines_while_recording = 500                 # then only so many are looked at
+
+[telemetry]                                 # one line per second about the scanner while it is recording, beside the notes. Off until somebody wants it in the app
+allowed = true                              # false: nobody can switch it on
+most_mb = 50.0                              # all these files together, about 100 hours; then the oldest of them go. It also ends while less than media_reserve_mb is free
+every_s = 10.0                              # so long the lines wait in memory; a power cut loses no more than these
+
+[check]                                     # when the check of a recording says that something is wrong. Seen in 9.5 hours of a Mid-360L:
+missing_s = 0.1                             # points or motion data in one file: below 0.013
+missing_bad_s = 1.0                         # together, in such files: 0
+missing_share = 0.001                       # of the whole recording, however little it is in each file: below 0.00005
+missing_bad_share = 0.01                    # the same, for "bad"
+jump_s = 0.05                               # of the lidar's clock: 0.004
+wrong_times = 10                            # single motion readings with a wrong time: 1 in 4 of 14 recordings
+drift_ppm = 200.0                           # between the clocks of lidar and scanner: 36 to 46
+save_slow_s = 4.0                           # 2.5
+between_s = 15.0                            # two files: 7
+few_points_share = 0.05                     # of what the lidar can send
+known_share = 0.9                           # so much of a recording must be known to say something about all of it
+hot_c = 80.0                                # the computer: 43
+memory_mb = 300.0                           # free: 3538
+dirty_share = 0.4                           # of the time that the lidar reports a dirty window
 
 [map]                                       # the map calculated on the scanner
 points_most = 4000000                       # with more, every second point is given up, evenly; 8 bytes each

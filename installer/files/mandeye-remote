@@ -1,11 +1,37 @@
 #!/bin/sh
-# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | rest MINUTES | rest off | uninstall
+# Installed by the MANDEYE phone connection. usage: mandeye-remote qr | status | version | back | live on | live off | poweroff on | poweroff off | usb2 on | usb2 off | statistics on | statistics off | logs on | logs off | telemetry on | telemetry off | rest MINUTES | rest off | extras | extras NAME on | extras NAME off | uninstall
 set -eu
 state=/var/lib/mandeye-remote
 [ "$(id -u)" = 0 ] || { echo "please run with sudo" >&2; exit 1; }
 case ${1:-} in
   qr) exec python3 /opt/mandeye-gateway/qr.py "$state";;
   status) systemctl --no-pager --lines=5 status mandeye_controller mandeye-gateway mandeye-live mandeye-ap-net mandeye-ap mandeye-ap-dhcp || true;;
+  version)
+    sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/mandeye-gateway/mandeye_gateway/__init__.py
+    [ ! -f "$state/update/before.tgz" ] || echo "To go back to $(cat "$state/update/version"): mandeye-remote back"
+    [ ! -f "$state/update/history" ] || tail -5 "$state/update/history";;
+  back)  # to the version before the last update, with its settings
+    [ -f "$state/update/before.tgz" ] || { echo "There is no earlier version to go back to." >&2; exit 1; }
+    [ "$(cat "$state/update/version")" != none ] || { echo "There was no version before this one. To remove it: mandeye-remote uninstall" >&2; exit 1; }
+    exec 9> /run/mandeye-remote.lock
+    flock -n 9 || { echo "An installation is running." >&2; exit 1; }
+    stop= ; anyway=
+    for option in "$@"; do case $option in back) ;; --stop-recording) stop=1;; --anyway) anyway=1;; *) echo "back, back --stop-recording or back --anyway?" >&2; exit 2;; esac; done
+    ask() { PYTHONPATH=/opt/mandeye-gateway PYTHONDONTWRITEBYTECODE=1 python3 /opt/mandeye-gateway/updater.py "$1" 9>&-; }
+    now=off
+    if systemctl is-active --quiet mandeye_controller.service; then now=$(ask state) || now=offline; fi
+    case $now in
+      off|idle|starting|lidar_error|storage_error|offline) ;;
+      *) [ -z "$stop" ] || now=$(ask stop) || now=failed;;
+    esac
+    case $now in
+      saved|off|idle|starting|lidar_error|storage_error) ;;
+      offline) [ -n "$anyway" ] || { echo "The recorder does not answer, so nobody knows whether it is recording. If you are sure that it is not: mandeye-remote back --anyway" >&2; exit 1; };;
+      failed) echo "The recording could not be stopped. Nothing changed." >&2; exit 1;;
+      *) echo "The scanner is recording. Stop it first, or: mandeye-remote back --stop-recording" >&2; exit 1;;
+    esac
+    trap '' HUP PIPE
+    exec sh "$state/update/back.sh" now;;
   live)
     case ${2:-} in
       on) systemctl enable --now mandeye-live.service;;
@@ -25,7 +51,7 @@ case ${1:-} in
       *) echo "usb2 on or usb2 off?" >&2; exit 2;;
     esac
     echo "This counts from the next start of the scanner.";;
-  statistics|logs)  # may the app show them? off: it cannot switch them on. on: also if somebody switched them off in the app
+  statistics|logs|telemetry)  # may the app show them (telemetry: switch it on)? off: it cannot switch them on. on: also if somebody switched them off in the app
     case ${2:-} in on) allowed=true;; off) allowed=false;; *) echo "$1 on or $1 off?" >&2; exit 2;; esac
     settings=/etc/mandeye-gateway.toml
     new=$settings.new; s='[[:space:]]*'; part="^$s\[$s$1$s\]"
@@ -41,8 +67,10 @@ sys.exit(getattr(load(sys.argv[1]), sys.argv[2]).allowed is not (sys.argv[3] == 
     fi
     mv $new $settings
     [ $allowed = false ] || rm -f "/var/lib/mandeye-gateway/$1-off"
+    [ "$1 $allowed" != "telemetry false" ] || rm -f /var/lib/mandeye-gateway/telemetry-always /var/lib/mandeye-gateway/telemetry-next /var/lib/mandeye-gateway/telemetry-now
     systemctl try-restart mandeye-gateway.service
-    echo "Done. The phone connects again by itself. A recording goes on.";;
+    echo "Done. The phone connects again by itself. A recording goes on."
+    [ "$1 $allowed" != "telemetry true" ] || echo "When it is written, you choose in the app: Settings, Scanner.";;
   rest)  # stop the lidar's motor after so many minutes without a recording. "lidar_rest_after_s" in mandeye_config.json on the stick comes before it
     case ${2:-} in
       off) seconds=0;;
@@ -53,6 +81,35 @@ sys.exit(getattr(load(sys.argv[1]), sys.argv[2]).allowed is not (sys.argv[3] == 
     printf '[Service]\nEnvironment=MANDEYE_LIDAR_REST_AFTER_S=%s\n' "$seconds" > /etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
     systemctl daemon-reload
     echo "This counts from the next start of the scanner.";;
+  extras)  # optional services for hardware that may not be there. The recorder and the services for the lidar's time are not among them
+    list="gnss:mandeye_extra_gnss:GNSS receiver
+camera0:mandeye_libcamera_cam0:camera
+camera1:mandeye_libcamera_cam1:second camera
+picamera:mandeye_picamera:camera (picamera)
+picamera-ftp:mandeye_picamera_ftp:camera settings over FTP
+thermal:mandeye_lepton:thermal camera
+murata:mandeye_murata_uart_driver:extra motion sensor
+display:mandeye_oled_status:display"
+    get() { systemctl show -p "$2" --value "$1.service"; }
+    if [ -z "${2:-}" ]; then
+      printf '%s\n' "$list" | while IFS=: read -r name unit what; do
+        [ "$(get "$unit" LoadState)" = loaded ] || continue
+        on=$(systemctl is-enabled "$unit.service" 2>/dev/null) || true
+        case $(get "$unit" ActiveState) in active|activating) now=runs;; failed) now=failed;; *) now=stopped;; esac
+        n=$(get "$unit" NRestarts)
+        [ "${n:-0}" -lt 3 ] || now="$now, started again $n times"
+        [ "$on" = enabled ] && on=on || on=off
+        printf '%-13s %-4s %-28s %s\n' "$name" "$on" "$what" "$now"
+      done
+      exit 0
+    fi
+    unit=$(printf '%s\n' "$list" | awk -F: -v n="$2" '$1 == n {print $2}')
+    [ -n "$unit" ] && [ "$(get "$unit" LoadState)" = loaded ] || { echo "no such extra service here. 'mandeye-remote extras' lists them" >&2; exit 2; }
+    case ${3:-} in
+      on) systemctl enable --now "$unit.service";;
+      off) systemctl disable --now "$unit.service"; systemctl reset-failed "$unit.service" 2>/dev/null || true;;
+      *) echo "extras $2 on or extras $2 off?" >&2; exit 2;;
+    esac;;
   uninstall)
     trap '' HUP PIPE  # go on when the terminal is gone, because it came over the WiFi that is switched off here
     if [ -f "$state/old/services" ] && [ ! -f "$state/kept" ]; then
@@ -61,7 +118,8 @@ sys.exit(getattr(load(sys.argv[1]), sys.argv[2]).allowed is not (sys.argv[3] == 
     fi
     systemctl disable --now mandeye-poweroff.path 2>/dev/null || true
     rm -f /etc/systemd/system/mandeye-poweroff.path /etc/systemd/system/mandeye-poweroff.service
-    systemctl disable mandeye-usb-stick.service 2>/dev/null || true
+    systemctl disable mandeye-usb-stick.service mandeye-update-recover.service 2>/dev/null || true
+    rm -f /etc/systemd/system/mandeye-update-recover.service
     rm -f /etc/systemd/system/mandeye-usb-stick.service /etc/systemd/system/mandeye-wifi-again.service /etc/udev/rules.d/90-mandeye-wifi.rules /usr/local/sbin/mandeye-usb-wifi
     udevadm control --reload 2>/dev/null || true
     for s in mandeye-live mandeye-gateway mandeye-ap-dhcp mandeye-ap mandeye-ap-net; do

@@ -10,9 +10,12 @@ import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
@@ -514,6 +517,13 @@ def demo(b, s):
     b.tap("logs")
     b.tap("log-read")
     b.see("Found: DEMO", 5)
+    b.tap("back")
+    b.tap("telemetry-always")
+    b.see("On the stick: 2 files", 5)
+    b.tap("tab-Surveys")
+    b.tap("check-recording")
+    b.see("Good: complete", 8, "check-verdict")
+    b.shot("demo-check")
     assert not [u for u in b.asked if "/v1/" in u], b.asked
     b.clean()
 
@@ -531,10 +541,14 @@ def maintenance(b, s):
         return questions() == before
 
     assert questions() == 0
+    s.fault("extras")
     b.tap("tab-Settings")
     b.tap("statistics")
     first = b.see("of 1041 packets/s", 8)
     b.see("Free memory", 1)
+    b.see("no camera found · 125 restarts", 5)
+    b.page.get_by_text("Extra services that fail").scroll_into_view_if_needed()
+    b.shot("statistics-extras")
     before = questions()
     wait(6)
     assert 2 <= questions() - before <= 4, questions() - before
@@ -642,6 +656,136 @@ def maintenance(b, s):
     assert b.id("statistics").is_disabled() and b.id("logs").is_disabled()
     b.shot("tools-old")
     return f"first values after {first} s, everything saved in {took:.1f} s, {len(text) // 1000} kB"
+
+
+def recording_check(b, s):
+    """The check of a recording, asked for and by itself, and telemetry for one recording."""
+    telemetry = lambda: subprocess.run(["docker", "exec", s.name, "sh", "-c", "cat /data/notes/*_telemetry.csv 2>/dev/null"], capture_output=True, text=True).stdout.splitlines()  # noqa: E731
+    b.open()
+    b.see("Safe to switch off", name="safe")
+    s.record(21)
+    try:
+        s.call("GET", f"/v1/surveys/{s.call('GET', '/v1/surveys')['surveys'][0]['id']}/check")
+        raise AssertionError("checked while recording")
+    except urllib.error.HTTPError as e:
+        assert e.code == 409, e.code
+    b.see("Recording", 10, "state")
+    s.command("stop")
+    b.tap("check-recording")
+    b.see("Good: complete, and the lidar sent everything.", 20, "check-verdict")
+    b.id("check-verdict").scroll_into_view_if_needed()
+    b.shot("check-good")
+    assert not telemetry(), "telemetry although it is off"
+    subprocess.run(["docker", "exec", s.name, "sh", "-c", "f=$(ls /data/continousScanning_*/lidar*.laz | tail -2 | head -1); : > $f"], check=True)  # the result was kept, so only a new look finds this
+    b.tap("check-again")
+    b.see("1 file without points", 20)
+    b.see("repeating", 1, "check-verdict")
+    b.tap("summary-done")
+
+    b.tap("tab-Settings")
+    b.tap("set-check")
+    b.tap("telemetry-next")
+    b.see("With the next recording only", 5)
+    b.id("telemetry-next").scroll_into_view_if_needed()
+    b.shot("telemetry")
+    b.tap("tab-Scanner")
+    s.command("start")
+    b.see("Recording", 10, "state")
+    b.page.wait_for_timeout(8000)
+    s.fault("silent")
+    b.page.wait_for_timeout(3000)
+    s.fault("silent", "off")
+    b.page.wait_for_timeout(9000)
+    s.command("stop")
+    b.see("repeating", 30, "check-verdict")
+    b.see("Points missing: ", 1)
+    b.id("check-verdict").scroll_into_view_if_needed()
+    b.shot("check-bad")
+    b.tap("summary-details")
+    b.tap("check-recording") if b.id("check-recording").count() else None
+    b.see("repeating", 20, "check-verdict")
+    b.see("_telemetry.csv", 5)
+    b.shot("check-details")
+    lines = telemetry()
+    names = lines[0].split(",")
+    silent = max(float(x.split(",")[names.index("lidar1_silent_s")] or 0) for x in lines[1:])
+    assert 18 <= len(lines) <= 30 and 1 <= silent <= 5, (len(lines), silent, lines[:3])
+    assert s.call("GET", "/v1/telemetry")["mode"] == "off"
+    b.clean()
+
+    old = lambda route: route.fulfill(json={k: v for k, v in s.call("GET", "/v1/info").items() if k != "can"})  # noqa: E731
+    b.page.route("**/v1/info", old)
+    b.page.reload()
+    b.tap("tab-Settings")
+    b.see("too old for this", 10, "tools-hint")
+    assert not b.id("telemetry-off").count()
+    b.tap("tab-Surveys")
+    b.page.get_by_role("button", name="Unnamed survey, details").first.click()
+    b.id("rename").wait_for(timeout=5000)
+    assert not b.id("check-recording").count()
+    return f"{len(lines) - 1} lines of telemetry, silent for up to {silent} s"
+
+
+def map_method(b, s):
+    """The method on the scanner: explained, chosen, asked about during a recording; the map begins again by itself."""
+    kept = lambda: s.call("GET", "/v1/map-method")["method"]  # noqa: E731
+    b.open()
+    b.see("Safe to switch off", name="safe")
+    b.tap("tab-Settings")
+    b.see("Method on the scanner", 10)
+    assert kept() == "hdmapping"
+    b.tap("map-about")
+    b.see("What this is about", 3, "map-about-text")
+    assert "this phone" not in b.id("map-about-text").inner_text(), "speaks of what a browser cannot do"
+    b.id("map-about").scroll_into_view_if_needed()
+    b.shot("map-about")
+    b.tap("map-about")
+    assert not b.id("map-about-text").count()
+
+    stream = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s.live}/v1/map?large=1", headers={"X-Mandeye-Token": TOKEN}), timeout=20)
+
+    def until(kind, limit=15):
+        """The next message of this kind that says something: a map with a number, a place that is followed"""
+        end = time.time() + limit
+        while time.time() < end:
+            name, size = struct.unpack("<4sI", stream.read(8))
+            body = stream.read(size)
+            if name == kind and (kind != b"MPP1" or body[8] in (1, 2)):
+                return body
+        raise AssertionError(f"no {kind} in {limit} s")
+
+    first = until(b"MPX2")[:4]
+    until(b"MPP1")
+    b.tap("map-method-rko")
+    assert until(b"MPX2")[:4] != first and kept() == "rko"
+    until(b"MPP1")
+    assert "mandeye_gateway.track" in subprocess.run(["docker", "exec", s.name, "ps", "-eo", "args"], capture_output=True, text=True).stdout
+
+    s.command("start")
+    b.tap("tab-Scanner")
+    b.see("Recording", 10, "state")
+    b.tap("tab-Settings")
+    b.tap("map-method-hdmapping")
+    b.see("It goes on unchanged", 3)
+    b.id("map-method-change").scroll_into_view_if_needed()
+    b.shot("map-method-asks")
+    b.tap("map-method-keep")
+    assert kept() == "rko"
+    b.tap("map-method-hdmapping")
+    b.tap("map-method-change")
+    until(b"MPX2")
+    until(b"MPP1")
+    assert kept() == "hdmapping"
+    assert "mandeye-odometry follow" in subprocess.run(["docker", "exec", s.name, "ps", "-eo", "args"], capture_output=True, text=True).stdout
+    b.tap("tab-Scanner")
+    b.see("Recording", 3, "state")
+    s.command("stop")
+    b.see("Ready", 20, "state")
+    b.clean()
+    b.page.route("**/v1/info", lambda route: route.fulfill(json={**s.call("GET", "/v1/info"), "can": ["statistics"]}))
+    b.page.reload()
+    b.tap("tab-Settings")
+    b.see("It always uses RKO-LIO", 10, "map-method-hint")
 
 
 def picture(b):
@@ -1055,7 +1199,7 @@ def leaks(b, s):
     return f"after 10 and 40 times: graphics process {graphics:.0f} and {graphics2:.0f} MB, page {heap:.1f} and {heap2:.1f} MB, {nodes} and {nodes2} nodes"
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, switch_off, maintenance, link_loss, map_view, measuring, large_map, leaks, live_view, refused, other_scanner, demo, recording_check, map_method)}
 
 
 def one(name, ctl):
