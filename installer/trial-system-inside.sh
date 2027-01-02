@@ -200,8 +200,9 @@ recording)
   ok "refused during a recording, which goes on";;
 old_install|old_install_keep)
   until_state recording; old=/root/old
-  if [ $1 = old_install ]; then sh "$old/setup.sh" --interface wlan0 --country RO --replace-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail "old installation"; }
-  else i=0; until ip -4 address show dev wlan0 | grep -q inet || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done; sh "$old/setup.sh" --interface wlan0 --keep-wifi > /tmp/out 2>&1 || { tail /tmp/out; fail "old installation"; }; fi
+  stop= ; ! grep -q -- --stop-recording "$old/setup.sh" || stop=--stop-recording  # since 0.4.10 it does not install during a recording
+  if [ $1 = old_install ]; then sh "$old/setup.sh" --interface wlan0 --country RO --replace-wifi $stop > /tmp/out 2>&1 || { tail /tmp/out; fail "old installation"; }
+  else i=0; until ip -4 address show dev wlan0 | grep -q inet || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done; sh "$old/setup.sh" --interface wlan0 --keep-wifi $stop > /tmp/out 2>&1 || { tail /tmp/out; fail "old installation"; }; fi
   # what the owner chose afterwards must stay
   mandeye-remote live off 2>/dev/null
   ! grep -q "poweroff on" /usr/local/sbin/mandeye-remote || { mandeye-remote poweroff off 2>/dev/null; touch /root/no-poweroff; }  # not in 0.3.0
@@ -252,14 +253,14 @@ cut_back)  # the links that switch the services on are gone, and that is on the 
   ( while [ -e /etc/systemd/system/multi-user.target.wants/mandeye-gateway.service ]; do :; done; echo s > /proc/sysrq-trigger; sync -f /etc; echo b > /proc/sysrq-trigger ) &
   mandeye-remote back > /tmp/out 2>&1; sleep 5; echo "  the power did not go off";;
 cut_begin) touch /root/perhaps-nothing; sync; power_off_when '[ -e $state/update/pending ]';;
-cut_files) power_off_when '[ -e $state/update/pending ] && [ -e /opt/mandeye-gateway/mandeye_gateway/telemetry.py ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]';;
+cut_files) power_off_when '[ -e $state/update/pending ] && [ "$(version 2>/dev/null)" = "$(cat $state/update/to)" ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]';;
 cut_recorder) h=$(sha256sum < /opt/mandeye/control_program); export h; power_off_when '[ "$(sha256sum < /opt/mandeye/control_program)" != "$h" ]';;
 cut_waiting) power_off_when 'grep -q "Waiting for the recorder" /root/cut-out';;
 cut_twice)  # and once more while the next start goes back
   mkdir -p /etc/systemd/system/mandeye-update-recover.service.d
   printf '[Service]\nExecStartPre=/bin/sh -c "[ -e /root/second ] || { touch /root/second; sync; (while [ -e /opt/mandeye-gateway ]; do :; done; while [ ! -e /opt/mandeye-gateway/gateway ] \&\& [ ! -e /opt/mandeye-gateway/mandeye_gateway ]; do :; done; echo b > /proc/sysrq-trigger) \& }"\n' | sed 's/\\&/\&/g' > /etc/systemd/system/mandeye-update-recover.service.d/trial.conf
-  systemctl daemon-reload; sync; power_off_when '[ -e $state/update/pending ] && [ -e /opt/mandeye-gateway/mandeye_gateway/telemetry.py ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]';;
-cut_first) until_state recording; echo none > /root/old-version; : > /root/old-files; power_off_when '[ -e $state/update/pending ] && [ -e /opt/mandeye-gateway/mandeye_gateway/telemetry.py ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]' "--interface wlan0 --country RO --replace-wifi";;
+  systemctl daemon-reload; sync; power_off_when '[ -e $state/update/pending ] && [ "$(version 2>/dev/null)" = "$(cat $state/update/to)" ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]';;
+cut_first) until_state recording; echo none > /root/old-version; : > /root/old-files; power_off_when '[ -e $state/update/pending ] && [ "$(version 2>/dev/null)" = "$(cat $state/update/to)" ] && [ -e /opt/mandeye-gateway/track-lib/numpy ]' "--interface wlan0 --country RO --replace-wifi";;
 came_back)
   rm -rf /etc/systemd/system/mandeye-update-recover.service.d; journalctl -b -u mandeye-update-recover -o cat --no-pager | grep -i 'went' | sed 's/^/    /' || true
   [ ! -e $state/update/pending ] || fail "still pending"; tail -1 $state/update/history 2>/dev/null | grep -q 'after an interrupted update' || [ -e /root/perhaps-nothing ] || fail "did not go back at the start"
