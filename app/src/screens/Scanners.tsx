@@ -20,8 +20,8 @@ export function Scanners(p: {
           <>
             <TextInput testID="scanner-name" style={s.input} value={change.name} maxLength={40} autoFocus placeholder="Name" placeholderTextColor={color.dim} onChangeText={(name) => setChange({ c, name })} />
             <View style={s.buttons}>
-              <Button label="Cancel" onPress={() => setChange(null)} />
-              <Button testID="scanner-name-save" tone="good" label="Save the name" onPress={() => { p.onRename(c, change.name); setChange(null); }} />
+              <Button icon="close" label="Cancel" onPress={() => setChange(null)} />
+              <Button icon="save" testID="scanner-name-save" tone="good" label="Save the name" onPress={() => { p.onRename(c, change.name); setChange(null); }} />
             </View>
           </>
         ) : (
@@ -30,7 +30,7 @@ export function Scanners(p: {
             <Row name={c.ssid ? 'WiFi' : 'Address'} value={c.ssid ?? c.url.replace(/^https?:\/\//, '')} />
             {used ? (
               <View style={s.buttons}>
-                <Button label="Rename" onPress={() => setChange({ c, name: c.name })} />
+                <Button icon="rename" label="Rename" onPress={() => setChange({ c, name: c.name })} />
                 <Button testID="disconnect" label="Disconnect" onPress={() => p.onUse(null)} />
               </View>
             ) : remove === c ? (
@@ -40,8 +40,8 @@ export function Scanners(p: {
               </View>
             ) : (
               <View style={s.buttons}>
-                <Button label="Rename" onPress={() => setChange({ c, name: c.name })} />
-                <Button label="Remove" onPress={() => setRemove(c)} />
+                <Button icon="rename" label="Rename" onPress={() => setChange({ c, name: c.name })} />
+                <Button icon="remove" label="Remove" onPress={() => setRemove(c)} />
                 <Button testID={`use-${c.ssid ?? c.name}`} tone="active" label="Use" onPress={() => p.onUse(c)} />
               </View>
             )}

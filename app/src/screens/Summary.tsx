@@ -38,8 +38,8 @@ export function Summary(p: { page: Page; book: Book; link: ScannerLink | null; o
       <DetailsForm fields={['name', 'note']} value={form ?? filled(survey)} onChange={(next) => { p.drafts.set(p.page.key, next); setMessage(null); }} />
       {message && <Text style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       <View style={s.buttons}>
-        <Button testID="summary-details" label="Details" onPress={p.onDetails} />
-        <Button testID="summary-done" tone="good" label={form ? 'Save' : 'Done'} disabled={!!form && !p.online} onPress={() => save(p.onDone)} />
+        <Button icon="details" testID="summary-details" label="Details" onPress={p.onDetails} />
+        <Button icon={form ? 'save' : 'done'} testID="summary-done" tone="good" label={form ? 'Save' : 'Done'} disabled={!!form && !p.online} onPress={() => save(p.onDone)} />
       </View>
     </Card>
   );

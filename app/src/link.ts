@@ -5,6 +5,7 @@ import { calls } from './calls.ts';
 import type { Connection } from './connect.ts';
 import { DemoScanner } from './demo.ts';
 import type { Maintenance } from './maintenance.ts';
+import type { StickFile, StickFolder } from './stick.ts';
 import type { Command, CommandResult, Details, Info, LinkState, NewMark, Status, Survey } from './view.ts';
 
 /** at: when the status arrived, if it is not new */
@@ -28,6 +29,9 @@ export interface ScannerLink {
   info(): Promise<Info>;
   /** Statistics and logs of the scanner */
   maintenance: Maintenance;
+  /** What is on the USB stick, to look at. path: below it, '' for the stick itself. from: so many entries are known already */
+  stickFolder(path: string, from: number): Promise<StickFolder>;
+  stickFile(path: string): Promise<StickFile>;
   /** Wakes a resting lidar without a recording */
   wake(): Promise<CommandResult>;
   /** anyway: also when it is not certain that everything is saved */

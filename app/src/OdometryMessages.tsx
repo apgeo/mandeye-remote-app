@@ -7,8 +7,8 @@ import { LoopPanel } from './LoopPanel.tsx';
 import { StillHint } from './StillHint.tsx';
 import { Button, s, TONE } from './ui.tsx';
 
-/** What is wrong with the way right now, on every tab. */
-export function OdometryBanner() {
+/** What is wrong with the way right now, on every tab. serious: nothing else, because the map fills the screen */
+export function OdometryBanner({ serious }: { serious: boolean }) {
   const [open, setOpen] = useState<OdometryEvent[]>([]);
   const [dropped, setDropped] = useState<string[]>([]);
   useEffect(() => {
@@ -21,13 +21,13 @@ export function OdometryBanner() {
   }, []);
   return (
     <>
-      {open.filter((e) => e.show).map((e) => {
+      {open.filter((e) => e.show && (!serious || KINDS[e.kind].bad)).map((e) => {
         const tone = TONE[KINDS[e.kind].bad ? 'bad' : KINDS[e.kind].good ? 'good' : 'warning'];
         return <Text key={e.kind} testID={`odometry-${e.kind}`} accessibilityLiveRegion="assertive" style={[v.banner, { backgroundColor: tone.back, color: tone.text }]}>{e.text}</Text>;
       })}
-      <StillHint />
-      <EarlierLine />
-      {dropped.length > 0 && (
+      {!serious && <StillHint />}
+      {!serious && <EarlierLine />}
+      {!serious && dropped.length > 0 && (
         <Pressable testID="odometry-dropped" accessibilityRole="button" onPress={() => { odometry()?.droppedRead(); setDropped([]); }}>
           <Text style={[v.banner, { backgroundColor: TONE.warning.back, color: TONE.warning.text }]}>Way and map: some settings do not fit this version of the app and are back to their defaults: {dropped.join(', ')}. Tap to close.</Text>
         </Pressable>
@@ -64,7 +64,7 @@ export function ProblemList({ seen }: { seen: OdometryEvent[] }) {
           {seen.map((e) => <Text key={`${e.time}${e.id}`} style={s.text}>{new Date(e.time).toLocaleTimeString()}  {e.text}</Text>)}
         </ScrollView>
       )}
-      <Button testID="problems" label={open ? 'Close the list' : `Problems: ${seen.length}`} onPress={() => setOpen(!open)} />
+      <Button icon={open ? 'close' : 'problems'} short={open ? undefined : String(seen.length)} testID="problems" label={open ? 'Close the list' : `Problems: ${seen.length}`} onPress={() => setOpen(!open)} />
     </View>
   );
 }

@@ -115,6 +115,7 @@ display:mandeye_oled_status:display"
     if [ -f "$state/old/services" ] && [ ! -f "$state/kept" ]; then
       echo "The access point that was there before comes back now." 2>/dev/null || true
       /etc/mandeye-remote/wifi-switch old > /tmp/mandeye-remote-wifi.log 2>&1 || true
+    elif [ -x /etc/mandeye-remote/wifi-switch ] && [ ! -f "$state/kept" ]; then let_go=1  # below, when the access point is off
     fi
     systemctl disable --now mandeye-poweroff.path 2>/dev/null || true
     rm -f /etc/systemd/system/mandeye-poweroff.path /etc/systemd/system/mandeye-poweroff.service
@@ -126,6 +127,7 @@ display:mandeye_oled_status:display"
       systemctl disable --now $s.service 2>/dev/null || true
       rm -f "/etc/systemd/system/$s.service"
     done
+    [ -z "${let_go:-}" ] || /etc/mandeye-remote/wifi-switch old > /tmp/mandeye-remote-wifi.log 2>&1 || true
     restart=
     said="The controller is the one from before."
     if [ -f "$state/ours" ] && ! sha256sum --quiet --status -c "$state/ours" 2>/dev/null; then
@@ -135,9 +137,19 @@ display:mandeye_oled_status:display"
         if [ -f "$state/original/$f" ]; then cp -p "$state/original/$f" "/opt/mandeye/$f.new"; mv "/opt/mandeye/$f.new" "/opt/mandeye/$f"; restart=1; fi
       done
     fi
+    [ ! -e "$state/gpiod" ] || { rm -f /opt/mandeye/lib/libgpiod.so.2; rmdir /opt/mandeye/lib 2>/dev/null || true; }
+    if [ -f "$state/base" ]; then  # the recorder came with the installation
+      systemctl disable --now mandeye_controller.service mandeye_phc2sys-gm-eth0.service mandeye_ptp4l-gm-eth0.service 2>/dev/null || true
+      systemctl stop 'mandeye-stick@*.service' 2>/dev/null || true
+      (cd / && xargs -r -d '\n' rm -f < "$state/base")
+      case $said in *changed*) ;; *) rm -f /opt/mandeye/control_program /opt/mandeye/liblivox2_lib.so; said="The recorder that came with it is removed too.";; esac
+      find /opt/mandeye -depth -type d -empty -delete 2>/dev/null || true
+      ldconfig; restart=
+    fi
     rm -f /etc/NetworkManager/conf.d/mandeye-remote.conf /etc/mandeye-gateway.toml /etc/systemd/system/mandeye_controller.service.d/mandeye-remote.conf
     rmdir /etc/systemd/system/mandeye_controller.service.d 2>/dev/null || true
     rm -f /etc/mandeye-remote/hostapd.conf /etc/mandeye-remote/dnsmasq.conf /etc/mandeye-remote/nftables.conf /etc/mandeye-remote/network.sh /etc/mandeye-remote/wifi-switch
+    rm -rf /etc/mandeye-remote/waiting
     rmdir /etc/mandeye-remote 2>/dev/null || true
     rm -rf /opt/mandeye-gateway /var/lib/mandeye-remote /var/lib/mandeye-gateway
     systemctl daemon-reload

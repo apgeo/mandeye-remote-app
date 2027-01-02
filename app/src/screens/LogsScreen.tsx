@@ -72,7 +72,7 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
   const content = found ? [found.title, found.note, ...found.lines].filter((x) => x !== null).join('\n') : '';
   return (
     <>
-      <Button testID="back" label="Back to the settings" onPress={onBack} />
+      <Button icon="back" testID="back" label="Back to the settings" onPress={onBack} />
       <Text style={s.heading}>Logs</Text>
       {!online && <Text testID="logs-hint" style={[s.text, { color: '#ffd180' }]}>No connection to the scanner.</Text>}
       {on && (
@@ -99,8 +99,8 @@ export function LogsScreen({ link, online, info, status, name, onBack }: ToolPro
           {!!found.lines.length && (
             <>
               <View style={s.buttons}>
-                {Platform.OS !== 'web' && <Button testID="log-share" label="Share" onPress={() => run('Sharing', () => share(`Scanner: ${found.title}`, toShare(content)))} />}
-                <Button testID="log-save" label="Save as a file" disabled={!!busy} onPress={() => run('Saving', async () => `Saved: ${await saveText(fileName(found.file, new Date()), content)}`)} />
+                {Platform.OS !== 'web' && <Button icon="share" testID="log-share" label="Share" onPress={() => run('Sharing', () => share(`Scanner: ${found.title}`, toShare(content)))} />}
+                <Button icon="save" testID="log-save" label="Save as a file" disabled={!!busy} onPress={() => run('Saving', async () => `Saved: ${await saveText(fileName(found.file, new Date()), content)}`)} />
               </View>
               {found.lines.length > SHOWN_LINES && <Text style={s.dim}>The last {SHOWN_LINES} of {found.lines.length.toLocaleString()} lines. "Save as a file" gives all of them.</Text>}
               <Text testID="log-text" selectable style={l.text}>{found.lines.slice(-SHOWN_LINES).join('\n')}</Text>

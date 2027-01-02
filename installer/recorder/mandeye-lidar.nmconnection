@@ -1,0 +1,15 @@
+[connection]
+id=mandeye-lidar
+type=ethernet
+interface-name=eth0
+autoconnect-priority=100
+
+# the lidar expects the scanner at this address. link-local: a PC on the same cable still finds it, without any server
+[ipv4]
+method=manual
+address1=192.168.1.5/24
+link-local=3
+never-default=true
+
+[ipv6]
+method=link-local

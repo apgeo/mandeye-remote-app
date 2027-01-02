@@ -3,6 +3,27 @@
 Everything the scanner needs, for installation without internet. Tried on one real scanner so far (with `--keep-wifi`);
 make a backup of the scanner first.
 
+## From a PC with a network cable
+
+Unpack `mandeye-scanner-<version>-from-pc.zip`, connect scanner and PC with a network cable, switch the scanner on and wait a minute. Then
+
+- Windows: double-click `install-on-scanner.cmd`
+- Linux: `sh install-on-scanner.sh`
+
+If the lidar is on the scanner's only network port, plug a USB network adapter into the scanner for the PC.
+
+It looks for the scanner, copies the package, asks what it has to know and prints the code for the app. It works for a system on which nothing was installed yet, for
+one with the original recorder, and for updates. Neither PC nor scanner need internet. Options of setup go behind the address: `install-on-scanner find --check`.
+
+The scanner needs 64-bit Raspberry Pi OS or Debian with SSH switched on. On a system **without recorder** the package installs that too: program, services, libraries,
+the right to use the pins, USB stick at `/media/usb`, the fixed address 192.168.1.5 for the lidar on `eth0` (where NetworkManager is in charge) and, on Raspberry Pi 5 and
+Compute Module 5, the clock service for the lidar. Setup asks which kind of scanner it is. Optional hardware (cameras, GNSS receiver, serial ports in `config.txt`) is not set up.
+
+**No WiFi adapter yet?** Everything is installed all the same. The network comes on by itself about half a minute after the first adapter is plugged in, with the
+name and password of the code that setup printed.
+
+## With a USB stick
+
 One file, `mandeye-remote-<version>-arm64.run`, installs and updates. Copy it to a USB stick.
 
 1. Is the copy good, and what would happen? `sudo sh /media/usb/mandeye-remote-<version>-arm64.run --check` changes nothing.
@@ -28,12 +49,12 @@ stay as they are.
 
 ## Which scanners
 
-64-bit Raspberry Pi OS or Debian. Tried on one real scanner (Compute Module 5, Bookworm); everything else only without the hardware.
+64-bit Raspberry Pi OS or Debian. Tried on one real scanner (Compute Module 5, Bookworm, with the original recorder): update and first installation, also from a Windows PC without a WiFi adapter. Everything else, also systems without recorder, only without the hardware.
 
 | | Bookworm (12) | Trixie (13) |
 |---|---|---|
 | Phone connection (gateway, WiFi, live view) | yes | yes |
-| Fixed recorder, in place of version 0.82 | every hardware profile of the controller: CM5, Pi 5, Pi 4, both CM4 | no: its sources need libgpiod 1. The recorder that is there stays |
+| Recorder, in place of version 0.82 or where there is none | every hardware profile of the controller: CM5, Pi 5, Pi 4, both CM4 | the same builds, with the one library that Debian 13 no longer has (`libgpiod.so.2`) |
 
 Older systems (Bullseye) and 32-bit ones are refused before anything is changed.
 
@@ -43,6 +64,8 @@ Older systems (Bullseye) and 32-bit ones are refused before anything is changed.
 |---|---|
 | `--check` | Only looks: version, system, controller, disk, WiFi adapter. Changes nothing |
 | `--country XX` | Installs gateway, fixed controller program and access point |
+| `--device NAME` | On a system without recorder: the kind of scanner, for example `mandeye-direct-cm5` |
+| `--user NAME` | On a system without recorder: the user it runs as. Otherwise the one who called `sudo` |
 | `--stop-recording` | Stops and saves a running recording first |
 | `--anyway` | Goes on although the recorder does not answer, so that nobody knows whether it is recording |
 | `--replace-controller` | In an update: also replaces a recorder that somebody else put in, or that was left alone at the installation |
@@ -60,13 +83,13 @@ Older systems (Bullseye) and 32-bit ones are refused before anything is changed.
 | `sudo mandeye-remote logs off` | The same for the logs of the scanner |
 | `sudo mandeye-remote telemetry off` | No phone may switch on the telemetry of recordings; `on` allows it again (it stays off until somebody chooses it in the app) |
 | `sudo mandeye-remote version`, `back` | Shows the versions; goes back to the one before the last update |
-| `sudo mandeye-remote uninstall` | Puts everything back as it was, including the controller program |
+| `sudo mandeye-remote uninstall` | Puts back what was there before, including the controller program. Debian packages stay, and the groups `gpio`, `dialout` and `video` the user was put in where there was no recorder |
 
 ## What it changes
 
 - **Controller:** only `/opt/mandeye/control_program` and `/opt/mandeye/liblivox2_lib.so` are replaced, and only when
   version 0.82 is installed. Version and hardware profile are read from the program itself, so it does not matter whether it came
-  from a Debian package or was built on the scanner. The originals are kept in `/var/lib/mandeye-remote/original/`. A program that
+  from a Debian package or was built on the scanner. On Debian 13 `/opt/mandeye/lib/libgpiod.so.2` is added. The originals are kept in `/var/lib/mandeye-remote/original/`. A program that
   somebody puts in later is not touched by `uninstall`.
 - **Gateway:** `/opt/mandeye-gateway`, `/etc/mandeye-gateway.toml` and a service that runs as the user of the controller. It is in the
   group `systemd-journal`, to read the scanner's log when the app asks for it. `/var/lib/mandeye-gateway` remembers what was switched off in the app, as
@@ -103,5 +126,6 @@ Trials without a scanner, with an amd64 package (`build-controller.sh ... gcc in
 
 - `trial.sh`: first installation in containers, Bookworm and Trixie.
 - `trial-update.sh`: updates from older packages in containers, a damaged file, a version that does not work.
+- `trial-pc.sh`: the program for the PC and a system without recorder at both ends of a network cable, without internet.
 - `trial-system.sh`: a whole virtual scanner with simulated WiFi and lidar and the real recorder: replacing and keeping an access point, restart, pulling the
   adapter, a radio that does not start, uninstalling. With older packages: updates, going back, broken versions, power cuts at several moments.

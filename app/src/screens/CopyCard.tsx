@@ -43,11 +43,11 @@ export function CopyCard({ page, can, waitMinutes }: { page: Page; can: boolean;
       {message && <Text testID="copy-message" style={[s.text, { color: '#ffd180' }]}>{message}</Text>}
       {going ? <Button testID="copy-stop" label="Stop copying" onPress={() => all.stop()} />
         : copy?.state === 'done' ? null
-          : can ? <Button testID="copy-start" tone="active" label={copy ? 'Go on copying' : `Copy ${size(page.survey.bytes)} to the phone`} onPress={start} />
+          : can ? <Button icon={copy ? undefined : 'copy'} short={size(page.survey.bytes)} testID="copy-start" tone="active" label={copy ? 'Go on copying' : `Copy ${size(page.survey.bytes)} to the phone`} onPress={start} />
             : <Text style={s.dim}>It can go on while the scanner with this recording is connected.</Text>}
       {copy && !going && (remove
         ? <View style={s.buttons}><Button label="Keep" onPress={() => setRemove(false)} /><Button testID="copy-remove-yes" tone="bad" label="Delete the copy now" onPress={drop} /></View>
-        : <Button testID="copy-remove" label="Delete the copy from the phone" onPress={() => setRemove(true)} />)}
+        : <Button icon="remove" testID="copy-remove" label="Delete the copy from the phone" onPress={() => setRemove(true)} />)}
     </Card>
   );
 }

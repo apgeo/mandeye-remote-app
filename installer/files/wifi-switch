@@ -29,25 +29,28 @@ gateway_at() {
   sed -i "s/^listen_address = .*/listen_address = \"$1\"/" /etc/mandeye-gateway.toml
   systemctl restart mandeye-gateway.service mandeye-live.service
 }
+let_go() {  # dhcpcd may use the adapter again
+  grep -qsxF "$mark" /etc/dhcpcd.conf || return 0
+  sed -i "/^$mark\$/,+1d" /etc/dhcpcd.conf
+  systemctl try-restart dhcpcd.service
+}
 old() {
   # shellcheck disable=SC2086
   systemctl disable --now $own 2>/dev/null
-  if grep -qsxF "$mark" /etc/dhcpcd.conf; then
-    sed -i "/^$mark\$/,+1d" /etc/dhcpcd.conf
-    systemctl try-restart dhcpcd.service
-  fi
+  let_go
   while read -r address; do ip address replace "$address" dev "$iface"; done < $state/old/addresses
   while read -r service; do systemctl enable --now "$service"; done < $state/old/services
   cp $state/old/hostapd-conf $state/kept
 }
 own() {
   if [ -f $state/old/services ]; then
-    while read -r service; do systemctl disable --now "$service"; done < $state/old/services
-    if [ -f /etc/dhcpcd.conf ] && ! grep -qxF "$mark" /etc/dhcpcd.conf; then
-      # at the top: further down it would belong to the settings of one interface
-      sed -i "1i $mark\ndenyinterfaces $iface" /etc/dhcpcd.conf
-      systemctl try-restart dhcpcd.service  # it does not let go of an adapter it knows, whatever its settings say (9.4.1)
-    fi
+    while read -r service; do systemctl disable --now "$service"; done < $state/old/services; ip -4 address flush dev "$iface"
+  fi
+  if [ -f /etc/dhcpcd.conf ] && ! grep -qxF "$mark" /etc/dhcpcd.conf; then
+    # at the top: further down it would belong to the settings of one interface
+    { printf '%s\n' "$mark" "denyinterfaces $iface"; cat /etc/dhcpcd.conf; } > $state/dhcpcd.conf
+    cat $state/dhcpcd.conf > /etc/dhcpcd.conf; rm -f $state/dhcpcd.conf
+    systemctl try-restart dhcpcd.service  # it does not let go of an adapter it knows, whatever its settings say (9.4.1)
     ip -4 address flush dev "$iface"
   fi
   rm -f $state/kept
@@ -69,6 +72,6 @@ case ${1:-} in
     { [ -f $state/old/services ] && [ "${2:-}" != only ]; } || { band 5; exit 1; }
     echo "the old access point is switched on again"
     old; address=$(head -1 $state/old/addresses | cut -d/ -f1); gateway_at "${address:-127.0.0.1}"; exit 1;;
-  old) [ ! -f $state/old/services ] || old;;
+  old) if [ -f $state/old/services ]; then old; else let_go; fi;;
   *) sed -n 2p "$0"; exit 2;;
 esac

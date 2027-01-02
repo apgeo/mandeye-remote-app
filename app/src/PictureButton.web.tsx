@@ -13,5 +13,5 @@ export function PictureButton({ onPicture, onProblem }: { onPicture: (from: stri
     };
     input.click();
   };
-  return <Button testID="picture-add" tone="active" label="Picture" onPress={choose} />;
+  return <Button icon="camera" testID="picture-add" tone="active" label="Picture" onPress={choose} />;
 }

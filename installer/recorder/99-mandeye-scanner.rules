@@ -1,0 +1,5 @@
+# For a system on which nobody had set up a scanner: the recorder may use the pins, and a USB stick appears at /media/usb
+SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
+# Raspberry Pi 5: the recorder looks for the pins at gpiochip4, newer kernels call them gpiochip0
+SUBSYSTEM=="gpio", KERNEL=="gpiochip[0-35-9]*", DRIVERS=="rp1-pinctrl", SYMLINK+="gpiochip4"
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_PART_ENTRY_TYPE}!="c12a7328-f81f-11d2-ba4b-00a0c93ec93b", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mandeye-stick@%k.service"

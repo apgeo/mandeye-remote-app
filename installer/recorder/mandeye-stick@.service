@@ -1,0 +1,10 @@
+[Unit]
+Description=MANDEYE: USB stick %i at /media/usb
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/mandeye-stick %i @USER@
+ExecStop=-/bin/umount -l /dev/%i

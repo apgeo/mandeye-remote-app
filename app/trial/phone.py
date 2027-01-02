@@ -1379,6 +1379,115 @@ def sound_settings(s):
     return "kept over a restart of the app"
 
 
+def there(*names):
+    now = {n[3] for n in screen()}
+    return [n in now for n in names]
+
+
+def until(what, limit=10):
+    end = time.time() + limit
+    while not what():
+        assert time.time() < end, f"{texts()}"
+        time.sleep(0.3)
+
+
+def back():
+    adb("shell", "input", "keyevent", "4")
+
+
+def files(s):
+    """Folders, a text and a picture of the stick, and the way back with Android's own key."""
+    from PIL import Image
+    made = io.BytesIO()
+    Image.new("RGB", (300, 400), (200, 30, 30)).save(made, "JPEG")
+    subprocess.run(["docker", "exec", "-i", "-u", "0", s.name, "sh", "-c", "mkdir -p /data/notes && printf 'First line\\n' > /data/notes/a.txt && cat > /data/notes/b.jpg"], input=made.getvalue(), check=True)
+    tap("Surveys")
+    tap("files")
+    tap("file-notes")
+    wait("USB stick / notes", 5)
+    shot("files")
+    tap("file-a.txt")
+    wait("First line", 5)
+    back()
+    tap("file-b.jpg")
+    wait("b.jpg", 5)
+    until(lambda: there("file-picture")[0])
+    time.sleep(1)
+    raw = subprocess.run([*ADB, "exec-out", "screencap", "-p"], capture_output=True, timeout=40).stdout
+    red = sum(n for n, c in Image.open(io.BytesIO(raw)).convert("RGB").getcolors(1 << 24) if c[0] > 180 and c[1] < 60 and c[2] < 60)
+    assert red > 200_000, red
+    for _ in range(3):  # out of the picture, the folder and the stick
+        back()
+        time.sleep(0.7)
+    until(lambda: there("files")[0])
+
+
+def map_frames(s):
+    """The map without buttons and on the full screen, and the way back with Android's own key."""
+    bars = lambda: re.findall(r"type=(statusBars|navigationBars)[^\n]*?visible=(true|false)", adb("shell", "dumpsys", "window", "displays"))  # noqa: E731
+    tap("Start")
+    wait("Stop", 15)
+    show_map(1)
+    assert all(there("source", "from", "tab-View", "buttons-off", "full"))
+    shot("frame-all")
+    tap("buttons-off")
+    until(lambda: there("source", "from", "tab-View", "full") == [False, False, True, True])
+    shot("frame-bare")
+    tap("full")
+    time.sleep(1.5)
+    if "Got it" in texts():  # Android explains a full screen once
+        tap("Got it")
+    until(lambda: there("source", "tab-View", "full") == [False, False, True])
+    time.sleep(1)
+    shot("frame-full")
+    hidden = bars()
+    s.fault("silent")
+    wait("Lidar silent", 20)
+    shot("frame-full-critical")
+    s.fault("silent", "off")
+    wait("Lidar silent", 30, gone=True)
+    back()
+    until(lambda: there("source", "tab-View") == [False, True])
+    back()
+    until(lambda: there("source", "tab-View") == [True, True])
+    time.sleep(1)
+    shown = bars()
+    assert hidden and {v for _, v in hidden} == {"false"} and "true" in {v for _, v in shown}, (hidden, shown)
+    assert s.status()["state"] == "recording"
+
+
+def icon_buttons(s):
+    """Icons instead of words: told when held, and only a large one works after a long hold."""
+    tap("Settings")
+    down_to("set-icons")
+    time.sleep(1)  # until the page stands still
+    tap("set-icons")
+    wait("Icons instead of words: on", 5)
+    tap("tab-Scanner")
+    shot("icon-ready")
+    tap("start")
+    until(lambda: there("stop")[0], 15)
+    shot("icon-recording")
+    show_map(1)
+    shot("icon-map")
+    x, y = map(str, place("source"))
+    held = subprocess.Popen([*ADB, "shell", "input", "swipe", x, y, x, y, "4000"])
+    wait("Show now", 8)
+    shot("icon-tip")
+    held.wait()
+    time.sleep(1)
+    assert there("new", "measure") == [True, True], "it was only looked at"
+    tap("source")
+    until(lambda: not there("new")[0])
+    tap("tab-Scanner")
+    hold("stop", 1500)
+    s.state("idle", 20)
+    adb("shell", "am", "force-stop", APP)
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    until(lambda: there("start")[0], 40)
+    assert "Start" not in texts(), texts()  # the setting was kept
+
+
 def diagnose(s):
     """After a failure: does the scanner answer the PC and the phone, and what does the link say?"""
     dev = [os.environ["ADB"], "-s", os.environ["SERIAL"]]
@@ -1389,7 +1498,7 @@ def diagnose(s):
         print(f"  {what}: {(r.stdout + r.stderr).strip()[-3000:]}".replace(TOKEN, "TOKEN"), flush=True)
 
 
-TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance, recording_check, sounds, sound_settings)}
+TRIALS = {f.__name__: f for f in (main_functions, survey_steps, rename, pictures, measuring, large_map, follow, laps, stopped, link_loss, locked, alerts, rest, other_tabs, refused, scanner_wifi, lost_wifi, vpn, switch_off, two_scanners, copy_files, maintenance, recording_check, sounds, sound_settings, files, map_frames, icon_buttons)}
 
 if __name__ == "__main__":
     ctl, apk, names = sys.argv[1], sys.argv[2], sys.argv[3:] or list(TRIALS)
@@ -1399,7 +1508,7 @@ if __name__ == "__main__":
     failed = False
     for name in names:  # one phone, so one after the other
         port, start, more = two_ports(), time.time(), {}
-        if name in ("follow", "stopped", "measuring", "survey_steps", "pictures"):
+        if name in ("follow", "stopped", "measuring", "survey_steps", "pictures", "map_frames", "icon_buttons"):
             more = {"LIVE_PORT": port + 1, "REPLAY": os.environ["REPLAY"]}
         if name == "rest":
             more = {"LIVE_PORT": port + 1, "REST_AFTER_S": 12}

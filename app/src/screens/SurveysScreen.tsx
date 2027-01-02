@@ -6,15 +6,18 @@ import { Button, Card, color, s } from '../ui.tsx';
 import { duration, size } from '../view.ts';
 import { verdict, when } from '../workflow.ts';
 import type { Drafts } from './DetailsForm.tsx';
+import { FilesScreen } from './FilesScreen.tsx';
 import { SurveyDetails } from './SurveyDetails.tsx';
 
-/** @param open key of the survey whose details are shown. copy: the scanner lets its files be copied. check: it can check a recording. copyWait: minutes without a link. several: more than one scanner is known */
-export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online: boolean; refresh: () => void; copy: boolean; check: boolean; copyWait: number; several: boolean; drafts: Drafts; open: string | null; onOpen: (key: string | null) => void }) {
+/** @param open key of the survey whose details are shown. copy: the scanner lets its files be copied. check: it can check a recording. files: it shows what is on its stick. copyWait: minutes without a link. several: more than one scanner is known */
+export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online: boolean; refresh: () => void; copy: boolean; check: boolean; files: boolean; onTop: () => void; copyWait: number; several: boolean; drafts: Drafts; open: string | null; onOpen: (key: string | null) => void }) {
   const [search, setSearch] = useState('');
+  const [files, setFiles] = useState(false);
   const { book, online } = p;
   const pages = book.pages();
   const open = pages.find((x) => x.key === p.open);
   if (open) return <SurveyDetails key={open.key} page={open} book={book} link={p.link} online={online} copy={p.copy} check={p.check} copyWait={p.copyWait} drafts={p.drafts} onBack={() => p.onOpen(null)} />;
+  if (files && p.files) return <FilesScreen link={p.link} online={online} onTop={p.onTop} onBack={() => setFiles(false)} />;
 
   const words = search.trim().toLowerCase();
   const found = pages.filter(({ survey: x }) => !words || [x.name, x.project, x.team, x.note, ...x.marks.flatMap((m) => [m.kind, m.text])].some((t) => t?.toLowerCase().includes(words)));
@@ -24,13 +27,14 @@ export function SurveysScreen(p: { book: Book; link: ScannerLink | null; online:
     <>
       {pages.length > 5 && <TextInput testID="search" style={s.input} value={search} onChangeText={setSearch} placeholder="Search names, notes and marks" placeholderTextColor={color.dim} />}
       {online && <Text style={s.heading}>On the scanner</Text>}
+      {online && p.files && <Button testID="files" icon="folder" short="USB" label="Files on the USB stick" onPress={() => setFiles(true)} />}
       {book.error && <Text testID="error" style={[s.text, { color: '#ffd180' }]}>{book.error}</Text>}
       {book.full && <Text style={[s.text, { color: '#ffd180' }]}>The phone has no room for a copy of everything.</Text>}
       {online && !book.available && <Text style={s.text}>The USB stick is missing.</Text>}
       {online && book.available && !book.writable && <Text style={s.text}>Names and marks cannot be saved: the USB stick cannot be written.</Text>}
       {online && book.available && !here.length && <Text style={s.dim}>{words ? 'Nothing found.' : 'Nothing recorded yet.'}</Text>}
       {here.map((x) => <Entry key={x.key} page={x} onPress={() => p.onOpen(x.key)} />)}
-      {online && <Button label="Refresh" onPress={p.refresh} />}
+      {online && <Button icon="again" label="Refresh" onPress={p.refresh} />}
       {(!online || !!others.length) && <Text style={s.heading}>{online ? 'Earlier, kept on the phone' : 'Kept on the phone'}</Text>}
       {!online && !others.length && <Text style={s.dim}>Surveys appear here after the first connection with the scanner.</Text>}
       {others.map((x) => <Entry key={x.key} page={x} from={p.several ? x.scanner : ''} onPress={() => p.onOpen(x.key)} />)}

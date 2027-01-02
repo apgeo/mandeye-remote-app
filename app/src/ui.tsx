@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Icon, type IconName, LOOK_MS, useIcons, useTip } from './icons.tsx';
 import type { Tone } from './view.ts';
 
 // Dark, because the app is used underground; strong contrast for daylight.
@@ -12,14 +13,34 @@ export const TONE: Record<Tone, { back: string; text: string }> = {
   quiet: { back: '#36414b', text: '#ffffff' },
 };
 
-/** open: whether it shows what belongs to it, for a button that does so */
-export function Button(p: { label: string; onPress: () => void; disabled?: boolean; big?: boolean; tone?: Tone; open?: boolean; testID?: string }) {
+type ButtonProps = { label: string; onPress: () => void; disabled?: boolean; big?: boolean; tone?: Tone; open?: boolean; testID?: string };
+
+/** open: whether it shows what belongs to it, for a button that does so. icon: instead of the words, if the user wants that; leave it out while the words matter, as in "Really remove?".
+ *  short: stays beside the icon, such as a number */
+export function Button({ icon, short, ...p }: ButtonProps & { icon?: IconName; short?: string }) {
+  const icons = useIcons();
   const tone = TONE[p.tone ?? 'quiet'];
+  if (icons && icon) return <IconButton {...p} icon={icon} short={short} />;
   return (
     <Pressable testID={p.testID} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ disabled: !!p.disabled, expanded: p.open }} aria-expanded={p.open}
       disabled={p.disabled} onPress={p.onPress}
       style={({ pressed }) => [s.button, p.big && s.big, { backgroundColor: tone.back }, p.disabled && s.disabled, pressed && s.pressed]}>
       <Text style={[s.buttonText, p.big && s.bigText, { color: tone.text }]}>{p.label}</Text>
+    </Pressable>
+  );
+}
+
+/** Always an icon. Holding it tells what it does, and then letting go does nothing. Except for a big one: "Stop" must also work with a slow finger in a glove.
+ *  over: small, and the map shows through */
+export function IconButton({ icon, short, over, ...p }: ButtonProps & { icon: IconName; short?: string; over?: boolean }) {
+  const tone = TONE[p.tone ?? 'quiet'];
+  const tip = useTip(p.label);
+  return (
+    <Pressable {...tip} testID={p.testID} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ disabled: !!p.disabled, expanded: p.open }} aria-expanded={p.open}
+      disabled={p.disabled} onPress={p.onPress} delayLongPress={LOOK_MS} onLongPress={p.big ? undefined : () => {}}
+      style={({ pressed }) => [s.button, s.icon, icon === 'back' && s.alone, p.big && s.big, over ? s.over : { backgroundColor: tone.back }, p.disabled && s.disabled, pressed && s.pressed]}>
+      <Icon name={icon} size={p.big ? 52 : 26} tint={tone.text} />
+      {!!short && <Text style={[s.buttonText, { color: tone.text }]}>{short}</Text>}
     </Pressable>
   );
 }
@@ -41,6 +62,9 @@ export const Group = ({ children, open }: { children: ReactNode; open?: boolean 
 export const s = StyleSheet.create({
   button: { flexGrow: 1, minHeight: 52, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   big: { minHeight: 96, borderRadius: 18 },
+  icon: { flexDirection: 'row', gap: 8, minWidth: 48, minHeight: 48, paddingHorizontal: 8, paddingVertical: 8 },
+  alone: { alignSelf: 'flex-start', minWidth: 72 },
+  over: { flexGrow: 0, width: 48, backgroundColor: `${color.back}b3` },
   disabled: { opacity: 0.35 },
   pressed: { opacity: 0.7 },
   buttonText: { fontSize: 17, fontWeight: '600' },

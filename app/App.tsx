@@ -13,6 +13,7 @@ import { onOpened, opened } from './src/opened';
 import { Refused } from './src/calls.ts';
 import type { Connection } from './src/connect.ts';
 import type { Filled } from './src/screens/DetailsForm.tsx';
+import { Icon, IconMode, LOOK_MS, Tips, useIcons, useTip } from './src/icons.tsx';
 import { LiveScreen } from './src/screens/LiveScreen.tsx';
 import { MainScreen } from './src/screens/MainScreen.tsx';
 import { type Mode, SettingsScreen } from './src/screens/SettingsScreen.tsx';
@@ -21,10 +22,12 @@ import { color, TONE } from './src/ui.tsx';
 import { useBook } from './src/useBook.ts';
 import { silent } from './src/versions.ts';
 import { readScanners, renamed, sameScanner, withScanner } from './src/scanners.ts';
-import { criticalLine, isBusy, type Info } from './src/view.ts';
+import { criticalLine, type Frame, isBusy, type Info } from './src/view.ts';
+import { useWholeScreen } from './src/wholeScreen'; // without extension, as above
 import { readWorkflow } from './src/workflow.ts';
 
 const TABS = ['Scanner', 'View', 'Surveys', 'Settings'] as const;
+const TAB_ICON = { Scanner: 'scanner', View: 'view', Surveys: 'surveys', Settings: 'settings' } as const;
 const NOTHING: Snapshot = { link: 'off', status: null };
 const mayNotify = () => Platform.OS !== 'android' || Platform.Version < 33
   ? Promise.resolve(true) : PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
@@ -42,6 +45,12 @@ export default function App() {
   const [finished, setFinished] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [mapSince, setMapSince] = useState(0);
+  const [icons, setIcons] = useState(false);
+  const [frame, setFrame] = useState<Frame>('all');
+  const full = frame === 'full' && tab === 'View' && mode?.kind === 'scanner';
+  useWholeScreen(full, () => setFrame('all'));
+  useEffect(() => { if (frame === 'full' && !full) setFrame('all'); }, [frame, full]); // another tab was opened by a warning
+  useEffect(() => { AsyncStorage.getItem('icons').then((x) => setIcons(x === 'true')).catch(() => {}); }, []);
   const [scanners, setScanners] = useState<Connection[]>([]);
   const known = useRef<Connection[]>([]);
   const unread = useRef(false); // the list on this phone could not be read, so it must not be written over
@@ -184,7 +193,7 @@ export default function App() {
 
   const critical = tab === 'Scanner' ? null : criticalLine(now.link, now.status);
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider><IconMode value={icons}>
       <SafeAreaView style={a.screen} onTouchStart={() => sounds()?.touched()}>
         <StatusBar style="light" />
         <KeyboardAvoidingView style={a.screen} behavior="padding">
@@ -195,9 +204,9 @@ export default function App() {
               <Text style={a.criticalMore}>Tap for details</Text>
             </Pressable>
           )}
-          <SoundsMoved />
-          <OdometryBanner />
-          {tab === 'View' ? <LiveScreen possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
+          {!full && <SoundsMoved />}
+          <OdometryBanner serious={full} />
+          {tab === 'View' ? <LiveScreen frame={frame} onFrame={setFrame} possible={mode?.kind === 'scanner'} online={now.link === 'online'} book={book} kinds={workflow.marks}
             recording={recording && current ? { page: book.running(current), at: () => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000) } : null}
             onMark={(id, mark) => current && book.mark(now.link === 'online' ? link : null, book.running(current), id, mark)} followed={!!followed} mapSince={mapSince} onNewMap={() => setMapSince(Date.now())}
             rest={now.status?.lidar_rest ?? null} onWake={link && info?.can?.includes('wake') ? () => link.wake() : undefined} /> : <ScrollView ref={page} contentContainerStyle={a.body} keyboardShouldPersistTaps="handled">
@@ -205,25 +214,31 @@ export default function App() {
             {tab === 'Scanner' && <MainScreen link={link} now={now} seenAt={seenAt} book={book} workflow={workflow} remembered={remembered}
               onRemember={(r) => { setRemembered(r); if (mode?.kind === 'scanner') store('remembered', r); }} drafts={drafts} checking={checking} finished={finished} onFinished={setFinished} onDetails={(key) => { setOpen(key); setTab('Surveys'); }}
               canCheck={!!info?.can?.includes('check')} canOff={!!info?.can?.includes('power-off')} offAt={offAt} onOff={(at) => { if (link === used.current) setOffAt(at); }} />}
-            {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} check={!!info?.can?.includes('check')} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
+            {tab === 'Surveys' && <SurveysScreen book={book} link={link} online={now.link === 'online'} refresh={refresh} copy={!!info?.can?.includes('copy')} check={!!info?.can?.includes('check')} files={!!info?.can?.includes('files')} onTop={() => page.current?.scrollTo({ y: 0, animated: false })} copyWait={workflow.copyWaitMin} several={scanners.length > 1} drafts={drafts} open={open} onOpen={setOpen} />}
             {tab === 'Settings' && mode && (
               <SettingsScreen mode={mode} onMode={onMode} link={link} online={now.link === 'online'} status={now.status} scanners={scanners} info={info} infoCurrent={infoCurrent} busy={isBusy(now.status)} asked={asked} onTop={() => page.current?.scrollTo({ y: 0, animated: false })} onAsk={setAsked} onRename={onRename}
                 onRemove={(c) => keepScanners(known.current.filter((x) => !sameScanner(x, c)))} lostAfter={lostAfter} notifications={notifications} onNotifications={askNotifications}
-                workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
+                icons={icons} onIcons={(on) => { setIcons(on); store('icons', on); }} workflow={workflow} onWorkflow={(w) => { setWorkflow(w); store('workflow', w); }}
                 onLostAfter={(w) => { setLostAfter(w); AsyncStorage.setItem('lostAfter', String(w)).catch(() => {}); }} />
             )}
           </ScrollView>}
         </KeyboardAvoidingView>
         <QuietBar />
-        <View style={a.tabs} accessibilityRole="tablist">
-          {TABS.map((t) => (
-            <Pressable key={t} testID={`tab-${t}`} accessibilityRole="tab" accessibilityLabel={t} accessibilityState={{ selected: tab === t }} aria-selected={tab === t} style={a.tab} onPress={() => setTab(t)}>
-              <Text style={[a.tabText, tab === t && a.selected]}>{t}</Text>
-            </Pressable>
-          ))}
-        </View>
+        {!full && <View style={a.tabs} accessibilityRole="tablist">{TABS.map((t) => <Tab key={t} name={t} selected={tab === t} onPress={() => setTab(t)} />)}</View>}
       </SafeAreaView>
-    </SafeAreaProvider>
+      <Tips />
+    </IconMode></SafeAreaProvider>
+  );
+}
+
+function Tab({ name, selected, onPress }: { name: (typeof TABS)[number]; selected: boolean; onPress: () => void }) {
+  const icons = useIcons();
+  const tip = useTip(name);
+  return (
+    <Pressable {...(icons ? tip : {})} testID={`tab-${name}`} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected }} aria-selected={selected} style={[a.tab, icons && a.low]} onPress={onPress}
+      delayLongPress={LOOK_MS} onLongPress={icons ? () => {} : undefined}>
+      {icons ? <Icon name={TAB_ICON[name]} tint={selected ? color.key : color.dim} /> : <Text style={[a.tabText, selected && a.selected]}>{name}</Text>}
+    </Pressable>
   );
 }
 
@@ -236,6 +251,7 @@ const a = StyleSheet.create({
   criticalMore: { color: TONE.bad.text, fontSize: 15 },
   tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: color.line },
   tab: { flex: 1, minHeight: 58, alignItems: 'center', justifyContent: 'center' },
+  low: { minHeight: 48 },
   tabText: { color: color.dim, fontSize: 16 },
   selected: { color: color.key, fontWeight: '700' },
 });

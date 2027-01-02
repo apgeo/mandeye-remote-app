@@ -18,7 +18,7 @@ export class Refused extends Error {
 }
 
 export function calls(send: Send, sendFile: SendFile = async () => { throw new Refused(400, 'This cannot be sent from here.'); }):
-  Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark' | 'attach' | 'detach' | 'info' | 'maintenance' | 'wake' | 'powerOff'> {
+  Pick<ScannerLink, 'command' | 'surveys' | 'describe' | 'mark' | 'unmark' | 'attach' | 'detach' | 'info' | 'maintenance' | 'stickFolder' | 'stickFile' | 'wake' | 'powerOff'> {
   const request = async <T>(method: string, path: string, body?: unknown) => read<T>(await send(method, path, body === undefined ? null : JSON.stringify(body)));
   const media = (survey: string, mark: string, name: string) => `/v1/surveys/${encodeURIComponent(survey)}/marks/${mark}/media/${name}`;
 
@@ -43,6 +43,8 @@ export function calls(send: Send, sendFile: SendFile = async () => { throw new R
     detach: (survey, mark, name) => request('DELETE', media(survey, mark, name)),
     info: () => request('GET', '/v1/info'),
     maintenance: maintenance(request),
+    stickFolder: (path, from) => request('GET', `/v1/stick/folder?path=${encodeURIComponent(path)}&from=${from}`),
+    stickFile: (path) => request('GET', `/v1/stick/file?path=${encodeURIComponent(path)}`),
     wake: () => request('POST', '/v1/lidar/wake'),
     powerOff: (anyway) => request('POST', '/v1/power/off', { anyway }),
   };

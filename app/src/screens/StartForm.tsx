@@ -44,8 +44,8 @@ export function StartForm(p: {
       </Card>
       {confirm && summary.tone === 'bad' && <Text testID="confirm" accessibilityLiveRegion="assertive" style={[s.text, { color: '#ffd180' }]}>{summary.text}. The recording may be useless. Press again to start anyway.</Text>}
       <View style={s.buttons}>
-        <Button testID="start" big tone={confirm === 'start' ? 'warning' : 'good'} label={confirm === 'start' ? 'Start anyway' : 'Start'} disabled={p.busy || !p.can.start} onPress={() => press('start')} />
-        <Button testID="still" big tone={confirm === 'still' ? 'warning' : 'active'} label={confirm === 'still' ? 'Scan anyway' : 'Still scan'} disabled={p.busy || !p.can.still} onPress={() => press('still')} />
+        <Button icon={confirm === 'start' ? undefined : 'start'} testID="start" big tone={confirm === 'start' ? 'warning' : 'good'} label={confirm === 'start' ? 'Start anyway' : 'Start'} disabled={p.busy || !p.can.start} onPress={() => press('start')} />
+        <Button icon={confirm === 'still' ? undefined : 'still'} testID="still" big tone={confirm === 'still' ? 'warning' : 'active'} label={confirm === 'still' ? 'Scan anyway' : 'Still scan'} disabled={p.busy || !p.can.still} onPress={() => press('still')} />
       </View>
       {/* These change by themselves, so they must not move the buttons above. */}
       <Unheard />

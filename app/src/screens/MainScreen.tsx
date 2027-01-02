@@ -95,13 +95,13 @@ export function MainScreen({ link, now, seenAt, book, workflow, ...p }: {
         );
       })}
 
-      {!off && (now.link === 'wifi_refused' || now.link === 'lost') && link?.again && <Button testID="again" tone="active" label="Try again" onPress={link.again} />}
+      {!off && (now.link === 'wifi_refused' || now.link === 'lost') && link?.again && <Button icon="again" testID="again" tone="active" label="Try again" onPress={link.again} />}
 
       {message && <Text testID="message" style={[s.text, m.message]}>{message}</Text>}
 
       {off || (status?.state === 'waking' && !view.stale) ? null : view.can.stop || status?.state === 'recording' ? (
         <>
-          <Button testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
+          <Button icon="stop" testID="stop" big tone="bad" label="Stop" disabled={busy || !view.can.stop} onPress={() => run('stop')} />
           {recording && current && (
             // also without a link: the marks wait on the phone
             <Marks key={current} book={book} page={page} kinds={workflow.marks} at={() => recording.elapsed_s + Math.max(0, (Date.now() - seenAt) / 1000)} unsent={book.unsent} unsafe={book.unsafe}

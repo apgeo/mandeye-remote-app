@@ -28,7 +28,7 @@ export function SwitchOff({ link, onOff }: { link: ScannerLink; onOff: () => voi
   return (
     <>
       {message && <Text testID="off-message" style={[s.text, { color: '#ffd180', textAlign: 'center' }]}>{message}</Text>}
-      {ask === 'no' ? <Button testID="off" label="Switch the scanner off" onPress={() => { setMessage(null); setAsk('yes'); }} /> : (
+      {ask === 'no' ? <Button icon="power" testID="off" label="Switch the scanner off" onPress={() => { setMessage(null); setAsk('yes'); }} /> : (
         <Card>
           <Text style={s.text}>{ask === 'yes' ? 'Everything is saved first. To use the scanner again, somebody must switch it on by hand.' : 'Something may be lost. Switch off all the same?'}</Text>
           <View style={s.buttons}>

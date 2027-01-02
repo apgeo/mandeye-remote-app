@@ -46,7 +46,7 @@ export function RecordingChecker({ page, survey, link, auto }: { page: string; s
       <View style={[c.verdict, { backgroundColor: TONE[v.tone].back }]}><Text testID="check-verdict" accessibilityLiveRegion="polite" style={[s.text, { color: TONE[v.tone].text }]}>{v.text}</Text></View>
       {found.reasons?.map((r, i) => <Text key={i} testID={`check-${r.code}`} style={[r.level === 'bad' || r.level === 'look' ? s.text : s.dim, r.level === 'bad' && c.bad, r.level === 'look' && c.message]}>{reasonText(r)}</Text>)}
       {checkRows(found).map((r) => <Row key={r.name} {...r} />)}
-      <Button testID="check-again" label="Check again" onPress={() => run(true)} />
+      <Button icon="again" testID="check-again" label="Check again" onPress={() => run(true)} />
       {failed}
     </View>
   );

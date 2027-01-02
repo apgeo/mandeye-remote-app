@@ -2,6 +2,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRef, useState } from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { Tips } from './icons.tsx';
 import { Button, color, s } from './ui.tsx';
 
 /** Takes a picture without leaving the app. In a browser PictureButton.web.tsx takes its place. */
@@ -32,7 +33,7 @@ export function PictureButton({ onPicture, onProblem }: { onPicture: (from: stri
   };
   return (
     <>
-      <Button testID="picture-add" tone="active" label="Picture" onPress={show} />
+      <Button icon="camera" testID="picture-add" tone="active" label="Picture" onPress={show} />
       <Modal visible={open} animationType="none" onRequestClose={() => setOpen(false)}>
         <SafeAreaProvider>
           <SafeAreaView style={c.screen}>
@@ -40,13 +41,14 @@ export function PictureButton({ onPicture, onProblem }: { onPicture: (from: stri
               onMountError={(e) => { setOpen(false); onProblem(`No camera: ${e.message}`); }} />
             <View style={c.below}>
               <Text style={s.dim}>{light ? 'The light stays on until the picture is taken.' : ' '}</Text>
-              <Button testID="shutter" big tone="good" label="Take the picture" disabled={!ready} onPress={take} />
+              <Button icon="camera" testID="shutter" big tone="good" label="Take the picture" disabled={!ready} onPress={take} />
               <View style={s.buttons}>
-                <Button testID="light" tone={light ? 'active' : 'quiet'} label={`Light: ${light ? 'on' : 'off'}`} onPress={() => setLight(!light)} />
-                <Button testID="camera-cancel" label="Cancel" onPress={() => setOpen(false)} />
+                <Button icon="light" testID="light" tone={light ? 'active' : 'quiet'} label={`Light: ${light ? 'on' : 'off'}`} onPress={() => setLight(!light)} />
+                <Button icon="close" testID="camera-cancel" label="Cancel" onPress={() => setOpen(false)} />
               </View>
             </View>
           </SafeAreaView>
+          <Tips />
         </SafeAreaProvider>
       </Modal>
     </>

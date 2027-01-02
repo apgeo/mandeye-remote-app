@@ -1,6 +1,7 @@
 // A scanner that exists only in the app, to try it without hardware.
 import { demoMaintenance } from './demoMaintenance.ts';
 import type { ScannerLink, Snapshot, SurveyList } from './link.ts';
+import { below, type StickEntry, type StickFile, type StickFolder } from './stick.ts';
 import type { Command, CommandResult, Details, Info, LinkState, Media, NewMark, State, Status, Survey } from './view.ts';
 
 const STILL_S = 35;
@@ -94,10 +95,27 @@ export class DemoScanner implements ScannerLink {
   private link = (): LinkState => (Date.now() - this.offAt > 2000 && Date.now() - this.offAt < 60_000 ? 'lost' : 'online');
 
   async info(): Promise<Info> {
-    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off', 'statistics', 'logs', 'check', 'telemetry', 'map-method'] };
+    return { api: 'demo', gateway_version: 'demo', demo: true, controller: { version: null }, features: [], can: ['media', 'power-off', 'statistics', 'logs', 'check', 'telemetry', 'map-method', 'files'] };
   }
 
   maintenance = demoMaintenance(() => this.status());
+
+  async stickFolder(path: string, from: number): Promise<StickFolder> {
+    const found = new Map<string, StickEntry>();
+    for (const [name, text] of Object.entries(FILES)) {
+      if (path && !name.startsWith(`${path}/`)) continue;
+      const [first, ...rest] = name.slice(path ? path.length + 1 : 0).split('/');
+      found.set(first, { name: first, kind: rest.length ? 'folder' : 'file', bytes: rest.length ? null : text?.length ?? 1_840_000, changed_at: '2026-12-29T10:00:00Z' });
+    }
+    const entries = [...found.values()].sort((a, b) => Number(a.kind !== 'folder') - Number(b.kind !== 'folder') || a.name.localeCompare(b.name));
+    return { path, count: entries.length, from, entries: entries.slice(from) };
+  }
+
+  async stickFile(path: string): Promise<StickFile> {
+    const text = FILES[path];
+    if (text == null) throw new Error('There is no such file.');
+    return { path, bytes: text.length, kind: 'text', text, picture: null, complete: true };
+  }
 
   async wake(): Promise<CommandResult> {
     return { result: 'accepted', state: this.state, reason: null, message: null };
@@ -150,5 +168,12 @@ export class DemoScanner implements ScannerLink {
     return { ...survey };
   }
 }
+
+/** An invented stick. null: a recording, which cannot be shown */
+const FILES: Record<string, string | null> = {
+  ...Object.fromEntries([0, 1, 2].flatMap((n) => [[below('continousScanning_0000', `lidar000${n}.laz`), null], [below('continousScanning_0000', `imu000${n}.csv`), 'timestamp gyroX gyroY gyroZ accX accY accZ\n0.005 0.01 0.00 -0.01 0.02 0.01 1.00\n']])),
+  'notes/Entrance_0000_0.txt': 'Entrance\nProject: Demo cave\n\nMarks\n0:42  Junction: low passage on the left\n',
+  'version.txt': 'demo\n',
+};
 
 const clean = (details: Details) => Object.fromEntries(Object.entries(details).map(([k, v]) => [k, v?.trim() || null]));
