@@ -1,6 +1,6 @@
 # MANDEYE remote
 
-Phone control for the MANDEYE lidar scanner (`mandeye_controller`): start, stop, still scan, and an alert when a
+Mobile phone control app for the MANDEYE lidar scanner (`mandeye_controller`): start, stop, still scan, and an alert when a
 recording is at risk, and a live view of what the lidar sees, with a growing map as a preview. "Statistics" and "Logs" in the
 settings of the app show how the scanner is doing, see below. Tried with a simulated scanner and with one real scanner (Compute Module 5, Livox Mid-360L).
 
